@@ -155,11 +155,8 @@ pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionM
     if fs::symlink_metadata(path).is_ok() {
         check_owner_only(path)?;
     } else if create {
-        files::mkdir(
-            path.parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new(".")),
-        )?;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        files::mkdir(parent.unwrap_or(Path::new(".")))?;
     } else {
         return Err(format!("session map does not exist: {}", files::text(path)));
     }
