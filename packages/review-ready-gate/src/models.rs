@@ -48,6 +48,8 @@ pub struct SelfReview {
     pub assertions: Vec<(String, bool)>,
     pub items: Vec<SelfReviewItem>,
     pub schedules: Vec<String>,
+    /// Trial-balance `AccountID`s that each need a verified period-end bank reconciliation.
+    pub bank_accounts: Vec<String>,
     pub bank_evidence_searched: Vec<String>,
 }
 

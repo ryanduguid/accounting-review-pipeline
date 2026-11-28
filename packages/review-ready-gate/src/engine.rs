@@ -329,14 +329,7 @@ pub fn review_requiring(
     apply_gst_period(&loaded, &mut findings);
     withholding::apply(&loaded, &mut findings, &tolerance)?;
     apply_bank_rec(&loaded, &mut findings, &tolerance)?;
-    controls::apply_bank_coverage(
-        profile,
-        &loaded,
-        &tolerance,
-        &evidence,
-        &mut controls,
-        &mut findings,
-    )?;
+    controls::apply_bank_coverage(profile, &loaded, &evidence, &mut findings);
     apply_year_end(&loaded, &mut findings);
     apply_statement_mapping(&loaded, &mut findings, &tolerance)?;
     controls::apply_self_review_contradictions(&loaded, pack_dir, &evidence, &mut findings)?;

@@ -166,7 +166,7 @@ It runs against a repo-stored synthetic pack, fails the job when the pack is `BL
 | `month_end` | current TB, prior TB, bank rec, open items, self-review | bank rec statement against its GL balance, and that GL balance against the current TB; prior date earlier; same tenant |
 | `year_end` | current TB, prior TB, tie-out matrix, open items, self-review | no `UNSUPPORTED` statement lines; with `fs_mapping.csv`, each `TIED` line computed from the current TB |
 
-Optional in every profile: `prior_findings.csv`. An OPEN prior finding that is still present is marked `repeat`. Optional in `year_end`: `fs_mapping.csv`, the [computed statement tie-out](#computed-statement-tie-out). Optional in `bas`: `bank_rec.csv`, which runs the bank reconciliation described next; use `--require-control bank_rec` when its absence must prevent `READY`. Optional in `bas` and `ias`: `paygw_control_gl.csv`, the [PAYG withholding tie-out](#payg-withholding-and-other-labels); use `--require-control paygw_control_gl` when its absence must prevent `READY`. An `ias` pack is an instalment activity statement, so it needs no 1A, 1B or GST control file.
+Optional in every profile: `prior_findings.csv`. An OPEN prior finding that is still present is marked `repeat`. Optional in `year_end`: `fs_mapping.csv`, the [computed statement tie-out](#computed-statement-tie-out). Optional in `bas` and `year_end`: `bank_rec.csv`, which runs the bank reconciliation described next; use `--require-control bank_rec` when its absence must prevent `READY`. Optional in `bas` and `ias`: `paygw_control_gl.csv`, the [PAYG withholding tie-out](#payg-withholding-and-other-labels); use `--require-control paygw_control_gl` when its absence must prevent `READY`. An `ias` pack is an instalment activity statement, so it needs no 1A, 1B or GST control file.
 
 The bank reconciliation is tied twice for each account. Its `StatementBalance`
 must agree with its `GLBalance`, and that `GLBalance` must agree with the current
@@ -175,6 +175,17 @@ trial balance's `YTDDebit - YTDCredit` for the same `AccountID`, each within
 convention: debit balances positive, credit balances negative, so an overdrawn
 account is negative. A reconciliation prepared against an earlier ledger state,
 or for an account the trial balance does not hold, is a `BANK_REC_BREAK`.
+
+`bank_rec.csv` may add `AsAtDate` and `Status` columns. `Status` is `RECONCILED`,
+`DIFFERENCE`, `UNVERIFIED` or blank; an `UNVERIFIED` row may leave both balances
+blank and is not tied. The trial balance does not mark which accounts are bank
+accounts, so a `bas`, `month_end` or `year_end` self-review lists them as
+`bank_accounts` (trial-balance `AccountID`s). Each listed account, and each
+account the file lists, needs a row that is not `UNVERIFIED` and, where `AsAtDate`
+is given, is dated `period_end`.
+Otherwise it is `BANK_REC_UNVERIFIED`: `BLOCKED` in `year_end`, `NOT_READY` in the
+other profiles. The finding asks the client for the period-end statement only when
+the self-review's `bank_evidence_searched` names the sources already searched.
 
 The GST control file is checked against the period the self-review declares. A
 posting dated after `period_end` is a `PERIOD_ORDER` finding, and so is one dated
@@ -248,6 +259,14 @@ Filenames inside the pack directory are fixed. Header-only CSV schemas live unde
 `engagement_type` must match `--profile`. `prepared_on` must not be earlier than `period_end`. Any assertion that is not `true` is `NOT_READY`. The assertions are necessary, not sufficient: a preparer who ticks `pack_complete` whilst the GST control file is missing still gets `MISSING_ARTEFACT`. The JSON Schema is [schemas/self_review.json](schemas/self_review.json).
 
 A `bas` or `ias` self-review may also declare the first day of its period, such as `"period_start": "2026-01-01"`. A GST or PAYG withholding control posting dated before it is then `NOT_READY` with `PERIOD_ORDER`, which is what stops an earlier quarter's file. It must be an ISO date not later than `period_end`. The other profiles read no period start and refuse the key.
+
+A self-review may also hold these optional keys:
+
+- `items`: questions answered against the figures. Each is `{"name": ..., "answer": true or false, "covers": [...]}`, where `covers` lists activity-statement labels or trial-balance `AccountCode`s or `AccountID`s, with an optional `requires_artefact` naming a pack file. A `false` answer with a non-zero figure on a covered code, a `true` answer with none, or a `true` answer whose artefact is missing or empty is `NOT_READY` with `SELF_REVIEW_CONTRADICTION`.
+- `schedules`: any of `fixed_assets`, `depreciation`, `loans`, `inventory` and `prepayments`. Each needs its file in the pack (`fixed_asset_register.csv`, `depreciation_schedule.csv`, `loan_schedule.csv`, `stock_valuation.csv`, `prepayments_schedule.csv`), or it is `MISSING_ARTEFACT` or `EMPTY_ARTEFACT`.
+- `bank_accounts` and `bank_evidence_searched`: see the bank reconciliation above. An `ias` self-review refuses both.
+
+Every regular file in the pack directory must be cited by a profile slot, a tie-out `SourceFile`, an item's `requires_artefact`, a schedule or the review note; any other file is `UNREFERENCED_EVIDENCE`. A `.pdf` without a `%PDF-` header or a `%%EOF` trailer, or a `.xlsx` without a workbook and at least one worksheet, is `DAMAGED_ARTEFACT`. These findings are `NOT_READY` and carry evidence entries (`file`, `sha256`, `locator`) in the pack JSON, an `Evidence` column in the summary and an `evidence_file` column in `findings.csv`. Each `file` is relative to the reviewed pack directory; `view` refuses an absolute path, a URI scheme or drive prefix, and an empty, `.` or `..` segment.
 
 ### Open items
 
@@ -469,9 +488,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for verification and data handling.
 - Publication control state is decoded as UTF-8, including an optional BOM. Its writer emits UTF-8; alternate UTF-16 or UTF-32 control files are refused.
 - A `bas` pack's GST control accounts must be in the trial balance and roll forward to it, and a GST break carries a difference hint. The baseline tied only 1A less 1B to the control file. The differential's `bas` examples hold the GST control account and tie, so it compares them unchanged.
 - A `bas` self-review may declare `period_start`, and a GST control posting dated before it is a finding. The baseline refuses the key. The differential's self-reviews do not declare it, so it compares them unchanged.
-- A `year_end` pack lists `bank_rec` and `fs_mapping` under 'Controls not run' when their files are absent, computes `TIED` lines from the trial balance when `fs_mapping.csv` is present, and blocks `year_end` with `BANK_REC_UNVERIFIED` when any `Bank`-section trial-balance account lacks a verified period-end reconciliation (raising a client statement query only when `bank_evidence_searched` names the sources searched). On `month_end`, unverified `Bank`-section accounts are listed under 'Controls not run'. The baseline has neither `bank_rec` nor `fs_mapping` in `year_end`; for `year-end-ready` the differential takes both entries out before comparing byte for byte.
-- Optional `self_review.json` `items` (`name`, `answer`, `covers`, optional `requires_artefact`) cross-check self-review answers against posted figures and supporting artefacts (`SELF_REVIEW_CONTRADICTION`), and optional `schedules` require the matching supporting files (`fixed_assets`, `depreciation`, `loans`, `inventory`, `prepayments`). Unreferenced pack files raise `UNREFERENCED_EVIDENCE`, and damaged `.pdf` (missing `%PDF-` header or `%%EOF` trailer) or zero-sheet `.xlsx` files raise `DAMAGED_ARTEFACT`.
-- Findings may carry relative `evidence` links (`file`, `sha256`, `locator`), rendered as relative links in `readiness-summary.md` and an `evidence_file` column in `findings.csv`; `review-ready view` refuses any non-file scheme, traversal segment or symlink escaping the pack directory.
+- A `year_end` pack lists `bank_rec` and `fs_mapping` under 'Controls not run' when their files are absent, runs the bank reconciliation when `bank_rec.csv` is present, and computes `TIED` lines from the trial balance when `fs_mapping.csv` is present. The baseline has neither slot in `year_end`; for `year-end-ready` the differential takes both entries out before comparing byte for byte.
+- The self-review keys `items`, `schedules`, `bank_accounts` and `bank_evidence_searched`, the `bank_rec.csv` columns `AsAtDate` and `Status`, and the findings `SELF_REVIEW_CONTRADICTION`, `BANK_REC_UNVERIFIED`, `UNREFERENCED_EVIDENCE` and `DAMAGED_ARTEFACT` are native only. The baseline refuses the keys and columns. A finding with evidence adds an `evidence` member to the pack JSON, an `Evidence` column to the summary and an `evidence_file` column to `findings.csv`; a pack whose findings carry none keeps the baseline's shape. The differential's packs use none of these, so it compares them unchanged.
 - The `ias` profile is native only. The probe takes `ias` out of the command line's list of profile choices and out of the lists of profiles in refusals before comparing their text, and no case reviews an `ias` pack.
 - A `bas` pack lists `bank_rec` and `paygw_control_gl` under 'Controls not run' when their files are absent, and runs the bank reconciliation and the PAYG withholding tie-out when they are present. The baseline has no such slots. For every case that reviews a `bas` example the differential takes exactly those entries out of the native result, as it does for `fs_mapping`: its pack JSON, the summary's line and count, and the printed list of controls not run. Where that leaves no control, it writes what the renderer writes for none. It compares everything else byte for byte, and a result without exactly that entry is an unexplained difference. A `month_end` pack that supplies `prior_findings.csv` keeps the native output for no control not run in the comparison.
 - `queue` is new: the baseline has no command that lists several packs.

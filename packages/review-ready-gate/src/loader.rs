@@ -715,7 +715,9 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
         "period_end",
         "assertions",
     ];
-    const OPTIONAL: [&str; 3] = ["items", "schedules", "bank_evidence_searched"];
+    const OPTIONAL: [&str; 2] = ["items", "schedules"];
+    // An ias pack has no bank reconciliation slot, so it may not declare bank accounts.
+    const BANK: [&str; 2] = ["bank_accounts", "bank_evidence_searched"];
     let Some(pairs) = value.as_object() else {
         return false;
     };
@@ -725,6 +727,7 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
         && keys.iter().all(|k| {
             REQUIRED.contains(&k.as_str())
                 || OPTIONAL.contains(&k.as_str())
+                || (BANK.contains(&k.as_str()) && profile != "ias")
                 || (k == "period_start" && matches!(profile, "bas" | "ias"))
         })
 }
@@ -806,6 +809,7 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
         crate::engine::controls::schedule_evidence_file(schedule)
             .ok_or_else(|| format!("{path}: unknown schedule {}.", pytext::repr(schedule)))?;
     }
+    let bank_accounts = parse_string_list(&value, "bank_accounts", &path)?;
     let bank_evidence_searched = parse_string_list(&value, "bank_evidence_searched", &path)?;
     Ok(SelfReview {
         preparer_initials: initials,
@@ -816,6 +820,7 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
         assertions,
         items,
         schedules,
+        bank_accounts,
         bank_evidence_searched,
     })
 }

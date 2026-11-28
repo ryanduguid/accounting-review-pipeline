@@ -2,15 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-//! Additional readiness controls: self-review contradictions, per-bank-account
-//! reconciliation coverage, schedule-required evidence and pack file hygiene.
+//! Additional readiness controls: self-review contradictions, declared bank
+//! account reconciliation coverage, schedule-required evidence and pack file hygiene.
 use super::{BANK_PRECISION, Loaded, exact_sub};
 use crate::{Result, decimal::Decimal, loader::SourceSnapshot, models::*, profiles::Slot, pypath};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, path::Path};
 
 #[cfg(test)]
 mod tests;
@@ -27,20 +23,6 @@ pub fn schedule_evidence_file(schedule: &str) -> Option<&'static str> {
     SCHEDULES
         .iter()
         .find_map(|&(name, file)| (name == schedule).then_some(file))
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum BankVerdict {
-    Reconciled,
-    Difference(Decimal),
-    Unverified(String),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct BankAccountCoverage {
-    pub account_id: String,
-    pub account_name: String,
-    pub verdict: BankVerdict,
 }
 
 fn evidence_digest(evidence: &[SourceEvidence], filename: &str) -> Option<String> {
@@ -162,148 +144,89 @@ pub(super) fn apply_self_review_contradictions(
     Ok(())
 }
 
-pub(super) fn classify_bank_accounts(
-    loaded: &Loaded,
-    tolerance: &Decimal,
-) -> Result<Vec<BankAccountCoverage>> {
-    let Some(tb) = &loaded.trial_balance else {
-        return Ok(Vec::new());
-    };
-    let period_end = loaded.self_review.as_ref().map(|s| s.period_end);
-    let rec_by_id: BTreeMap<&str, &BankRecRow> = loaded
+/// Why a bank account lacks a verified period-end reconciliation, if it does. A
+/// row for an account the trial balance lacks, and amount breaks, stay with
+/// `apply_bank_rec`'s `BANK_REC_BREAK`.
+fn unverified_reason(loaded: &Loaded, account_id: &str) -> Option<String> {
+    let Some(row) = loaded
         .bank_rec
         .iter()
         .flatten()
-        .map(|row| (row.account_id.as_str(), row))
-        .collect();
-    let mut coverage = Vec::new();
-    for account in tb.iter().filter(|r| r.section.eq_ignore_ascii_case("Bank")) {
-        let verdict = classify_one_bank(
-            account,
-            rec_by_id.get(account.account_id.as_str()).copied(),
-            period_end,
-            tolerance,
-        )?;
-        coverage.push(BankAccountCoverage {
-            account_id: account.account_id.clone(),
-            account_name: account.account_name.clone(),
-            verdict,
+        .find(|row| row.account_id == account_id)
+    else {
+        let in_tb = (loaded.trial_balance.iter().flatten()).any(|row| row.account_id == account_id);
+        return Some(if in_tb {
+            "no bank reconciliation row was supplied for it".into()
+        } else {
+            "the trial balance holds no such AccountID".into()
         });
-    }
-    Ok(coverage)
-}
-
-fn classify_one_bank(
-    account: &TrialBalanceRow,
-    row: Option<&BankRecRow>,
-    period_end: Option<crate::isodate::Date>,
-    tolerance: &Decimal,
-) -> Result<BankVerdict> {
-    let Some(row) = row else {
-        return Ok(BankVerdict::Unverified(
-            "no bank reconciliation row was supplied for this Bank account".into(),
-        ));
     };
     if row.unverified {
-        return Ok(BankVerdict::Unverified(
-            "bank reconciliation row is marked UNVERIFIED".into(),
-        ));
+        return Some("its bank reconciliation row is marked UNVERIFIED".into());
     }
-    if let (Some(as_at), Some(expected)) = (row.as_at, period_end)
-        && as_at != expected
-    {
-        return Ok(BankVerdict::Unverified(format!(
-            "bank reconciliation date {} does not match period_end {}",
+    let period_end = loaded.self_review.as_ref().map(|s| s.period_end);
+    match (row.as_at, period_end) {
+        (Some(as_at), Some(end)) if as_at != end => Some(format!(
+            "its bank reconciliation is dated {}, not period_end {}",
             as_at.iso(),
-            expected.iso()
-        )));
+            end.iso()
+        )),
+        _ => None,
     }
-    let stmt_diff = exact_sub(&row.statement_balance, &row.gl_balance, BANK_PRECISION)?;
-    if stmt_diff.abs() > *tolerance {
-        return Ok(BankVerdict::Difference(stmt_diff));
-    }
-    let ledger = exact_sub(&account.ytd_debit, &account.ytd_credit, BANK_PRECISION)?;
-    let gl_diff = exact_sub(&row.gl_balance, &ledger, BANK_PRECISION)?;
-    if gl_diff.abs() > *tolerance {
-        return Ok(BankVerdict::Difference(gl_diff));
-    }
-    Ok(BankVerdict::Reconciled)
 }
 
-fn unverified_bank_finding(
-    entry: &BankAccountCoverage,
-    reason: &str,
-    searched: &[String],
-    tb_sha: Option<&str>,
-) -> Finding {
-    let statement_note = if searched.is_empty() {
-        " No evidence sources were declared searched, so no client statement request was raised."
-            .into()
-    } else {
-        format!(
-            " Client query: please supply the year-end bank statement for {} ({}); searched {}.",
-            entry.account_name,
-            entry.account_id,
-            searched.join(", ")
-        )
-    };
-    let mut finding = Finding::new(
-        "BANK_REC_UNVERIFIED",
-        "BLOCKED",
-        "bank_rec",
-        format!(
-            "Bank account {} ({}) is unverified at period end: {reason}.{statement_note}",
-            entry.account_id, entry.account_name
-        ),
-        "Do not finalise year end. Supply a verified period-end bank reconciliation for every Bank account.",
-    );
-    if let Some(sha) = tb_sha {
-        finding = finding.with_evidence(EvidenceLink {
-            file: "trial_balance.csv".into(),
-            sha256: sha.to_owned(),
-            locator: format!("account:{}", entry.account_id),
-        });
-    }
-    finding
-}
-
+/// Each bank account the self-review declares, and each account `bank_rec.csv`
+/// lists, needs a verified reconciliation at period end: `BLOCKED` in
+/// `year_end`, `NOT_READY` otherwise.
 pub(super) fn apply_bank_coverage(
     profile: &str,
     loaded: &Loaded,
-    tolerance: &Decimal,
     evidence: &[SourceEvidence],
-    controls_not_run: &mut Vec<ControlNotRun>,
     findings: &mut Vec<Finding>,
-) -> Result<()> {
-    let coverage = classify_bank_accounts(loaded, tolerance)?;
-    let searched = loaded
-        .self_review
-        .as_ref()
-        .map_or(&[][..], |s| s.bank_evidence_searched.as_slice());
+) {
+    let Some(review) = &loaded.self_review else {
+        return;
+    };
+    let status = if profile == "year_end" {
+        "BLOCKED"
+    } else {
+        "NOT_READY"
+    };
     let tb_sha = evidence_digest(evidence, "trial_balance.csv");
-    for entry in &coverage {
-        let BankVerdict::Unverified(reason) = &entry.verdict else {
+    let accounts: BTreeSet<&String> = review
+        .bank_accounts
+        .iter()
+        .chain(loaded.bank_rec.iter().flatten().map(|row| &row.account_id))
+        .collect();
+    for account_id in accounts {
+        let Some(reason) = unverified_reason(loaded, account_id) else {
             continue;
         };
-        if profile == "year_end" {
-            findings.push(unverified_bank_finding(
-                entry,
-                reason,
-                searched,
-                tb_sha.as_deref(),
-            ));
+        let query = if review.bank_evidence_searched.is_empty() {
+            " No evidence sources were declared searched, so no client statement request was raised."
+                .into()
         } else {
-            controls_not_run.push(ControlNotRun {
-                slot: format!("bank_rec:{}", entry.account_id),
-                filename: "bank_rec.csv".into(),
-                reason: format!(
-                    "Bank account {} ({}): {reason}",
-                    entry.account_id, entry.account_name
-                ),
+            format!(
+                " Client query: please supply the period-end bank statement for account {account_id}; searched {}.",
+                review.bank_evidence_searched.join(", ")
+            )
+        };
+        let mut finding = Finding::new(
+            "BANK_REC_UNVERIFIED",
+            status,
+            "bank_rec",
+            format!("Bank account {account_id} is unverified at period end: {reason}.{query}"),
+            "Return the pack. Supply a verified period-end bank reconciliation for every declared bank account.",
+        );
+        if let Some(sha) = &tb_sha {
+            finding = finding.with_evidence(EvidenceLink {
+                file: "trial_balance.csv".into(),
+                sha256: sha.clone(),
+                locator: format!("account:{account_id}"),
             });
         }
+        findings.push(finding);
     }
-    Ok(())
 }
 
 pub fn pdf_intact(bytes: &[u8]) -> bool {
@@ -426,9 +349,9 @@ fn referenced_pack_files(
     }
     if let Some(ack) = acknowledgement_path
         && ack.parent().is_some_and(|p| pypath::same_path(p, pack_dir))
-        && let Some(name) = ack.file_name().and_then(|n| n.to_str())
+        && let Some(name) = ack.file_name()
     {
-        referenced.insert(name.to_owned());
+        referenced.insert(pypath::decode_os(name));
     }
     referenced
 }

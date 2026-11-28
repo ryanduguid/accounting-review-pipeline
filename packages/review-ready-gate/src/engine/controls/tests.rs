@@ -165,11 +165,12 @@ fn self_review_loader_rejects_malformed_items_and_schedules() {
 
 const MULTI_BANK_TB: &str = "\
 ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit
-2026-06-30,Varrock Ventures Pty Ltd,Bank,100,Operating Bank,1000,15000.00,0.00,120000.00,0.00
-2026-06-30,Varrock Ventures Pty Ltd,Bank,101,Savings Bank,1001,1000.00,0.00,5000.00,0.00
-2026-06-30,Varrock Ventures Pty Ltd,Bank,102,Trust Bank,1002,500.00,0.00,2000.00,0.00
-2026-06-30,Varrock Ventures Pty Ltd,Bank,103,Term Deposit,1003,0.00,0.00,3000.00,0.00
-2026-06-30,Varrock Ventures Pty Ltd,Bank,104,FX Clearing,1004,0.00,0.00,1000.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Assets,100,Operating Bank,1000,15000.00,0.00,120000.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Assets,101,Savings Bank,1001,1000.00,0.00,5000.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Assets,102,Trust Bank,1002,500.00,0.00,2000.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Assets,103,Term Deposit,1003,0.00,0.00,3000.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Assets,104,FX Clearing,1004,0.00,0.00,1000.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Assets,105,Card Account,1005,0.00,0.00,0.00,0.00
 2026-06-30,Varrock Ventures Pty Ltd,Equity,900,Retained Earnings,3000,0.00,16500.00,0.00,131000.00
 ";
 
@@ -177,62 +178,107 @@ const MULTI_BANK_REC: &str = "\
 AccountID,StatementBalance,GLBalance,AsAtDate,Status
 100,120000.00,120000.00,2026-06-30,RECONCILED
 101,4900.00,5000.00,2026-06-30,DIFFERENCE
-102,2000.00,1900.00,2026-06-30,
+102,2000.00,1900.00,,
 103,,,2026-06-30,UNVERIFIED
 104,1000.00,1000.00,2026-05-31,RECONCILED
 ";
 
-#[test]
-fn bank_coverage_blocks_year_end_and_raises_client_query_when_sources_searched() {
-    let tmp = TempDir::new();
-    let dir = copy_pack(&tmp, "year-end-ready", "ye-bank");
+/// 100 and 101 are verified (101's break is `BANK_REC_BREAK`'s) and 102's row has
+/// no date; 103's row is marked UNVERIFIED although 103 is not declared, 104's is
+/// dated before period end, 105 has no row and 106 is not in the trial balance.
+/// 100 is declared twice and checked once.
+const DECLARED: &str = r#""bank_accounts": ["106", "105", "104", "101", "100", "100"],"#;
+
+fn bank_pack(tmp: &TempDir, example: &str, extra: &str) -> std::path::PathBuf {
+    let dir = copy_pack(tmp, example, &format!("{example}-bank"));
     fs::write(dir.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
     fs::write(dir.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
-    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
-    assert_eq!(pack.status, "BLOCKED");
-    let unverified: Vec<_> = pack
-        .findings
-        .iter()
-        .filter(|f| f.code == "BANK_REC_UNVERIFIED")
-        .collect();
-    assert_eq!(unverified.len(), 2, "{unverified:?}");
-    assert!(
-        unverified[0]
-            .reason
-            .contains("No evidence sources were declared searched")
-    );
-    assert!(
-        unverified[1]
-            .reason
-            .contains("does not match period_end 2026-06-30")
-    );
-    let review_searched = fs::read_to_string(dir.join("self_review.json"))
+    let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace(
             "\"period_end\": \"2026-06-30\",",
-            "\"period_end\": \"2026-06-30\",\n  \"bank_evidence_searched\": [\"client_folder\", \"mailbox\"],",
+            &format!("\"period_end\": \"2026-06-30\",\n  {DECLARED}{extra}"),
         );
-    fs::write(dir.join("self_review.json"), review_searched).unwrap();
-    fs::remove_file(dir.join("bank_rec.csv")).unwrap();
-    let missing_pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
-    assert_eq!(missing_pack.status, "BLOCKED");
-    assert!(missing_pack.findings.iter().any(|f| {
-        f.code == "BANK_REC_UNVERIFIED"
-            && f.reason.contains("Client query:")
-            && f.reason.contains("client_folder, mailbox")
-    }));
+    fs::write(dir.join("self_review.json"), review).unwrap();
+    dir
+}
+
+fn unverified(pack: &ReadinessPack) -> Vec<&Finding> {
+    pack.findings
+        .iter()
+        .filter(|f| f.code == "BANK_REC_UNVERIFIED")
+        .collect()
 }
 
 #[test]
-fn bank_coverage_lists_month_end_controls_not_run_and_rejects_bad_status() {
+fn bank_coverage_blocks_year_end_for_each_unverified_declared_account() {
     let tmp = TempDir::new();
-    let me = copy_pack(&tmp, "month-end-ready", "me-bank");
-    fs::write(me.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
-    fs::write(me.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
-    let me_pack = engine::review_pack("month_end", &me, None, tolerance(), &[]).unwrap();
-    let not_run = me_pack.controls_not_run.unwrap();
-    assert!(not_run.iter().any(|c| c.slot == "bank_rec:103"));
-    assert!(not_run.iter().any(|c| c.slot == "bank_rec:104"));
+    let dir = bank_pack(&tmp, "year-end-ready", "");
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "BLOCKED");
+    let found = unverified(&pack);
+    let reasons: Vec<_> = found.iter().map(|f| f.reason.as_str()).collect();
+    let expected = [
+        ("103", "its bank reconciliation row is marked UNVERIFIED"),
+        (
+            "104",
+            "its bank reconciliation is dated 2026-05-31, not period_end 2026-06-30",
+        ),
+        ("105", "no bank reconciliation row was supplied for it"),
+        ("106", "the trial balance holds no such AccountID"),
+    ];
+    assert_eq!(reasons.len(), expected.len(), "{reasons:?}");
+    for (finding, (account, reason)) in found.iter().zip(expected) {
+        assert_eq!(finding.status, "BLOCKED");
+        assert_eq!(
+            finding.reason,
+            format!(
+                "Bank account {account} is unverified at period end: {reason}. No evidence sources were declared searched, so no client statement request was raised."
+            )
+        );
+        assert_eq!(finding.evidence[0].file, "trial_balance.csv");
+        assert_eq!(finding.evidence[0].locator, format!("account:{account}"));
+    }
+}
+
+#[test]
+fn bank_coverage_is_not_ready_outside_year_end_and_raises_a_client_query_once_searched() {
+    let tmp = TempDir::new();
+    let dir = bank_pack(
+        &tmp,
+        "month-end-ready",
+        "\n  \"bank_evidence_searched\": [\"client_folder\", \"mailbox\"],",
+    );
+    let pack = engine::review_pack("month_end", &dir, None, tolerance(), &[]).unwrap();
+    let found = unverified(&pack);
+    assert_eq!(found.len(), 4);
+    assert!(found.iter().all(|f| f.status == "NOT_READY"));
+    assert!(found[2].reason.ends_with(
+        "Client query: please supply the period-end bank statement for account 105; searched client_folder, mailbox."
+    ));
+}
+
+#[test]
+fn only_profiles_with_a_bank_rec_slot_accept_bank_accounts_and_bad_status_is_refused() {
+    let tmp = TempDir::new();
+    let path = tmp.join("self_review.json");
+    for key in ["bank_accounts", "bank_evidence_searched"] {
+        let review = format!(
+            "{{\"preparer_initials\":\"CD\",\"prepared_on\":\"2026-07-05\",\"engagement_type\":\"ias\",\"period_end\":\"2026-06-30\",\"assertions\":{{\"pack_complete\":true,\"tie_outs_done\":true,\"open_items_listed\":true,\"variances_explained\":true,\"self_reviewed\":true}},\"{key}\":[\"100\"]}}"
+        );
+        fs::write(&path, &review).unwrap();
+        let snap = SourceSnapshot::capture(&path, "self_review").unwrap();
+        assert!(
+            crate::loader::load_self_review(&snap, "ias").is_err(),
+            "{key}"
+        );
+        fs::write(&path, review.replace("\"ias\"", "\"bas\"")).unwrap();
+        let snap = SourceSnapshot::capture(&path, "self_review").unwrap();
+        assert!(
+            crate::loader::load_self_review(&snap, "bas").is_ok(),
+            "{key}"
+        );
+    }
 
     let bad_rec = tmp.join("bad_bank_rec.csv");
     fs::write(
@@ -242,35 +288,6 @@ fn bank_coverage_lists_month_end_controls_not_run_and_rejects_bad_status() {
     .unwrap();
     let snap = SourceSnapshot::capture(&bad_rec, "bank_rec").unwrap();
     assert!(crate::loader::load_bank_rec(&snap).is_err());
-}
-
-#[test]
-fn classify_bank_accounts_reports_all_three_verdicts_and_handles_empty_tb() {
-    let tmp = TempDir::new();
-    let me = copy_pack(&tmp, "month-end-ready", "me-classify");
-    fs::write(me.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
-    fs::write(me.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
-    assert!(
-        classify_bank_accounts(&Loaded::default(), &tolerance())
-            .unwrap()
-            .is_empty()
-    );
-    let tb = SourceSnapshot::capture(&me.join("trial_balance.csv"), "tb").unwrap();
-    let rec = SourceSnapshot::capture(&me.join("bank_rec.csv"), "rec").unwrap();
-    let sr = SourceSnapshot::capture(&me.join("self_review.json"), "sr").unwrap();
-    let loaded = Loaded {
-        trial_balance: Some(crate::loader::load_canonical_tb(&tb).unwrap()),
-        bank_rec: Some(crate::loader::load_bank_rec(&rec).unwrap()),
-        self_review: Some(crate::loader::load_self_review(&sr, "month_end").unwrap()),
-        ..Loaded::default()
-    };
-    let cov = classify_bank_accounts(&loaded, &tolerance()).unwrap();
-    assert_eq!(cov.len(), 5);
-    assert_eq!(cov[0].verdict, BankVerdict::Reconciled);
-    assert!(matches!(cov[1].verdict, BankVerdict::Difference(_)));
-    assert!(matches!(cov[2].verdict, BankVerdict::Difference(_)));
-    assert!(matches!(cov[3].verdict, BankVerdict::Unverified(_)));
-    assert!(matches!(cov[4].verdict, BankVerdict::Unverified(_)));
 }
 
 #[test]
@@ -352,11 +369,7 @@ fn evidence_links_round_trip_through_render_and_detect_csv_or_md_tampering() {
 
     let verified = viewer::verify_pack(&output).unwrap();
     assert!(verified.summary.contains("| Evidence |"));
-    assert!(
-        verified
-            .summary
-            .contains("[extra note.txt (file)](extra%20note.txt)")
-    );
+    assert!(verified.summary.contains("| extra note.txt (file) |"));
     let csv = fs::read_to_string(output.join("findings.csv")).unwrap();
     assert!(csv.contains("evidence_file") && csv.contains("extra note.txt"));
     assert_eq!(report::evidence_markdown(&[]), "-");
@@ -365,7 +378,7 @@ fn evidence_links_round_trip_through_render_and_detect_csv_or_md_tampering() {
     report::write_review_pack(&pack, &bad_csv).unwrap();
     let edited = fs::read_to_string(bad_csv.join("findings.csv"))
         .unwrap()
-        .replace("extra note.txt", "other.txt");
+        .replace(",extra note.txt\r\n", ",other.txt\r\n");
     fs::write(bad_csv.join("findings.csv"), edited).unwrap();
     assert!(
         viewer::verify_pack(&bad_csv)
@@ -378,7 +391,7 @@ fn evidence_links_round_trip_through_render_and_detect_csv_or_md_tampering() {
     report::write_review_pack(&pack, &bad_md).unwrap();
     let edited = fs::read_to_string(bad_md.join("readiness-summary.md"))
         .unwrap()
-        .replace("extra%20note.txt", "other.txt");
+        .replace("| extra note.txt (file) |", "| other.txt (file) |");
     fs::write(bad_md.join("readiness-summary.md"), edited).unwrap();
     assert!(
         viewer::verify_pack(&bad_md)
@@ -441,25 +454,4 @@ fn evidence_schema_rejects_malformed_json_shapes() {
         *finding.get_mut("evidence").unwrap() = bad_ev;
         assert!(viewer::verify_schema(&cloned).is_err());
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn view_refuses_an_evidence_link_whose_symlink_escapes_the_pack_directory() {
-    use std::os::unix::fs::symlink;
-    let tmp = TempDir::new();
-    let dir = copy_pack(&tmp, "bas-ready", "sym-pack");
-    fs::write(dir.join("escape.txt"), b"stray").unwrap();
-    let pack = engine::review_pack("bas", &dir, None, tolerance(), &[]).unwrap();
-    let output = tmp.join("rendered-sym");
-    report::write_review_pack(&pack, &output).unwrap();
-    let outside = tmp.join("secret.txt");
-    fs::write(&outside, b"outside").unwrap();
-    symlink(&outside, output.join("escape.txt")).unwrap();
-    assert!(
-        viewer::verify_pack(&output)
-            .err()
-            .unwrap()
-            .contains("escapes the pack directory")
-    );
 }

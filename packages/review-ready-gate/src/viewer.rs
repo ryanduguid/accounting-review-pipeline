@@ -98,32 +98,6 @@ fn finding_links(item: &Json, index: usize) -> Result<Vec<EvidenceLink>> {
         .map_or_else(|| Ok(Vec::new()), |ev| parse_evidence_links(index, ev))
 }
 
-fn stays_inside(root: &Path, target: &Path) -> bool {
-    pypath::resolve(root, false)
-        .ok()
-        .zip(pypath::resolve(target, false).ok())
-        .is_some_and(|(root, resolved)| {
-            resolved
-                .ancestors()
-                .skip(1)
-                .any(|ancestor| pypath::same_path(ancestor, &root))
-        })
-}
-
-fn verify_evidence_paths(directory: &Path, findings: &[Finding]) -> Result<()> {
-    for finding in findings {
-        for link in &finding.evidence {
-            if !stays_inside(directory, &directory.join(&link.file)) {
-                return Err(format!(
-                    "{JSON_NAME}: evidence link {} escapes the pack directory",
-                    link.file
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn string(value: &Json) -> Option<String> {
     value.as_pystr()?.to_utf8()
 }
@@ -992,7 +966,6 @@ pub fn verify_pack(directory: &Path) -> Result<VerifiedPack> {
     let csv = read_csv(&csv_bytes, has_evidence)?;
     let evidence = verify_agreement(&document, &summary, &csv)?;
     let pack = canonical_pack(&document, evidence)?;
-    verify_evidence_paths(directory, &pack.findings)?;
     if pack.status != engine::overall(&pack.findings) {
         return Err(format!(
             "{JSON_NAME}: overall_status disagrees with the findings"

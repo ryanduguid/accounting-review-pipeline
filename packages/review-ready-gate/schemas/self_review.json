@@ -2,15 +2,27 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ryanduguid/workpaper-review-gate/blob/main/schemas/self_review.json",
   "title": "Self-review declaration",
-  "description": "Shape of self_review.json. The CLI also requires prepared_on not earlier than period_end, period_start not later than period_end, engagement_type matching --profile, JSON booleans only, and no control or formatting characters. Only a bas or ias self-review may declare period_start. Any assertion that is not true is NOT_READY; the assertions are necessary, not sufficient.",
+  "description": "Shape of self_review.json. The CLI also requires prepared_on not earlier than period_end, period_start not later than period_end, engagement_type matching --profile, JSON booleans only, and no control or formatting characters. Only a bas or ias self-review may declare period_start, and an ias self-review may not declare bank_accounts or bank_evidence_searched. Any assertion that is not true is NOT_READY; the assertions are necessary, not sufficient.",
   "type": "object",
   "additionalProperties": false,
-  "if": {
-    "properties": { "engagement_type": { "enum": ["bas", "ias"] } }
-  },
-  "else": {
-    "properties": { "period_start": false }
-  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "engagement_type": { "enum": ["bas", "ias"] } }
+      },
+      "else": {
+        "properties": { "period_start": false }
+      }
+    },
+    {
+      "if": {
+        "properties": { "engagement_type": { "const": "ias" } }
+      },
+      "then": {
+        "properties": { "bank_accounts": false, "bank_evidence_searched": false }
+      }
+    }
+  ],
   "required": [
     "preparer_initials",
     "prepared_on",
@@ -39,6 +51,38 @@
     "period_start": {
       "type": "string",
       "format": "date"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "answer", "covers"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "answer": { "type": "boolean" },
+          "covers": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "requires_artefact": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "schedules": {
+      "type": "array",
+      "items": {
+        "enum": ["fixed_assets", "depreciation", "loans", "inventory", "prepayments"]
+      }
+    },
+    "bank_accounts": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "bank_evidence_searched": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
     },
     "assertions": {
       "type": "object",

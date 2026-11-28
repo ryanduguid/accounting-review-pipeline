@@ -122,11 +122,7 @@ pub fn evidence_markdown(links: &[EvidenceLink]) -> String {
     }
     links
         .iter()
-        .map(|link| {
-            let label = md_cell(&format!("{} ({})", link.file, link.locator));
-            let target = md_cell(&link.file.replace(' ', "%20"));
-            format!("[{label}]({target})")
-        })
+        .map(|link| md_cell(&format!("{} ({})", link.file, link.locator)))
         .collect::<Vec<_>>()
         .join(", ")
 }
