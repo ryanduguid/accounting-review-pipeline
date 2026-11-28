@@ -475,6 +475,10 @@ fn a_credential_used_as_a_column_heading_is_redacted_from_the_refusal() {
             path(&documents),
             "--currency",
             "AUD",
+            "--period-start",
+            "2026-09-01",
+            "--period-end",
+            "2026-09-30",
         ]);
         assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
