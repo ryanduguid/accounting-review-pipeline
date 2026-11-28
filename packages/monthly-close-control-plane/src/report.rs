@@ -113,11 +113,13 @@ pub fn gst_tolerance_line(absolute: &str, percentage: &str) -> String {
     )
 }
 /// The scope line telling a reviewer that input text was altered.
-pub fn redaction_line(count: &Json) -> String {
-    format!(
-        "- Credential-shaped input values redacted: {}.",
-        pyjson::repr(count)
-    )
+pub fn redaction_line(count: Option<&Json>) -> Option<String> {
+    count.map(|count| {
+        format!(
+            "- Credential-shaped input values redacted: {}.",
+            pyjson::repr(count)
+        )
+    })
 }
 
 pub fn producer_line(producer: &Json) -> String {
@@ -448,7 +450,9 @@ pub fn as_markdown(pack: &CloseReviewPack) -> Result<PyStr> {
         lines.push(gst_tolerance_line(&money(absolute)?, &percentage(percent)?));
     }
     if pack.redacted_credentials > 0 {
-        lines.push(redaction_line(&Json::int(pack.redacted_credentials as i64)));
+        lines.extend(redaction_line(Some(&Json::int(
+            pack.redacted_credentials as i64,
+        ))));
     }
     lines.extend(pack.producer.as_ref().map(producer_line));
     lines.extend([String::new(), "## Source evidence".into(), String::new()]);

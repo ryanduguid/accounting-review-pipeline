@@ -744,11 +744,7 @@ fn expected_scope(document: &Json, register: bool) -> Result<Vec<String>> {
         )));
     }
     lines.extend(gst_tolerance_line(document));
-    lines.extend(
-        document
-            .get("redacted_credentials")
-            .map(report::redaction_line),
-    );
+    lines.extend(report::redaction_line(document.get("redacted_credentials")));
     lines.extend(document.get("producer").map(report::producer_line));
     Ok(lines)
 }
@@ -1517,11 +1513,7 @@ pub fn render_verified(pack: &VerifiedPack) -> Result<String> {
         )));
     }
     lines.extend(gst_tolerance_line(document));
-    lines.extend(
-        document
-            .get("redacted_credentials")
-            .map(report::redaction_line),
-    );
+    lines.extend(report::redaction_line(document.get("redacted_credentials")));
     lines.extend(document.get("producer").map(report::producer_line));
     lines.extend([String::new(), "Source evidence".into(), String::new()]);
     let sources = document.at("source_sha256");
