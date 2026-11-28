@@ -743,10 +743,15 @@ fn expected_scope(document: &Json, register: bool) -> Result<Vec<String>> {
             document,
         )));
     }
-    lines.extend(gst_tolerance_line(document));
-    lines.extend(report::redaction_line(document.get("redacted_credentials")));
-    lines.extend(document.get("producer").map(report::producer_line));
+    lines.extend(scope_tail(document));
     Ok(lines)
+}
+/// The scope lines after the controls: GST tolerances, redactions and the producer.
+fn scope_tail(document: &Json) -> impl Iterator<Item = String> {
+    gst_tolerance_line(document)
+        .into_iter()
+        .chain(report::redaction_line(document.get("redacted_credentials")))
+        .chain(document.get("producer").map(report::producer_line))
 }
 fn gst_tolerance_line(document: &Json) -> Option<String> {
     let thresholds = document.at("thresholds");
@@ -1512,9 +1517,7 @@ pub fn render_verified(pack: &VerifiedPack) -> Result<String> {
             document,
         )));
     }
-    lines.extend(gst_tolerance_line(document));
-    lines.extend(report::redaction_line(document.get("redacted_credentials")));
-    lines.extend(document.get("producer").map(report::producer_line));
+    lines.extend(scope_tail(document));
     lines.extend([String::new(), "Source evidence".into(), String::new()]);
     let sources = document.at("source_sha256");
     for key in keys(sources) {
