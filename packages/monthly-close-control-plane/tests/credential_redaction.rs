@@ -50,7 +50,7 @@ const SECRETS: [&str; 5] = [
 /// Each secret as it might be pasted into a memo.
 fn planted(index: usize) -> String {
     let secret = SECRETS[index % SECRETS.len()];
-    if index % SECRETS.len() == 0 {
+    if index.is_multiple_of(SECRETS.len()) {
         format!("Bearer {secret}")
     } else {
         secret.to_owned()
