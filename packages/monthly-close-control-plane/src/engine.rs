@@ -47,6 +47,8 @@ pub struct CloseReviewPack {
     /// The build that wrote the pack. Only the command line sets it; the
     /// library leaves it unset so its output matches the frozen Python baseline.
     pub producer: Option<Json>,
+    /// Credential-shaped input values replaced as the sources were read.
+    pub redacted_credentials: usize,
 }
 impl CloseReviewPack {
     pub fn client_queries(&self) -> Result<Vec<ClientQuery>> {
@@ -1076,6 +1078,7 @@ pub fn review_with(
     config: &ReviewConfig,
     capture: &mut impl FnMut(&Path, &str) -> Result<SourceSnapshot>,
 ) -> Result<CloseReviewPack> {
+    crate::redact::take();
     if config.mapping_policy_path.is_some() && config.mapping_path.is_none() {
         return Err("A mapping policy requires a supplied account mapping.".into());
     }
@@ -1421,5 +1424,6 @@ pub fn review_with(
         relied_on,
         equity_reconciliation: equity_result,
         producer: None,
+        redacted_credentials: crate::redact::take(),
     })
 }

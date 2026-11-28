@@ -1,0 +1,172 @@
+// Copyright 2026 Ryan Duguid
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+
+//! Credential-shaped values in input text. Every CSV and JSON text field passes
+//! through [`credentials`] as it is read, so a token pasted into a memo never
+//! reaches a pack, a listing, an error message or an MCP response.
+//!
+//! A word (a run of letters, digits and `-_./+=~`) is replaced when it follows
+//! `Bearer`, holds an AWS access key id, looks like a JWT, holds 32 or more
+//! hexadecimal digits, or is 32 or more characters of letters and digits that
+//! switch between upper case, lower case and digit at least once every 4
+//! characters and are not hyphenated hexadecimal. Invoice numbers, BSBs, ABNs,
+//! account numbers, GUIDs and hyphenated prose stay as written.
+
+use std::cell::Cell;
+
+/// What a redacted word becomes.
+pub const MARKER: &str = "[REDACTED credential]";
+
+thread_local! {
+    static REDACTED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Words redacted on this thread since the last call; resets the count.
+pub fn take() -> usize {
+    REDACTED.with(|count| count.replace(0))
+}
+
+/// `text` with each credential-shaped word replaced by [`MARKER`].
+pub fn credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut previous = "";
+    let mut gap_is_space = true;
+    let mut rest = text;
+    while let Some(start) = rest.find(is_word) {
+        let (gap, tail) = rest.split_at(start);
+        out.push_str(gap);
+        gap_is_space &= gap.chars().all(char::is_whitespace);
+        let end = tail.find(|c| !is_word(c)).unwrap_or(tail.len());
+        let (word, after) = tail.split_at(end);
+        // A sentence's closing full stop is not part of the word.
+        let core = word.trim_end_matches('.');
+        let bearer = gap_is_space && !gap.is_empty() && previous.eq_ignore_ascii_case("bearer");
+        if (bearer && core.len() >= 16) || shaped(core) {
+            REDACTED.with(|count| count.set(count.get() + 1));
+            out.push_str(MARKER);
+            out.push_str(&word[core.len()..]);
+        } else {
+            out.push_str(word);
+        }
+        previous = core;
+        gap_is_space = true;
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-_./+=~".contains(c)
+}
+
+fn shaped(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    let aws = bytes.windows(20).any(|w| {
+        (w.starts_with(b"AKIA") || w.starts_with(b"ASIA"))
+            && w[4..]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    });
+    let jwt = word.contains("eyJ") && word.matches('.').count() >= 2 && word.len() >= 24;
+    let hex = bytes
+        .split(|b| !b.is_ascii_hexdigit())
+        .any(|run| run.len() >= 32);
+    // Upper case, lower case or digit for each alphanumeric byte. A random token
+    // switches class every few characters; hyphenated prose with a year rarely does.
+    let classes: Vec<u8> = bytes
+        .iter()
+        .filter(|b| b.is_ascii_alphanumeric())
+        .map(|b| match b {
+            b'A'..=b'Z' => 0,
+            b'a'..=b'z' => 1,
+            _ => 2,
+        })
+        .collect();
+    let switches = classes.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    let letter = classes.iter().any(|&class| class < 2);
+    let digit = classes.contains(&2);
+    // Hyphenated hexadecimal is an identifier such as a GUID; the hex test above
+    // catches an unbroken run.
+    let identifier = bytes
+        .iter()
+        .all(|b| b.is_ascii_hexdigit() || !b.is_ascii_alphanumeric());
+    let long = word.len() >= 32 && letter && digit && !identifier && switches * 4 >= word.len();
+    aws || jwt || hex || long
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn redacted(text: &str) -> (String, usize) {
+        take();
+        let out = credentials(text);
+        (out, take())
+    }
+
+    #[test]
+    fn each_credential_shape_is_replaced_and_counted() {
+        for (text, expected) in [
+            (
+                "Feed token Bearer Zq7Lm2Xv9Rt4Kp8W pasted",
+                "Feed token Bearer [REDACTED credential] pasted",
+            ),
+            (
+                "authorization: bearer  abcdefghijklmnop",
+                "authorization: bearer  [REDACTED credential]",
+            ),
+            ("key=AKIAQ7XRDW3MFB2LZK5T.", "[REDACTED credential]."),
+            ("ASIAQ7XRDW3MFB2LZK5T", "[REDACTED credential]"),
+            (
+                "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln",
+                "jwt [REDACTED credential]",
+            ),
+            (
+                "hash 9f86d081884c7d659a2feaa0c55ad015 end",
+                "hash [REDACTED credential] end",
+            ),
+            (
+                "Rk9_vT2-mQ8xLp4ZsW7nBc1YdF6hJg3uKe0aPq5oVi8XtN2r",
+                "[REDACTED credential]",
+            ),
+            (
+                "ref k3j9x2m8p4q7r1t6v0w5y8z2a4b6c8d0",
+                "ref [REDACTED credential]",
+            ),
+        ] {
+            assert_eq!(redacted(text), (expected.to_owned(), 1), "{text}");
+        }
+    }
+
+    #[test]
+    fn two_credentials_count_twice() {
+        let (out, count) = redacted("AKIAQ7XRDW3MFB2LZK5T then ASIAQ7XRDW3MFB2LZK5T");
+        assert_eq!(out, format!("{MARKER} then {MARKER}"));
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn accounting_identifiers_and_prose_are_kept() {
+        for text in [
+            "INV-000123",
+            "BSB 062-000 account 1234 5678",
+            "ABN 51 824 753 556",
+            "8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+            "8D1A8F4E-1B2C-4D3E-9F40-123456789ABC",
+            "Fabricated invoice to Lumbridge Traders, paid 2026-07-04.",
+            "Bearer bonds held",
+            "Bearer: Zq7Lm2Xv9Rt4Kp8Wn3",
+            "Paid by bearer cheque short",
+            "https://example.com.au/invoices/2026/july-rent-statement",
+            "AKIAshort",
+            "eyJ.only.dots",
+            "Interstate-freight-surcharge-for-July-2026",
+            "deadbeef",
+            "",
+        ] {
+            assert_eq!(redacted(text), (text.to_owned(), 0), "{text}");
+        }
+    }
+}

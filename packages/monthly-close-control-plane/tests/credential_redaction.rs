@@ -198,11 +198,33 @@ fn review_pack_and_drivers_redact_and_count_planted_credentials() {
 fn reconcile_redacts_planted_credentials() {
     let temp = TempDir::new();
     let transactions = temp.join("clearing.csv");
-    plant(
-        "clearing-june.csv",
-        &transactions,
-        &["Reference", "Description"],
-    );
+    let mut csv = pycsv::write_record(&[
+        "Tenant",
+        "AccountID",
+        "Currency",
+        "TransactionID",
+        "Date",
+        "Reference",
+        "Description",
+        "Debit",
+        "Credit",
+    ]);
+    for (index, planted) in PLANTED.iter().enumerate() {
+        let id = format!("june{index}");
+        let description = format!("Receipt {planted}");
+        csv += &pycsv::write_record(&[
+            "Demo",
+            "clearing",
+            "AUD",
+            &id,
+            "2026-06-30",
+            planted,
+            &description,
+            "20",
+            "0",
+        ]);
+    }
+    fs::write(&transactions, csv).unwrap();
     let out = temp.join("out");
     let output = run(&[
         "reconcile",
@@ -308,7 +330,10 @@ fn listing_commands_redact_planted_credentials() {
                 "AUD",
             ],
         ),
-        ("statement", vec!["--statement", &statement, "--currency", "AUD"]),
+        (
+            "statement",
+            vec!["--statement", &statement, "--currency", "AUD"],
+        ),
         (
             "overdue",
             vec![
