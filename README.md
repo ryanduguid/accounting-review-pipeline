@@ -21,7 +21,7 @@
 [![licence: AGPL-3.0-or-later](.github/assets/badges/licence.svg)](LICENSE)
 [![Open in GitHub Codespaces](.github/assets/badges/github.svg)](https://codespaces.new/ryanduguid/accounting-review-pipeline)
 
-[Install](#install) · [Sample pack](#reproduce-the-sample-pack) · [Review packs](#review-pack-contract) · [Statuses](#status-contract) · [Exit codes](#exit-code-contract) · [Release checks](#release-checks) · [Development](#development) · [Licence](#licence)
+[Benchmark](#detection-benchmark) · [Install](#install) · [Sample pack](#reproduce-the-sample-pack) · [Review packs](#review-pack-contract) · [Statuses](#status-contract) · [Exit codes](#exit-code-contract) · [Release checks](#release-checks) · [Development](#development) · [Licence](#licence)
 
 </div>
 
@@ -66,6 +66,25 @@ Synthetic examples. A human decides whether the close is acceptable.
 | --- | --- | --- |
 | Creditors reconciliation | $250 difference | Trace and explain the difference before sign-off. |
 | Financial-year reset | 30 June compared with 31 July | Reconsider P&L YTD comparisons across the reset. |
+
+## Detection benchmark
+
+The close controls' seeded benchmark at commit `955c40a`, 29 November 2026. Each case plants one labelled condition in a clean fabricated close; a blind-spot case is one a control's documentation says it cannot detect, so it is expected to stay silent.
+
+<!-- close-control benchmark summary -->
+| Seeded cases | Count | Raised | Missed |
+| --- | --- | --- | --- |
+| Planted inside a control's contract | 17 | 17 | 0 |
+| Blind spots a control documents it cannot detect | 10 | 0 | 10 |
+| False alarms, including on the clean close | | 0 | |
+
+Reproduce it from the repository root; the test prints this table and fails on any commit where the README differs:
+
+```bash
+cargo test --locked --manifest-path packages/monthly-close-control-plane/Cargo.toml --test benchmark -- --nocapture
+```
+
+The counts check each control against its own contract, written by the same author as the cases, so they are not recall on real ledgers, which has not been measured. The [per-control table](packages/monthly-close-control-plane/README.md#detection-benchmark) gives each control's counts and the full caveat.
 
 ## Install
 
