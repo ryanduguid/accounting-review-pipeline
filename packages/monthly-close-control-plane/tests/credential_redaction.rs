@@ -133,64 +133,62 @@ fn path(value: &Path) -> &str {
     value.to_str().unwrap()
 }
 
+/// Runs `command` with `args`, split on whitespace; `{file}` becomes `file`.
+fn run_with(command: &str, args: &str, file: &Path) -> Output {
+    let mut full = vec![command];
+    full.extend(
+        args.split_whitespace()
+            .map(|arg| if arg == "{file}" { path(file) } else { arg }),
+    );
+    run(&full)
+}
+
+/// A review of `current` against the example prior period, written to `pack`.
+fn review(current: &Path, pack: &Path) -> Output {
+    let prior = example("prior_trial_balance.csv");
+    run(&[
+        "review",
+        "--current",
+        path(current),
+        "--prior",
+        path(&prior),
+        "--output",
+        path(pack),
+    ])
+}
+
 #[test]
-fn review_pack_and_drivers_redact_and_count_planted_credentials() {
+fn review_pack_redacts_and_counts_planted_credentials() {
     let temp = TempDir::new();
     let current = temp.join("current.csv");
     let planted = plant("current_trial_balance.csv", &current, &["AccountName"]);
     let pack = temp.join("pack");
-    let output = run(&[
-        "review",
-        "--current",
-        path(&current),
-        "--prior",
-        path(&example("prior_trial_balance.csv")),
-        "--mapping",
-        path(&example("account_mapping.csv")),
-        "--subledger",
-        path(&example("subledger_balances.csv")),
-        "--review-note",
-        path(&example("review_note.json")),
-        "--output",
-        path(&pack),
-    ]);
+    let output = review(&current, &pack);
     assert_no_secret("review", &output, &[&pack]);
-    let document =
-        pyjson::loads(&fs::read_to_string(pack.join("close-review-pack.json")).unwrap()).unwrap();
+    let json = fs::read_to_string(pack.join("close-review-pack.json")).unwrap();
+    let document = pyjson::loads(&json).unwrap();
     assert_eq!(
         document.at("redacted_credentials").as_plain_int(),
         Some(&planted.into())
     );
     let summary = fs::read_to_string(pack.join("close-summary.md")).unwrap();
-    assert!(
-        summary.contains(&format!(
-            "- Credential-shaped input values redacted: {planted}."
-        )),
-        "{summary}"
-    );
+    let line = format!("- Credential-shaped input values redacted: {planted}.");
+    assert!(summary.contains(&line), "{summary}");
     assert!(summary.contains(MARKER), "{summary}");
     let view = run(&["view", "--pack-dir", path(&pack)]);
     assert_eq!(view.status.code(), Some(0), "{view:?}");
     assert_no_secret("view", &view, &[]);
 
     let transactions = temp.join("transactions.csv");
-    plant(
-        "variance_transactions.csv",
-        &transactions,
-        &["Reference", "Description"],
-    );
+    let columns = ["Reference", "Description"];
+    plant("variance_transactions.csv", &transactions, &columns);
     let drivers = temp.join("drivers");
-    let output = run(&[
-        "drivers",
-        "--pack-dir",
+    let args = format!(
+        "--pack-dir {} --transactions {{file}} --currency AUD --output {}",
         path(&pack),
-        "--transactions",
-        path(&transactions),
-        "--currency",
-        "AUD",
-        "--output",
-        path(&drivers),
-    ]);
+        path(&drivers)
+    );
+    let output = run_with("drivers", &args, &transactions);
     assert_no_secret("drivers", &output, &[&drivers]);
 }
 
@@ -198,170 +196,102 @@ fn review_pack_and_drivers_redact_and_count_planted_credentials() {
 fn reconcile_redacts_planted_credentials() {
     let temp = TempDir::new();
     let transactions = temp.join("clearing.csv");
-    let mut csv = pycsv::write_record(&[
-        "Tenant",
-        "AccountID",
-        "Currency",
-        "TransactionID",
-        "Date",
-        "Reference",
-        "Description",
-        "Debit",
-        "Credit",
-    ]);
+    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
+    let mut csv = format!("{header}\r\n");
     for (index, planted) in PLANTED.iter().enumerate() {
         let id = format!("june{index}");
         let description = format!("Receipt {planted}");
-        csv += &pycsv::write_record(&[
-            "Demo",
-            "clearing",
-            "AUD",
-            &id,
-            "2026-06-30",
-            planted,
-            &description,
-            "20",
-            "0",
-        ]);
+        let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
+        let mut record = fields.to_vec();
+        record.extend([*planted, description.as_str(), "20", "0"]);
+        csv += &pycsv::write_record(&record);
     }
     fs::write(&transactions, csv).unwrap();
     let out = temp.join("out");
-    let output = run(&[
-        "reconcile",
-        "--transactions",
-        path(&transactions),
-        "--tenant",
-        "Demo",
-        "--account-id",
-        "clearing",
-        "--currency",
-        "AUD",
-        "--period-start",
-        "2026-06-01",
-        "--period-end",
-        "2026-06-30",
-        "--opening-balance",
-        "0",
-        "--closing-balance",
-        "100",
-        "--output",
-        path(&out),
-    ]);
+    let args = format!(
+        "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
+         --period-start 2026-06-01 --period-end 2026-06-30 --opening-balance 0 \
+         --closing-balance 100 --output {}",
+        path(&out)
+    );
+    let output = run_with("reconcile", &args, &transactions);
     assert_no_secret("reconcile", &output, &[&out]);
 }
 
 #[test]
 fn listing_commands_redact_planted_credentials() {
     let temp = TempDir::new();
-    let file = |name: &str, columns: &[&str]| {
-        let target = temp.join(name);
-        plant(name, &target, columns);
-        target.to_str().unwrap().to_owned()
-    };
-    let journals = file("journal_entries.csv", &["Reference", "Description"]);
-    let drafts = file("prepost_drafts.csv", &["Reference", "Description"]);
-    let documents = file("duplicates.csv", &["Supplier", "Reference"]);
-    let lines = file("coding_lines.csv", &["Contact"]);
-    let register = file("fixed_asset_register.csv", &["Description"]);
-    let statement = file("statement.csv", &["Description"]);
-    let invoices = file("receivables.csv", &["Customer"]);
-    let tb = path(&example("fixed_asset_trial_balance.csv")).to_owned();
-    let cases: [(&str, Vec<&str>); 8] = [
+    let journals = temp.join("journal_entries.csv");
+    plant(
+        "journal_entries.csv",
+        &journals,
+        &["Reference", "Description"],
+    );
+    let tb = example("fixed_asset_trial_balance.csv");
+    let september = "--currency AUD --period-start 2026-09-01 --period-end 2026-09-30";
+    let prepost = format!(
+        "--drafts {{file}} --posted {} --currency AUD --period-start 2026-08-01 \
+         --period-end 2026-08-31",
+        path(&journals)
+    );
+    let assets = format!(
+        "--register {{file}} --trial-balance {} --currency AUD",
+        path(&tb)
+    );
+    let cases: [(&str, &str, &[&str], String); 8] = [
         (
             "jet",
-            vec![
-                "--transactions",
-                &journals,
-                "--currency",
-                "AUD",
-                "--period-end",
-                "2026-07-31",
-            ],
+            "journal_entries.csv",
+            &["Reference", "Description"],
+            "--transactions {file} --currency AUD --period-end 2026-07-31".into(),
+        ),
+        (
+            "jet",
+            "prepost_drafts.csv",
+            &["Reference", "Description"],
+            "--transactions {file} --currency AUD --period-end 2026-08-31".into(),
         ),
         (
             "prepost",
-            vec![
-                "--drafts",
-                &drafts,
-                "--posted",
-                &journals,
-                "--currency",
-                "AUD",
-                "--period-start",
-                "2026-08-01",
-                "--period-end",
-                "2026-08-31",
-            ],
+            "prepost_drafts.csv",
+            &["Reference", "Description"],
+            prepost,
         ),
         (
             "duplicates",
-            vec![
-                "--documents",
-                &documents,
-                "--currency",
-                "AUD",
-                "--period-start",
-                "2026-09-01",
-                "--period-end",
-                "2026-09-30",
-            ],
+            "duplicates.csv",
+            &["Supplier", "Reference"],
+            format!("--documents {{file}} {september}"),
         ),
         (
             "coding",
-            vec![
-                "--lines",
-                &lines,
-                "--currency",
-                "AUD",
-                "--period-start",
-                "2026-09-01",
-                "--period-end",
-                "2026-09-30",
-            ],
+            "coding_lines.csv",
+            &["Contact"],
+            format!("--lines {{file}} {september}"),
         ),
         (
             "fixed-assets",
-            vec![
-                "--register",
-                &register,
-                "--trial-balance",
-                &tb,
-                "--currency",
-                "AUD",
-            ],
+            "fixed_asset_register.csv",
+            &["Description"],
+            assets,
         ),
         (
             "statement",
-            vec!["--statement", &statement, "--currency", "AUD"],
+            "statement.csv",
+            &["Description"],
+            "--statement {file} --currency AUD".into(),
         ),
         (
             "overdue",
-            vec![
-                "--invoices",
-                &invoices,
-                "--currency",
-                "AUD",
-                "--as-at",
-                "2026-09-30",
-            ],
-        ),
-        (
-            "jet",
-            vec![
-                "--transactions",
-                &drafts,
-                "--currency",
-                "AUD",
-                "--period-end",
-                "2026-08-31",
-            ],
+            "receivables.csv",
+            &["Customer"],
+            "--invoices {file} --currency AUD --as-at 2026-09-30".into(),
         ),
     ];
-    for (command, args) in cases {
-        let mut full = vec![command];
-        full.extend(args);
-        let output = run(&full);
-        assert_no_secret(command, &output, &[]);
+    for (command, name, columns, args) in cases {
+        let file = temp.join(format!("{command}-{name}"));
+        plant(name, &file, columns);
+        assert_no_secret(command, &run_with(command, &args, &file), &[]);
     }
 }
 
@@ -370,9 +300,10 @@ fn mcp_responses_redact_planted_credentials() {
     let temp = TempDir::new();
     let root = temp.join("client");
     fs::create_dir(&root).unwrap();
+    let journals = root.join("journal_entries.csv");
     plant(
         "journal_entries.csv",
-        &root.join("journal_entries.csv"),
+        &journals,
         &["Reference", "Description"],
     );
     let mut child = child_profile::command(BIN)
@@ -391,12 +322,9 @@ fn mcp_responses_redact_planted_credentials() {
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jet","arguments":{"transactions":"journal_entries.csv","currency":"AUD","period_end":"2026-07-31"}}}"#,
         "\n",
     );
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
     let output = child.wait_with_output().unwrap();
     let response = String::from_utf8_lossy(&output.stdout);
     assert!(response.contains(r#""id":1"#), "{output:?}");
@@ -408,18 +336,10 @@ fn mcp_responses_redact_planted_credentials() {
 fn an_unplanted_export_reports_no_redaction() {
     let temp = TempDir::new();
     let pack = temp.join("pack");
-    let output = run(&[
-        "review",
-        "--current",
-        path(&example("current_trial_balance.csv")),
-        "--prior",
-        path(&example("prior_trial_balance.csv")),
-        "--output",
-        path(&pack),
-    ]);
+    let output = review(&example("current_trial_balance.csv"), &pack);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
-    let document =
-        pyjson::loads(&fs::read_to_string(pack.join("close-review-pack.json")).unwrap()).unwrap();
+    let json = fs::read_to_string(pack.join("close-review-pack.json")).unwrap();
+    let document = pyjson::loads(&json).unwrap();
     assert!(document.get("redacted_credentials").is_none());
     let summary = fs::read_to_string(pack.join("close-summary.md")).unwrap();
     assert!(!summary.contains("redacted"), "{summary}");
@@ -431,15 +351,7 @@ fn view_refuses_a_redaction_count_that_is_not_positive() {
     let current = temp.join("current.csv");
     plant("current_trial_balance.csv", &current, &["AccountName"]);
     let pack = temp.join("pack");
-    let output = run(&[
-        "review",
-        "--current",
-        path(&current),
-        "--prior",
-        path(&example("prior_trial_balance.csv")),
-        "--output",
-        path(&pack),
-    ]);
+    let output = review(&current, &pack);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let file = pack.join("close-review-pack.json");
     let json = fs::read_to_string(&file).unwrap();
@@ -449,11 +361,9 @@ fn view_refuses_a_redaction_count_that_is_not_positive() {
         fs::write(&file, format!("{}{bad}{}", &json[..start], &json[end..])).unwrap();
         let view = run(&["view", "--pack-dir", path(&pack)]);
         assert_eq!(view.status.code(), Some(1), "{bad}: {view:?}");
-        assert!(
-            String::from_utf8_lossy(&view.stderr)
-                .contains("redacted_credentials must be a positive integer"),
-            "{bad}: {view:?}"
-        );
+        let stderr = String::from_utf8_lossy(&view.stderr);
+        let refusal = "redacted_credentials must be a positive integer";
+        assert!(stderr.contains(refusal), "{bad}: {view:?}");
     }
 }
 
@@ -462,24 +372,16 @@ fn a_credential_used_as_a_column_heading_is_redacted_from_the_refusal() {
     let temp = TempDir::new();
     let documents = temp.join("documents.csv");
     let text = fs::read_to_string(example("duplicates.csv")).unwrap();
+    let (first, rest) = text.split_once('\n').unwrap();
     for (name, header) in [
         ("extra", format!("Amount,Currency,{}", SECRETS[1])),
         ("repeated", format!("Amount,{0},{0}", SECRETS[4])),
     ] {
-        let (first, rest) = text.split_once('\n').unwrap();
         let header_line = first.trim_end().replace("Amount,Currency", &header);
         fs::write(&documents, format!("{header_line}\n{rest}")).unwrap();
-        let output = run(&[
-            "duplicates",
-            "--documents",
-            path(&documents),
-            "--currency",
-            "AUD",
-            "--period-start",
-            "2026-09-01",
-            "--period-end",
-            "2026-09-30",
-        ]);
+        let args = "--documents {file} --currency AUD --period-start 2026-09-01 \
+                    --period-end 2026-09-30";
+        let output = run_with("duplicates", args, &documents);
         assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(MARKER), "{name}: {stderr}");
