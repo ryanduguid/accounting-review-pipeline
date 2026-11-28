@@ -455,3 +455,26 @@ fn evidence_schema_rejects_malformed_json_shapes() {
         assert!(viewer::verify_schema(&cloned).is_err());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_pack_file_stops_the_review_instead_of_passing_unchecked() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "bas-ready", "locked");
+    let locked = dir.join("locked.txt");
+    fs::write(&locked, b"stray").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    // A root runner reads any file; the review must fail exactly when the file is unreadable.
+    let readable = fs::read(&locked).is_ok();
+    let result = engine::review_pack("bas", &dir, None, tolerance(), &[]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(result.is_err(), !readable);
+    assert!(
+        readable
+            || result
+                .err()
+                .unwrap()
+                .contains("pack evidence file could not be read")
+    );
+}
