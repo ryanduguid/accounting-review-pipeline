@@ -218,80 +218,70 @@ fn reconcile_redacts_planted_credentials() {
     assert_no_secret("reconcile", &output, &[&out]);
 }
 
+/// Each listing command, the export it reads and the columns planted in it.
+const LISTINGS: [(&str, &[&str], &str); 8] = [
+    (
+        "journal_entries.csv",
+        &["Reference", "Description"],
+        "jet --transactions journal_entries.csv --currency AUD --period-end 2026-07-31",
+    ),
+    (
+        "prepost_drafts.csv",
+        &["Reference", "Description"],
+        "jet --transactions prepost_drafts.csv --currency AUD --period-end 2026-08-31",
+    ),
+    (
+        "prepost_drafts.csv",
+        &["Reference", "Description"],
+        "prepost --drafts prepost_drafts.csv --posted journal_entries.csv --currency AUD \
+         --period-start 2026-08-01 --period-end 2026-08-31",
+    ),
+    (
+        "duplicates.csv",
+        &["Supplier", "Reference"],
+        "duplicates --documents duplicates.csv --currency AUD --period-start 2026-09-01 \
+         --period-end 2026-09-30",
+    ),
+    (
+        "coding_lines.csv",
+        &["Contact"],
+        "coding --lines coding_lines.csv --currency AUD --period-start 2026-09-01 \
+         --period-end 2026-09-30",
+    ),
+    (
+        "fixed_asset_register.csv",
+        &["Description"],
+        "fixed-assets --register fixed_asset_register.csv \
+         --trial-balance fixed_asset_trial_balance.csv --currency AUD",
+    ),
+    (
+        "statement.csv",
+        &["Description"],
+        "statement --statement statement.csv --currency AUD",
+    ),
+    (
+        "receivables.csv",
+        &["Customer"],
+        "overdue --invoices receivables.csv --currency AUD --as-at 2026-09-30",
+    ),
+];
+
 #[test]
 fn listing_commands_redact_planted_credentials() {
     let temp = TempDir::new();
-    let journals = temp.join("journal_entries.csv");
-    plant(
-        "journal_entries.csv",
-        &journals,
-        &["Reference", "Description"],
-    );
-    let tb = example("fixed_asset_trial_balance.csv");
-    let september = "--currency AUD --period-start 2026-09-01 --period-end 2026-09-30";
-    let prepost = format!(
-        "--drafts {{file}} --posted {} --currency AUD --period-start 2026-08-01 \
-         --period-end 2026-08-31",
-        path(&journals)
-    );
-    let assets = format!(
-        "--register {{file}} --trial-balance {} --currency AUD",
-        path(&tb)
-    );
-    let cases: [(&str, &str, &[&str], String); 8] = [
-        (
-            "jet",
-            "journal_entries.csv",
-            &["Reference", "Description"],
-            "--transactions {file} --currency AUD --period-end 2026-07-31".into(),
-        ),
-        (
-            "jet",
-            "prepost_drafts.csv",
-            &["Reference", "Description"],
-            "--transactions {file} --currency AUD --period-end 2026-08-31".into(),
-        ),
-        (
-            "prepost",
-            "prepost_drafts.csv",
-            &["Reference", "Description"],
-            prepost,
-        ),
-        (
-            "duplicates",
-            "duplicates.csv",
-            &["Supplier", "Reference"],
-            format!("--documents {{file}} {september}"),
-        ),
-        (
-            "coding",
-            "coding_lines.csv",
-            &["Contact"],
-            format!("--lines {{file}} {september}"),
-        ),
-        (
-            "fixed-assets",
-            "fixed_asset_register.csv",
-            &["Description"],
-            assets,
-        ),
-        (
-            "statement",
-            "statement.csv",
-            &["Description"],
-            "--statement {file} --currency AUD".into(),
-        ),
-        (
-            "overdue",
-            "receivables.csv",
-            &["Customer"],
-            "--invoices {file} --currency AUD --as-at 2026-09-30".into(),
-        ),
-    ];
-    for (command, name, columns, args) in cases {
-        let file = temp.join(format!("{command}-{name}"));
-        plant(name, &file, columns);
-        assert_no_secret(command, &run_with(command, &args, &file), &[]);
+    let tb = "fixed_asset_trial_balance.csv";
+    fs::copy(example(tb), temp.join(tb)).unwrap();
+    for (name, columns, _) in LISTINGS {
+        plant(name, &temp.join(name), columns);
+    }
+    for (_, _, args) in LISTINGS {
+        let args: Vec<&str> = args.split_whitespace().collect();
+        let output = child_profile::command(BIN)
+            .current_dir(&temp.0)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_no_secret(args[0], &output, &[]);
     }
 }
 
