@@ -308,8 +308,7 @@ fn hook_rejects_malformed_and_directory_session_maps() {
     assert!(check_owner_only(&tmp.path().join("absent-session.json")).is_err());
     let dir_session = tmp.path().join("dir-session");
     fs::create_dir(&dir_session).unwrap();
-    assert!(load_session_map(&dir_session, true).is_err());
-    assert!(save_session_map(&dir_session, &SessionMap::default()).is_err());
+    assert!(open_session_map(&dir_session, true).is_err());
 
     let bad_session = tmp.path().join("bad-session.json");
     for payload in [
@@ -322,10 +321,10 @@ fn hook_rejects_malformed_and_directory_session_maps() {
         r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"HOOK_ABN_01","value":"a"}]}"#,
     ] {
         write_restricted(&bad_session, payload);
-        assert!(load_session_map(&bad_session, false).is_err(), "{payload}");
+        assert!(open_session_map(&bad_session, false).is_err(), "{payload}");
     }
     let outside = TempDir::new().unwrap();
-    assert!(load_session_map(&outside.path().join("s.json"), true).is_err());
+    assert!(open_session_map(&outside.path().join("s.json"), true).is_err());
 }
 
 fn write_restricted(path: &Path, content: &str) {
@@ -347,11 +346,67 @@ fn unix_session_map_is_0600_and_refuses_group_or_world_readable_files() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = ignored_repo();
     let session = tmp.path().join("owner-only.json");
-    let mut map = SessionMap::default();
-    let _ = mask_tool_result("TFN 123456782", &mut map).unwrap();
-    save_session_map(&session, &map).unwrap();
+    let code = run_hook_io(
+        "post-tool",
+        &session,
+        None,
+        None,
+        "TFN 123456782".as_bytes(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0);
     let mode = fs::metadata(&session).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     fs::set_permissions(&session, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(load_session_map(&session, false).unwrap_err().contains("0600"));
+    assert!(open_session_map(&session, false).unwrap_err().contains("0600"));
+}
+
+#[test]
+fn parallel_post_tool_calls_never_share_a_placeholder_or_lose_an_entry() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("parallel-session.json");
+    let tfns = [
+        "123456707",
+        "123456715",
+        "123456723",
+        "123456731",
+        "123456758",
+        "123456766",
+        "123456774",
+        "123456782",
+    ];
+    let masked: Vec<(String, String)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = tfns
+            .iter()
+            .map(|tfn| {
+                let session = &session;
+                scope.spawn(move || {
+                    let mut out = Vec::new();
+                    let input = format!("TFN {tfn}");
+                    let code = run_hook_io(
+                        "post-tool",
+                        session,
+                        None,
+                        None,
+                        input.as_bytes(),
+                        &mut out,
+                        &mut Vec::new(),
+                    );
+                    assert_eq!(code, 0);
+                    ((*tfn).to_owned(), String::from_utf8(out).unwrap())
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let (_lock, map) = open_session_map(&session, false).unwrap();
+    assert_eq!(map.entries.len(), tfns.len());
+    for (tfn, output) in masked {
+        let placeholder = output.strip_prefix("TFN ").unwrap();
+        assert_eq!(
+            restore_tool_arguments(placeholder, &map).unwrap(),
+            RestoreOutcome::Restored(tfn)
+        );
+    }
 }

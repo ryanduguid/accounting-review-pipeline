@@ -8,7 +8,6 @@
 use crate::{
     files, oserror,
     patterns::{self, Result},
-    persist,
     pyjson::{self, Json},
     pypath, pytext,
 };
@@ -16,7 +15,7 @@ use fancy_regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     path::Path,
     sync::LazyLock,
 };
@@ -147,17 +146,38 @@ fn parse_entry(entry: &Json) -> Result<SessionEntry> {
     })
 }
 
-pub fn load_session_map(path: &Path, create_if_missing: bool) -> Result<SessionMap> {
+/// Opens the session map and locks it until the file is dropped: exclusively to
+/// assign placeholders, shared to read them. Parallel tool calls therefore never
+/// hand one placeholder to 2 identifiers or lose an entry between load and save.
+pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionMap)> {
     files::ignored(path, "the hook session map")?;
-    if !path.exists() {
-        return if create_if_missing {
-            Ok(SessionMap::default())
-        } else {
-            Err(format!("session map does not exist: {}", files::text(path)))
-        };
+    let io = |e: std::io::Error| oserror::file_error(&e, &files::text(path));
+    if fs::symlink_metadata(path).is_ok() {
+        check_owner_only(path)?;
+    } else if create {
+        files::mkdir(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
+    } else {
+        return Err(format!("session map does not exist: {}", files::text(path)));
     }
-    check_owner_only(path)?;
-    let (text, _) = files::read(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(create).create(create);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(io)?;
+    let locked = if create { file.lock() } else { file.lock_shared() };
+    locked.map_err(io)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(io)?;
+    if text.is_empty() {
+        return Ok((file, SessionMap::default()));
+    }
     let doc = pyjson::loads_plain(&text).map_err(|_| "session map is not valid JSON".to_owned())?;
     if !matches!(doc.get("schema_version"), Some(Json::Int(n)) if n == &num_bigint::BigInt::from(1)) {
         return Err("session map schema_version must be 1".into());
@@ -166,31 +186,19 @@ pub fn load_session_map(path: &Path, create_if_missing: bool) -> Result<SessionM
         return Err("session map entries must be a list".into());
     };
     let entries = items.iter().map(parse_entry).collect::<Result<Vec<_>>>()?;
-    Ok(SessionMap { entries })
+    Ok((file, SessionMap { entries }))
 }
 
-pub fn save_session_map(path: &Path, map: &SessionMap) -> Result<()> {
-    files::ignored(path, "the hook session map")?;
-    if path.exists() {
-        check_owner_only(path)?;
-    }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    files::mkdir(parent)?;
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options
-        .open(path)
-        .map_err(|e| oserror::file_error(&e, &files::text(path)))?;
+/// Rewrites the map in place under the caller's lock. Entries are only ever added,
+/// so a write cut short leaves the old map, before the masked output exists, or
+/// invalid JSON, which both modes refuse; never a map that reissues a placeholder.
+fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Result<()> {
     let encoded = pyjson::pretty_ordered(&map.to_json()) + "\n";
-    persist::text(file, encoded.as_bytes()).map_err(|e| oserror::file_error(&e, &files::text(path)))
+    file.seek(SeekFrom::Start(0))
+        .and_then(|_| file.write_all(encoded.as_bytes()))
+        .and_then(|()| file.set_len(encoded.len() as u64))
+        .and_then(|()| file.sync_all())
+        .map_err(|e| oserror::file_error(&e, &files::text(path)))
 }
 
 fn token_delimiter(ch: char) -> bool {
@@ -330,14 +338,17 @@ fn dispatch_hook(
     }
     match action {
         "post-tool" => {
-            let mut map = load_session_map(session_path, true)?;
+            let (mut file, mut map) = open_session_map(session_path, true)?;
+            let known = map.entries.len();
             let masked = mask_tool_result(&input, &mut map)?;
-            save_session_map(session_path, &map)?;
+            if map.entries.len() > known {
+                write_session_map(&mut file, &map, session_path)?;
+            }
             write_output(output_path, &masked, ending, stdout)?;
             Ok(0)
         }
         "pre-tool" => {
-            let map = load_session_map(session_path, false)?;
+            let (_lock, map) = open_session_map(session_path, false)?;
             match restore_tool_arguments(&input, &map)? {
                 RestoreOutcome::Restored(restored) => {
                     write_output(output_path, &restored, ending, stdout)?;
