@@ -50,12 +50,12 @@ fn failure_mode_1_raw_string_keying_assigns_one_token_across_spellings() {
     .unwrap();
     assert_eq!(
         first,
-        r#"{"client_tfn":"TFN_01","abn":"ABN_01","medicare":"MEDICARE_01"}"#
+        r#"{"client_tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01","medicare":"HOOK_MEDICARE_01"}"#
     );
     assert_eq!(second, first);
     assert_eq!(map.entries.len(), 3);
     assert_eq!(
-        restore_tool_arguments(r#"{"tfn":"TFN_01","abn":"ABN_01"}"#, &map).unwrap(),
+        restore_tool_arguments(r#"{"tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01"}"#, &map).unwrap(),
         RestoreOutcome::Restored(r#"{"tfn":"123456782","abn":"51 824 753 556"}"#.into())
     );
 }
@@ -76,7 +76,7 @@ fn failure_mode_2_unmapped_placeholder_refuses_with_exit_2_and_reread_guidance()
         &mut err,
     );
     assert_eq!(code, 0);
-    assert_eq!(String::from_utf8(out).unwrap(), "TFN TFN_01");
+    assert_eq!(String::from_utf8(out).unwrap(), "TFN HOOK_TFN_01");
     assert!(err.is_empty());
 
     let mut pre_out = Vec::new();
@@ -86,14 +86,25 @@ fn failure_mode_2_unmapped_placeholder_refuses_with_exit_2_and_reread_guidance()
         &session,
         None,
         None,
-        r#"{"tfn":"TFN_01","other":"TFN_99","abn":"ABN_02"}"#.as_bytes(),
+        r#"{"tfn":"HOOK_TFN_01","other":"HOOK_TFN_99","abn":"HOOK_ABN_02"}"#.as_bytes(),
         &mut pre_out,
         &mut pre_err,
     );
     assert_eq!(code, 2);
     assert!(pre_out.is_empty());
     let msg = String::from_utf8(pre_err).unwrap();
-    assert!(msg.contains("ABN_02") && msg.contains("TFN_99") && msg.contains("re-read the source"));
+    assert!(msg.contains("HOOK_ABN_02") && msg.contains("HOOK_TFN_99") && msg.contains("re-read the source"));
+}
+
+#[test]
+fn redact_placeholders_pass_through_and_are_never_restored() {
+    let mut map = SessionMap::default();
+    let masked = mask_tool_result("TFN_01 is TFN 123456782", &mut map).unwrap();
+    assert_eq!(masked, "TFN_01 is TFN HOOK_TFN_01");
+    assert_eq!(
+        restore_tool_arguments("TFN_01 and HOOK_TFN_01", &map).unwrap(),
+        RestoreOutcome::Restored("TFN_01 and 123456782".into())
+    );
 }
 
 #[test]
@@ -117,7 +128,7 @@ fn failure_mode_3_paths_file_extensions_and_scanner_stamps_are_exempt_while_real
     assert!(masked.contains(r#""scan_tfn":"Scan_123456782.pdf""#), "{masked}");
     assert!(masked.contains(r#""invalid_tfn":"TFN: 123456789""#), "{masked}");
     assert!(masked.contains(r#""email":"demo@example.invalid""#), "{masked}");
-    assert!(masked.contains(r#""real_tfn":"TFN_01.""#), "{masked}");
+    assert!(masked.contains(r#""real_tfn":"HOOK_TFN_01.""#), "{masked}");
     assert_eq!(map.entries.len(), 1);
 }
 
@@ -140,7 +151,7 @@ fn hook_file_io_round_trip_and_missing_session_error() {
         &session,
         None,
         None,
-        "ACN_01".as_bytes(),
+        "HOOK_ACN_01".as_bytes(),
         &mut Vec::new(),
         &mut err,
     );
@@ -158,7 +169,7 @@ fn hook_file_io_round_trip_and_missing_session_error() {
         masked_path.to_str().unwrap(),
     ]);
     assert_eq!(crate::cli::main(&mask_args, &mut Vec::new(), &mut Vec::new()), 0);
-    assert_eq!(fs::read_to_string(&masked_path).unwrap(), "ACN ACN_01\n");
+    assert_eq!(fs::read_to_string(&masked_path).unwrap(), "ACN HOOK_ACN_01\n");
 
     let restore_args = vec_args(&[
         "hook",
@@ -191,7 +202,7 @@ fn hook_session_map_persists_ordinals_across_invocations() {
         ),
         0
     );
-    assert_eq!(String::from_utf8(out1).unwrap(), "ACN ACN_01");
+    assert_eq!(String::from_utf8(out1).unwrap(), "ACN HOOK_ACN_01");
 
     let mut out2 = Vec::new();
     assert_eq!(
@@ -206,7 +217,7 @@ fn hook_session_map_persists_ordinals_across_invocations() {
         ),
         0
     );
-    assert_eq!(String::from_utf8(out2).unwrap(), "ACN ACN_02");
+    assert_eq!(String::from_utf8(out2).unwrap(), "ACN HOOK_ACN_02");
 }
 
 #[test]
@@ -306,7 +317,9 @@ fn hook_rejects_malformed_and_directory_session_maps() {
         r#"{"schema_version":2,"entries":[]}"#,
         r#"{"schema_version":1,"entries":"bad"}"#,
         r#"{"schema_version":1,"entries":[{}]}"#,
-        r#"{"schema_version":1,"entries":[{"kind":"email","normalised":"a","placeholder":"TFN_01","value":"a"}]}"#,
+        r#"{"schema_version":1,"entries":[{"kind":"email","normalised":"a","placeholder":"HOOK_TFN_01","value":"a"}]}"#,
+        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"TFN_01","value":"a"}]}"#,
+        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"HOOK_ABN_01","value":"a"}]}"#,
     ] {
         write_restricted(&bad_session, payload);
         assert!(load_session_map(&bad_session, false).is_err(), "{payload}");

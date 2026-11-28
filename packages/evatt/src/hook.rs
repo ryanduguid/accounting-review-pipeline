@@ -25,14 +25,19 @@ use std::{
 mod tests;
 
 const HOOK_KINDS: [&str; 4] = ["tfn", "abn", "acn", "medicare"];
-const PLACEHOLDER_PREFIXES: [&str; 4] = ["TFN", "ABN", "ACN", "MEDICARE"];
 
 static HOOK_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    fancy_regex::RegexBuilder::new(r"(?<![A-Za-z0-9_])(?:TFN|ABN|ACN|MEDICARE)_[0-9]{2,}(?![A-Za-z0-9_])")
+    fancy_regex::RegexBuilder::new(r"(?<![A-Za-z0-9_])HOOK_(?:TFN|ABN|ACN|MEDICARE)_[0-9]{2,}(?![A-Za-z0-9_])")
         .backtrack_limit(patterns::BACKTRACK_LIMIT)
         .build()
         .expect("valid hook placeholder regex")
 });
+
+/// `HOOK_` keeps these apart from `redact`'s per-document `TFN_01`, so a redacted
+/// document read through the hook can never have its placeholders restored.
+fn placeholder_prefix(kind: &str) -> String {
+    format!("HOOK_{}_", kind.to_ascii_uppercase())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionEntry {
@@ -59,17 +64,17 @@ impl SessionMap {
         if let Some(existing) = self.find_by_key(kind, &normalised) {
             return existing.to_owned();
         }
-        let prefix = kind.to_ascii_uppercase();
+        let prefix = placeholder_prefix(kind);
         let next = self
             .entries
             .iter()
             .filter(|e| e.kind == kind)
-            .filter_map(|e| e.placeholder.strip_prefix(&format!("{prefix}_")))
+            .filter_map(|e| e.placeholder.strip_prefix(&prefix))
             .filter_map(|n| n.parse::<usize>().ok())
             .max()
             .unwrap_or(0)
             + 1;
-        let placeholder = format!("{prefix}_{next:02}");
+        let placeholder = format!("{prefix}{next:02}");
         self.entries.push(SessionEntry {
             kind: kind.to_owned(),
             normalised,
@@ -131,11 +136,7 @@ fn parse_entry(entry: &Json) -> Result<SessionEntry> {
     let normalised = field("normalised")?;
     let placeholder = field("placeholder")?;
     let value = field("value")?;
-    if !HOOK_KINDS.contains(&kind.as_str())
-        || !PLACEHOLDER_PREFIXES
-            .iter()
-            .any(|p| placeholder.starts_with(&format!("{p}_")))
-    {
+    if !HOOK_KINDS.contains(&kind.as_str()) || !placeholder.starts_with(&placeholder_prefix(&kind)) {
         return Err("session map entry has unsupported kind or placeholder".into());
     }
     Ok(SessionEntry {

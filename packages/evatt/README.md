@@ -137,7 +137,7 @@ wants, rather than writing the file.
 | Code | Meaning |
 | --- | --- |
 | 0 | Clean |
-| 2 | Halted on candidates, verify found something, or disclosure evidence was refused |
+| 2 | Halted on candidates, verify found something, disclosure evidence was refused, or `hook pre-tool` met an unmapped placeholder |
 | 1 | Malformed input |
 
 A usage error from the command line is a 1, not argparse's usual 2, so a
@@ -203,7 +203,43 @@ cannot write it safely writes nothing and exits 1.
 ## Structured identifiers are one-way
 
 `restore` reverses named entities only. A TFN, ABN, ACN, BSB or Medicare number
-replaced by `redact` is gone, and nothing records its value.
+replaced by `redact` is gone, and nothing records its value. Hook mode, below, is
+the one place evatt records structured identifiers, and only in its own session map.
+
+## Hook mode
+
+`evatt hook` sits at an agent's tool seam: it masks a tool result before the
+model reads it and restores placeholders in the model's tool arguments before
+the tool runs. Input is `--in` or standard input; output is `--out` or standard output.
+
+```
+evatt hook post-tool --session .evatt/session.json --in result.txt --out masked.txt
+evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored.json
+```
+
+- `post-tool` replaces each check-digit-valid TFN, ABN, ACN and Medicare number
+  with `HOOK_TFN_01`, `HOOK_ABN_01` and so on. Spellings of one number share a
+  placeholder, because the map is keyed on its digits; Medicare is keyed on its
+  first 10, so the reference digit does not split it. `redact`'s own placeholders,
+  such as `TFN_01`, pass through untouched and are never restored.
+- `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder. If
+  any placeholder has no entry it writes nothing, names the placeholders and
+  exits 2 with 're-read the source'.
+- The session map holds each identifier in clear. It must be a regular file that
+  git ignores inside a work tree; evatt refuses a symlink, a directory, a tracked
+  file and, on Unix, any mode but owner-only (it writes `0600`). Windows keeps the
+  folder's access control; evatt does not check it. `--out` may not name the map.
+
+What reaches the model in clear:
+
+- a number that fails its check digit, even after a `TFN` label (`redact` takes
+  the label alone as enough);
+- a number inside a path or file name: a token holding `/` or `\`, or ending in a
+  file extension, as in `C:\clients\123456782\return.pdf` or `Scan_123456782.pdf`;
+- BSBs, account numbers, names and every other kind `redact` covers.
+
+Hook mode changes text only. Wiring it into a particular agent's hooks, and
+deciding which tools pass through it, is the operator's job.
 
 ## What the operator has to know
 
