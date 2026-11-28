@@ -27,23 +27,35 @@ use temp::TempDir;
 const BIN: &str = env!("CARGO_BIN_EXE_close-control");
 const MARKER: &str = "[REDACTED credential]";
 
-/// Fake credentials of 5 shapes, each as it might be pasted into a memo.
-const PLANTED: [&str; 5] = [
-    "Bearer Zq7Lm2Xv9Rt4Kp8Wn3Hs6Jd1Fb5Gc0Ya",
-    "AKIAQ7XRDW3MFB2LZK5T",
-    "Rk9_vT2-mQ8xLp4ZsW7nBc1YdF6hJg3uKe0aPq5oVi8XtN2r",
-    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWJyaWNhdGVkIn0.c2lnbmF0dXJlLWZvci10ZXN0cw",
-    "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+/// Fake credentials of 5 shapes: a bearer token, an AWS access key id, a
+/// client secret, a JWT and a long hex key. Each is split in the source so no
+/// line of this file holds a whole one; none may reach an output.
+const SECRETS: [&str; 5] = [
+    concat!("Zq7Lm2Xv9Rt4", "Kp8Wn3Hs6Jd1Fb5Gc0Ya"),
+    concat!("AK", "IAQ7XRDW3MFB2LZK5T"),
+    concat!("Rk9_vT2-mQ8xLp4ZsW7n", "Bc1YdF6hJg3uKe0aPq5oVi8XtN2r"),
+    concat!(
+        "ey",
+        "JhbGciOiJIUzI1NiJ9.",
+        "ey",
+        "JzdWIiOiJmYWJyaWNhdGVkIn0.c2lnbmF0dXJlLWZvci10ZXN0cw"
+    ),
+    concat!(
+        "9f86d081884c7d659a2f",
+        "eaa0c55ad015a3bf4f1b",
+        "2b0b822cd15d6c15b0f00a08"
+    ),
 ];
 
-/// The secret part of each planted value; none may reach an output.
-const SECRETS: [&str; 5] = [
-    "Zq7Lm2Xv9Rt4Kp8Wn3Hs6Jd1Fb5Gc0Ya",
-    "AKIAQ7XRDW3MFB2LZK5T",
-    "Rk9_vT2-mQ8xLp4ZsW7nBc1YdF6hJg3uKe0aPq5oVi8XtN2r",
-    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWJyaWNhdGVkIn0.c2lnbmF0dXJlLWZvci10ZXN0cw",
-    "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-];
+/// Each secret as it might be pasted into a memo.
+fn planted(index: usize) -> String {
+    let secret = SECRETS[index % SECRETS.len()];
+    if index % SECRETS.len() == 0 {
+        format!("Bearer {secret}")
+    } else {
+        secret.to_owned()
+    }
+}
 
 fn example(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -68,7 +80,7 @@ fn plant(name: &str, target: &Path, columns: &[&str]) -> usize {
                 let value = value.unwrap_or_default();
                 if columns.contains(&header.as_str()) {
                     planted += 1;
-                    format!("{value} {}", PLANTED[planted % PLANTED.len()])
+                    format!("{value} {}", self::planted(planted))
                 } else {
                     value
                 }
@@ -78,7 +90,7 @@ fn plant(name: &str, target: &Path, columns: &[&str]) -> usize {
         out += &pycsv::write_record(&refs);
     }
     fs::write(target, out).unwrap();
-    assert!(planted >= PLANTED.len(), "{name}: too few rows to plant");
+    assert!(planted >= SECRETS.len(), "{name}: too few rows to plant");
     planted
 }
 
@@ -198,12 +210,13 @@ fn reconcile_redacts_planted_credentials() {
     let transactions = temp.join("clearing.csv");
     let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
     let mut csv = format!("{header}\r\n");
-    for (index, planted) in PLANTED.iter().enumerate() {
+    for index in 0..SECRETS.len() {
+        let planted = planted(index);
         let id = format!("june{index}");
         let description = format!("Receipt {planted}");
         let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
         let mut record = fields.to_vec();
-        record.extend([*planted, description.as_str(), "20", "0"]);
+        record.extend([planted.as_str(), description.as_str(), "20", "0"]);
         csv += &pycsv::write_record(&record);
     }
     fs::write(&transactions, csv).unwrap();

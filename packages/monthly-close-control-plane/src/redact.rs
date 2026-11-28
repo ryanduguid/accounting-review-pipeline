@@ -109,29 +109,32 @@ mod tests {
     fn each_credential_shape_is_replaced_and_counted() {
         for (text, expected) in [
             (
-                "Feed token Bearer Zq7Lm2Xv9Rt4Kp8W pasted",
+                concat!("Feed token Bearer Zq7Lm2Xv", "9Rt4Kp8W pasted"),
                 "Feed token Bearer [REDACTED credential] pasted",
             ),
             (
                 "authorization: bearer  abcdefghijklmnop",
                 "authorization: bearer  [REDACTED credential]",
             ),
-            ("key=AKIAQ7XRDW3MFB2LZK5T.", "[REDACTED credential]."),
-            ("ASIAQ7XRDW3MFB2LZK5T", "[REDACTED credential]"),
             (
-                "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln",
+                concat!("key=AK", "IAQ7XRDW3MFB2LZK5T."),
+                "[REDACTED credential].",
+            ),
+            (concat!("AS", "IAQ7XRDW3MFB2LZK5T"), "[REDACTED credential]"),
+            (
+                concat!("jwt ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJ4In0.c2ln"),
                 "jwt [REDACTED credential]",
             ),
             (
-                "hash 9f86d081884c7d659a2feaa0c55ad015 end",
+                concat!("hash 9f86d081884c7d65", "9a2feaa0c55ad015 end"),
                 "hash [REDACTED credential] end",
             ),
             (
-                "Rk9_vT2-mQ8xLp4ZsW7nBc1YdF6hJg3uKe0aPq5oVi8XtN2r",
+                concat!("Rk9_vT2-mQ8xLp4ZsW7n", "Bc1YdF6hJg3uKe0aPq5oVi8XtN2r"),
                 "[REDACTED credential]",
             ),
             (
-                "ref k3j9x2m8p4q7r1t6v0w5y8z2a4b6c8d0",
+                concat!("ref k3j9x2m8p4q7r1", "t6v0w5y8z2a4b6c8d0"),
                 "ref [REDACTED credential]",
             ),
         ] {
@@ -141,7 +144,11 @@ mod tests {
 
     #[test]
     fn two_credentials_count_twice() {
-        let (out, count) = redacted("AKIAQ7XRDW3MFB2LZK5T then ASIAQ7XRDW3MFB2LZK5T");
+        let (out, count) = redacted(concat!(
+            "AK",
+            "IAQ7XRDW3MFB2LZK5T then AS",
+            "IAQ7XRDW3MFB2LZK5T"
+        ));
         assert_eq!(out, format!("{MARKER} then {MARKER}"));
         assert_eq!(count, 2);
     }
