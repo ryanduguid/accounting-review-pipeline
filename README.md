@@ -255,6 +255,7 @@ records that commit; any other value fails the build. Without it, a full lowerca
 | `required_controls` | With `--require-control`: each control this run required and its state, `ran`, `skipped` or `failed`. One that did not run is a `REVIEW` exception. |
 | `acknowledgement` | Optional evidence of human review; it cannot change a state or approve or close a period. |
 | `producer` | The component, version, commit or `unknown`, and pack contract that wrote the pack; absent from contract 1 packs. |
+| `redacted_credentials` | How many credential-shaped input values, such as a token pasted into an account name, were replaced by `[REDACTED credential]` as the sources were read; absent when none were. |
 
 ### Ledger-review evidence
 

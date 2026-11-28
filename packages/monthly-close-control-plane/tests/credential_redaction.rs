@@ -424,3 +424,63 @@ fn an_unplanted_export_reports_no_redaction() {
     let summary = fs::read_to_string(pack.join("close-summary.md")).unwrap();
     assert!(!summary.contains("redacted"), "{summary}");
 }
+
+#[test]
+fn view_refuses_a_redaction_count_that_is_not_positive() {
+    let temp = TempDir::new();
+    let current = temp.join("current.csv");
+    plant("current_trial_balance.csv", &current, &["AccountName"]);
+    let pack = temp.join("pack");
+    let output = run(&[
+        "review",
+        "--current",
+        path(&current),
+        "--prior",
+        path(&example("prior_trial_balance.csv")),
+        "--output",
+        path(&pack),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let file = pack.join("close-review-pack.json");
+    let json = fs::read_to_string(&file).unwrap();
+    for bad in ["0", "\"3\""] {
+        let start = json.find("\"redacted_credentials\": ").unwrap() + 24;
+        let end = start + json[start..].find(|c: char| !c.is_ascii_digit()).unwrap();
+        fs::write(&file, format!("{}{bad}{}", &json[..start], &json[end..])).unwrap();
+        let view = run(&["view", "--pack-dir", path(&pack)]);
+        assert_eq!(view.status.code(), Some(1), "{bad}: {view:?}");
+        assert!(
+            String::from_utf8_lossy(&view.stderr)
+                .contains("redacted_credentials must be a positive integer"),
+            "{bad}: {view:?}"
+        );
+    }
+}
+
+#[test]
+fn a_credential_used_as_a_column_heading_is_redacted_from_the_refusal() {
+    let temp = TempDir::new();
+    let documents = temp.join("documents.csv");
+    let text = fs::read_to_string(example("duplicates.csv")).unwrap();
+    for (name, header) in [
+        ("extra", format!("Amount,Currency,{}", SECRETS[1])),
+        ("repeated", format!("Amount,{0},{0}", SECRETS[4])),
+    ] {
+        let (first, rest) = text.split_once('\n').unwrap();
+        let header_line = first.trim_end().replace("Amount,Currency", &header);
+        fs::write(&documents, format!("{header_line}\n{rest}")).unwrap();
+        let output = run(&[
+            "duplicates",
+            "--documents",
+            path(&documents),
+            "--currency",
+            "AUD",
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(MARKER), "{name}: {stderr}");
+        for secret in SECRETS {
+            assert!(!stderr.contains(&secret[..12]), "{name}: {stderr}");
+        }
+    }
+}

@@ -31,18 +31,18 @@ pub fn take() -> usize {
 pub fn credentials(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut previous = "";
-    let mut gap_is_space = true;
     let mut rest = text;
     while let Some(start) = rest.find(is_word) {
         let (gap, tail) = rest.split_at(start);
         out.push_str(gap);
-        gap_is_space &= gap.chars().all(char::is_whitespace);
         let end = tail.find(|c| !is_word(c)).unwrap_or(tail.len());
         let (word, after) = tail.split_at(end);
         // A sentence's closing full stop is not part of the word.
         let core = word.trim_end_matches('.');
-        let bearer = gap_is_space && !gap.is_empty() && previous.eq_ignore_ascii_case("bearer");
-        if (bearer && core.len() >= 16) || shaped(core) {
+        let bearer = previous.eq_ignore_ascii_case("bearer")
+            && gap.chars().all(char::is_whitespace)
+            && core.len() >= 16;
+        if bearer || shaped(core) {
             REDACTED.with(|count| count.set(count.get() + 1));
             out.push_str(MARKER);
             out.push_str(&word[core.len()..]);
@@ -50,7 +50,6 @@ pub fn credentials(text: &str) -> String {
             out.push_str(word);
         }
         previous = core;
-        gap_is_space = true;
         rest = after;
     }
     out.push_str(rest);

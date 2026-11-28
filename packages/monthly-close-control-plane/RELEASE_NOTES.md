@@ -1,3 +1,13 @@
+# Unreleased
+
+## Added
+
+- Credential-shaped words in input text (a bearer token, AWS access key id,
+  JWT or long secret) are replaced by `[REDACTED credential]` as each CSV and
+  JSON field is read, so no pack, listing, error message or MCP response
+  repeats them. A review pack that replaced any records the count in the new
+  optional `redacted_credentials` member and a `close-summary.md` scope line.
+
 # v1.2.0
 
 ## Added
