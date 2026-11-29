@@ -14,7 +14,7 @@ Varrock Ventures Pty Ltd (month-end and year-end).
 | `bas-blocked/` | `bas` | `BLOCKED` | Unbalanced trial balance, not a review topic |
 | `ias-ready/` | `ias` | `READY` | Instalment activity statement: W5 is W2 and copied to 4, W5 ties to the PAYG withholding control file, which rolls forward to the TB |
 | `month-end-ready/` | `month_end` | `READY` | Current and prior TB, same tenant, prior date earlier, bank rec within tolerance |
-| `year-end-ready/` | `year_end` | `READY` | Tie-out matrix with no `UNSUPPORTED` lines; TIED rows name workpaper and source |
+| `year-end-ready/` | `year_end` | `READY` | Tie-out matrix with no `UNSUPPORTED` lines; TIED rows name workpaper and source; the one declared bank account (`bank_accounts`) reconciled at `period_end` |
 
 [`document-intake/`](document-intake/README.md) prepares a fabricated invoice
 with `review-ready intake` and attaches it to a `bas-ready/` gate run with
