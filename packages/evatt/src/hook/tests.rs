@@ -552,14 +552,6 @@ fn concurrent_post_tool_calls_never_share_a_placeholder_or_lose_an_entry() {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Expect {
-    /// None of the listed digits reach the model, and pre-tool restores the input exactly.
-    Masked,
-    /// The output is the input.
-    Clear,
-}
-
 const T: &str = "123456782";
 const T2: &str = "123456715";
 const A: &str = "51824753556";
@@ -567,355 +559,201 @@ const C: &str = "004085616";
 const M: &str = "2123456701";
 
 /// Each identifier kind beside separators and neighbours a tool result can hold.
-/// Nothing listed may come out in clear. The rows marked `Clear` hold no identifier
-/// the hook claims to catch, and README.md lists each shape.
-const ADVERSARIAL: &[(&str, &str, &[&str], Expect)] = &[
+/// None of the listed digits may come out in clear, and pre-tool restores each
+/// input exactly.
+const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
     // M1: JSON escapes, a full stop glued to a word, paths and file names.
     (
         "json escaped newline after",
         r#"{"output":"TFN: 123456782\nName: Jane Citizen"}"#,
         &[T],
-        Expect::Masked,
     ),
     (
         "json escaped newline before",
         r#"{"output":"Name: Jane Citizen\n123456782 is her TFN"}"#,
         &[T],
-        Expect::Masked,
     ),
-    (
-        "json escaped tab",
-        r#"{"stdout":"Jane\t123456782\tNSW"}"#,
-        &[T],
-        Expect::Masked,
-    ),
-    (
-        "json escaped quote",
-        r#"{"text":"TFN \"123456782\" on file"}"#,
-        &[T],
-        Expect::Masked,
-    ),
-    ("json number", r#"{"tfn":123456782,"name":"x"}"#, &[T], Expect::Masked),
-    (
-        "full stop glued to a word",
-        "Her TFN is 123456782.Please confirm",
-        &[T],
-        Expect::Masked,
-    ),
-    ("windows path", r"C:\clients\123456782\return.pdf", &[T], Expect::Masked),
-    ("unix path", "/work/51824753556/tb.csv", &[A], Expect::Masked),
-    ("file name", "Scan_123456782.pdf", &[T], Expect::Masked),
-    (
-        "url path",
-        "https://example.com/clients/123456782",
-        &[T],
-        Expect::Masked,
-    ),
-    (
-        "url query",
-        "https://example.com/c?tfn=123456782&x=y",
-        &[T],
-        Expect::Masked,
-    ),
-    ("email local part", "123456782@example.com", &[T], Expect::Masked),
-    ("abn email local part", "51824753556@example.com", &[A], Expect::Masked),
+    ("json escaped tab", r#"{"stdout":"Jane\t123456782\tNSW"}"#, &[T]),
+    ("json escaped quote", r#"{"text":"TFN \"123456782\" on file"}"#, &[T]),
+    ("json number", r#"{"tfn":123456782,"name":"x"}"#, &[T]),
+    ("full stop glued to a word", "Her TFN is 123456782.Please confirm", &[T]),
+    ("windows path", r"C:\clients\123456782\return.pdf", &[T]),
+    ("unix path", "/work/51824753556/tb.csv", &[A]),
+    ("file name", "Scan_123456782.pdf", &[T]),
+    ("url path", "https://example.com/clients/123456782", &[T]),
+    ("url query", "https://example.com/c?tfn=123456782&x=y", &[T]),
+    ("email local part", "123456782@example.com", &[T]),
+    ("abn email local part", "51824753556@example.com", &[A]),
     // M2: another number beside the identifier.
-    (
-        "csv then amount",
-        "Jane Citizen,123456782,45000.00",
-        &[T],
-        Expect::Masked,
-    ),
+    ("csv then amount", "Jane Citizen,123456782,45000.00", &[T]),
     (
         "csv tfn abn date",
         "Jane Citizen,123456782,51824753556,2026-06-30",
         &[T, A],
-        Expect::Masked,
     ),
-    ("tsv", "Jane Citizen\t123456782\t30/06/2026", &[T], Expect::Masked),
-    ("json array", "[123456782, 51824753556]", &[T, A], Expect::Masked),
-    (
-        "followed by a year",
-        "TFN 123456782 2026 return lodged",
-        &[T],
-        Expect::Masked,
-    ),
-    ("comma list", "TFNs: 123456782, 123456715", &[T, T2], Expect::Masked),
-    ("id column first", "17,123456782,Jane", &[T], Expect::Masked),
-    ("row number first", "1. 123456782 Jane", &[T], Expect::Masked),
-    ("slash then label", "TFN:123456782/DOB:1980", &[T], Expect::Masked),
-    ("csv acn", "x,004085616,7", &[C], Expect::Masked),
-    ("csv spaced abn", "x,51 824 753 556,7", &[A], Expect::Masked),
-    ("tsv medicare", "Jane\t2123456701\t2026", &[M], Expect::Masked),
-    ("dollar sign", "$123456782", &[T], Expect::Masked),
+    ("tsv", "Jane Citizen\t123456782\t30/06/2026", &[T]),
+    ("json array", "[123456782, 51824753556]", &[T, A]),
+    ("followed by a year", "TFN 123456782 2026 return lodged", &[T]),
+    ("comma list", "TFNs: 123456782, 123456715", &[T, T2]),
+    ("id column first", "17,123456782,Jane", &[T]),
+    ("row number first", "1. 123456782 Jane", &[T]),
+    ("slash then label", "TFN:123456782/DOB:1980", &[T]),
+    ("csv acn", "x,004085616,7", &[C]),
+    ("csv spaced abn", "x,51 824 753 556,7", &[A]),
+    ("tsv medicare", "Jane\t2123456701\t2026", &[M]),
+    ("dollar sign", "$123456782", &[T]),
     // M3: wrapped across a line break and ending a sentence.
     (
         "wrapped sentence end",
         "Her tax file number is 123 456\n782.\nShe lodged late.",
         &[T],
-        Expect::Masked,
     ),
-    ("wrapped end of text", "TFN: 123 456\n782.", &[T], Expect::Masked),
+    ("wrapped end of text", "TFN: 123 456\n782.", &[T]),
     (
         "wrapped abn",
         "The trust's ABN is 51 824 753\n556. It is registered for GST.",
         &[A],
-        Expect::Masked,
     ),
-    ("wrapped mid sentence", "client 123 456\n782 here", &[T], Expect::Masked),
+    ("wrapped mid sentence", "client 123 456\n782 here", &[T]),
     // M4: 2 reference numbers on one card, and a bare card then a referenced one.
     (
         "medicare 2 references",
         "Medicare 2123 45670 1/1 and spouse 2123 45670 1/2",
         &[M],
-        Expect::Masked,
     ),
-    (
-        "medicare bare then reference",
-        "2123456701 then 2123 45670 1/3",
-        &[M],
-        Expect::Masked,
-    ),
+    ("medicare bare then reference", "2123456701 then 2123 45670 1/3", &[M]),
     // M5: a labelled number of 8 digits, or failing its check.
-    ("labelled 8 digits", "TFN: 12345678", &["12345678"], Expect::Masked),
-    (
-        "labelled failing check",
-        "TFN: 123456789",
-        &["123456789"],
-        Expect::Masked,
-    ),
-    (
-        "labelled failing check then year",
-        "TFN 123456789 2026",
-        &["123456789"],
-        Expect::Masked,
-    ),
+    ("labelled 8 digits", "TFN: 12345678", &["12345678"]),
+    ("labelled failing check", "TFN: 123456789", &["123456789"]),
+    ("labelled failing check then year", "TFN 123456789 2026", &["123456789"]),
     // S1: glued to a word character.
-    ("glued letter before", r#"{"id":"C123456782"}"#, &[T], Expect::Masked),
-    ("glued underscore before", "ref_123456782", &[T], Expect::Masked),
-    ("glued letters after", "123456782abc", &[T], Expect::Masked),
-    ("glued label", "TFN123456782", &[T], Expect::Masked),
+    ("glued letter before", r#"{"id":"C123456782"}"#, &[T]),
+    ("glued underscore before", "ref_123456782", &[T]),
+    ("glued letters after", "123456782abc", &[T]),
+    ("glued label", "TFN123456782", &[T]),
     // S4: separators.
-    ("spaces", "client 123 456 782 here", &[T], Expect::Masked),
-    ("hyphens", "client 123-456-782 here", &[T], Expect::Masked),
-    (
-        "en dashes",
-        "client 123\u{2013}456\u{2013}782 here",
-        &[T],
-        Expect::Masked,
-    ),
-    ("dots", "client 123.456.782 here", &[T], Expect::Masked),
-    (
-        "no-break spaces",
-        "client 123\u{a0}456\u{a0}782 here",
-        &[T],
-        Expect::Masked,
-    ),
-    (
-        "thin spaces",
-        "client 123\u{2009}456\u{2009}782 here",
-        &[T],
-        Expect::Masked,
-    ),
-    (
-        "narrow no-break spaces",
-        "client 123\u{202f}456\u{202f}782 here",
-        &[T],
-        Expect::Masked,
-    ),
-    (
-        "zero-width space",
-        "client 123\u{200b}456782 here",
-        &[T],
-        Expect::Masked,
-    ),
+    ("spaces", "client 123 456 782 here", &[T]),
+    ("hyphens", "client 123-456-782 here", &[T]),
+    ("en dashes", "client 123\u{2013}456\u{2013}782 here", &[T]),
+    ("dots", "client 123.456.782 here", &[T]),
+    ("no-break spaces", "client 123\u{a0}456\u{a0}782 here", &[T]),
+    ("thin spaces", "client 123\u{2009}456\u{2009}782 here", &[T]),
+    ("narrow no-break spaces", "client 123\u{202f}456\u{202f}782 here", &[T]),
+    ("zero-width space", "client 123\u{200b}456782 here", &[T]),
     (
         "full-width digits",
         "client \u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff18}\u{ff12} here",
         &["\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff18}\u{ff12}"],
-        Expect::Masked,
     ),
-    ("hyphenated abn", "ABN 51-824-753-556", &[A], Expect::Masked),
-    ("spaced acn", "ACN 004 085 616", &[C], Expect::Masked),
-    (
-        "medicare no-break spaces",
-        "card 2123\u{a0}45670\u{a0}1",
-        &[M],
-        Expect::Masked,
-    ),
+    ("hyphenated abn", "ABN 51-824-753-556", &[A]),
+    ("spaced acn", "ACN 004 085 616", &[C]),
+    ("medicare no-break spaces", "card 2123\u{a0}45670\u{a0}1", &[M]),
     // Round 2 M1: an amount under 1,000 after an identifier is not its thousands group.
-    ("tfn then cents", "Jane Citizen,123456782,450.00", &[T], Expect::Masked),
-    (
-        "spaced tfn then cents",
-        "Jane Citizen,123 456 782,450.00",
-        &[T],
-        Expect::Masked,
-    ),
+    ("tfn then cents", "Jane Citizen,123456782,450.00", &[T]),
+    ("spaced tfn then cents", "Jane Citizen,123 456 782,450.00", &[T]),
     (
         "header then tfn and cents",
         "Name,TFN,Tax withheld\nJane Citizen,123456782,450.00",
         &[T],
-        Expect::Masked,
     ),
     (
         "tfn abn then cents",
         "Name,TFN,ABN,Amount\nJane Citizen,123456782,51824753556,999.00",
         &[T, A],
-        Expect::Masked,
     ),
-    ("medicare then cents", "Jane,2123456701,450.00", &[M], Expect::Masked),
-    ("acn then cents", "Acme,004085616,999.99", &[C], Expect::Masked),
-    ("json array tfn then cents", "[123456782,450.00]", &[T], Expect::Masked),
-    (
-        "tfn written with cents",
-        "Ref 123456782.15 on file",
-        &[T],
-        Expect::Masked,
-    ),
-    (
-        "spaced medicare then cents",
-        "Jane,2123 45670 1,450.00",
-        &[M],
-        Expect::Masked,
-    ),
+    ("medicare then cents", "Jane,2123456701,450.00", &[M]),
+    ("acn then cents", "Acme,004085616,999.99", &[C]),
+    ("json array tfn then cents", "[123456782,450.00]", &[T]),
+    ("tfn written with cents", "Ref 123456782.15 on file", &[T]),
+    ("spaced medicare then cents", "Jane,2123 45670 1,450.00", &[M]),
     // Round 2 M2: a TFN inside a longer digit run masks the whole run.
-    (
-        "10-digit run holding a tfn",
-        "ref 9123456782",
-        &["9123456782"],
-        Expect::Masked,
-    ),
-    (
-        "12-digit run holding a tfn",
-        "invoice 912345678234",
-        &["912345678234"],
-        Expect::Masked,
-    ),
+    ("10-digit run holding a tfn", "ref 9123456782", &["9123456782"]),
+    ("12-digit run holding a tfn", "invoice 912345678234", &["912345678234"]),
     (
         "payment reference number",
         "EFT code 551001397796607701",
         &["551001397796607701"],
-        Expect::Masked,
     ),
     (
         "labelled payment reference number",
         "PRN: 551002639012917521",
         &["551002639012917521"],
-        Expect::Masked,
     ),
     (
         "spaced payment reference number",
         "EFT code 5510 0946 1697 9040 21",
         &["551009461697904021"],
-        Expect::Masked,
     ),
     (
         "fixed-width record",
         "628DINBS12345678201011980CITIZEN",
         &["12345678201011980"],
-        Expect::Masked,
     ),
-    ("tfn glued to a year", "key 1234567822026", &[T], Expect::Masked),
-    ("tfn after leading zeros", "id 00123456782", &[T], Expect::Masked),
+    ("tfn glued to a year", "key 1234567822026", &[T]),
+    ("tfn after leading zeros", "id 00123456782", &[T]),
     // Round 2 M3: a real identifier beside a shifted window is masked whole.
-    ("tfn then a group", "ids 123 456 782 004 end", &[T], Expect::Masked),
-    ("abn then branch", "ABN 51 824 753 556 001", &[A], Expect::Masked),
-    (
-        "unlabelled abn then branch",
-        "Acme 51 824 753 556 001",
-        &[A],
-        Expect::Masked,
-    ),
-    ("table cells", "| 123 | 456 | 782 |", &[T], Expect::Masked),
+    ("tfn then a group", "ids 123 456 782 004 end", &[T]),
+    ("abn then branch", "ABN 51 824 753 556 001", &[A]),
+    ("unlabelled abn then branch", "Acme 51 824 753 556 001", &[A]),
+    ("table cells", "| 123 | 456 | 782 |", &[T]),
     // Round 2 S1: escapes and character references between digit groups.
-    (
-        "json escaped wrap",
-        r#"{"t":"TFN: 123 456\n782."}"#,
-        &[T],
-        Expect::Masked,
-    ),
+    ("json escaped wrap", r#"{"t":"TFN: 123 456\n782."}"#, &[T]),
     (
         "json escaped wrap mid sentence",
         r#"{"t":"Her tax file number is 123 456\n782 and she lodged late."}"#,
         &[T],
-        Expect::Masked,
     ),
-    (
-        "json escaped tabs",
-        r#"{"t":"client 123\t456\t782 here"}"#,
-        &[T],
-        Expect::Masked,
-    ),
+    ("json escaped tabs", r#"{"t":"client 123\t456\t782 here"}"#, &[T]),
     (
         "json escaped no-break spaces",
         r#"{"t":"client 123\u00a0456\u00a0782 here"}"#,
         &[T],
-        Expect::Masked,
     ),
     (
         "numeric character references",
         "client 123&#160;456&#160;782 here",
         &[T],
-        Expect::Masked,
     ),
-    // Clear: amounts and dates are never cut or joined to a neighbour.
-    (
-        "tab-separated amounts",
-        "Sales\t5,928,990\t86,932,803",
-        &[],
-        Expect::Clear,
-    ),
-    ("spaced amounts", "Sales 1,123,456 782,000", &[], Expect::Clear),
-    (
-        "amounts in cells",
-        "| Sales | 1,123 | 456,782 | 9 |",
-        &[],
-        Expect::Clear,
-    ),
-    ("invoice then date", "INV 1234502 30/06/2026 paid", &[], Expect::Clear),
-    // Clear, a stated limit: an identifier written as a thousands-grouped amount.
-    (
-        "tfn grouped as an amount",
-        "Total 1,123,456,782 2026",
-        &[],
-        Expect::Clear,
-    ),
-    ("tfn cut by an amount", "Client,123456,782,450.00", &[], Expect::Clear),
-    (
-        "amount takes a tfn group",
-        "Client,12,345,123 456 782",
-        &[],
-        Expect::Clear,
-    ),
-    ("escaped digit", "client &#49;23456782 here", &[], Expect::Clear),
-    (
-        "digits glued to a placeholder",
-        "HOOK_12345678_TFN_01123456782",
-        &[],
-        Expect::Clear,
-    ),
-    // Clear: no check and no label, so nothing says it is an identifier.
-    ("unlabelled 8 digits", "batch 12345678", &[], Expect::Clear),
-    ("unlabelled failing check", "invoice 123456789", &[], Expect::Clear),
-    ("amounts and a date", "Total 45000.00 on 30/06/2026", &[], Expect::Clear),
+];
+
+/// Inputs the hook must leave unchanged: no identifier it claims to catch, or a
+/// limit README.md states.
+const CLEAR: &[&str] = &[
+    // Amounts and dates are never cut or joined to a neighbour.
+    "Sales\t5,928,990\t86,932,803",
+    "Sales 1,123,456 782,000",
+    "| Sales | 1,123 | 456,782 | 9 |",
+    "INV 1234502 30/06/2026 paid",
+    "Total 45000.00 on 30/06/2026",
+    // Stated limits: an identifier written as an amount or cut by one's groups,
+    // an escaped digit, and digits glued to a placeholder.
+    "Total 1,123,456,782 2026",
+    "Client,123456,782,450.00",
+    "Client,12,345,123 456 782",
+    "client &#49;23456782 here",
+    "HOOK_12345678_TFN_01123456782",
+    // No check and no label, so nothing says it is an identifier.
+    "batch 12345678",
+    "invoice 123456789",
 ];
 
 #[test]
 fn adversarial_inputs_are_masked_and_restore_exactly_never_clear() {
     let mut failures = Vec::new();
-    for &(name, input, digits, expect) in ADVERSARIAL {
+    for &(name, input, digits) in ADVERSARIAL {
         let mut map = test_map();
         let masked = mask_tool_result(input, &mut map).unwrap();
-        let ok = match expect {
-            Expect::Clear => masked == input,
-            Expect::Masked => {
-                let left = patterns::digits(&HOOK_PLACEHOLDER.replace_all(&masked, "#"));
-                digits.iter().all(|d| !left.contains(d))
-                    && restore_tool_arguments(&masked, &map).unwrap() == RestoreOutcome::Restored(input.into())
-            }
-        };
-        if !ok {
+        let left = patterns::digits(&HOOK_PLACEHOLDER.replace_all(&masked, "#"));
+        if digits.iter().any(|d| left.contains(d))
+            || restore_tool_arguments(&masked, &map).unwrap() != RestoreOutcome::Restored(input.into())
+        {
             failures.push(format!("{name}: {input:?} -> {masked:?}"));
+        }
+    }
+    for &input in CLEAR {
+        let masked = mask_tool_result(input, &mut test_map()).unwrap();
+        if masked != input {
+            failures.push(format!("clear: {input:?} -> {masked:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
