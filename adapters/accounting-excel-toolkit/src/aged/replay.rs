@@ -35,7 +35,14 @@ pub struct Scratch {
 impl Scratch {
     pub fn new() -> Result<Self, String> {
         let parent = fs::canonicalize(std::env::temp_dir()).map_err(|e| e.to_string())?;
-        let stamp = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now();
+        // A hooked clock reads one second before 1970.
+        #[cfg(test)]
+        let now = crate::faults::check("clock", &parent).map_or(
+            std::time::UNIX_EPOCH - std::time::Duration::from_secs(1),
+            |()| now,
+        );
+        let stamp = now
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_nanos();
@@ -209,10 +216,23 @@ fn validate(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_clock_before_1970_refuses_the_scratch_folder() {
+        let _hook = crate::faults::install(|point, _| {
+            assert_eq!(point, "clock");
+            Err(std::io::Error::other("clock"))
+        });
+        assert_eq!(
+            Scratch::new().err(),
+            Some("second time provided was later than self".to_owned())
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn dropping_scratch_leaves_a_swapped_in_symlink_target_alone() {
         let scratch = Scratch::new().unwrap();
