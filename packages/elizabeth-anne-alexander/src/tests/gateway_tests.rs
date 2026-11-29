@@ -1275,6 +1275,22 @@ fn test_an_interrupted_rerun_leaves_the_previous_run_intact() {
     assert_eq!(present, ["model-result.json", "receipt.json", "reviewer-evidence.json"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn test_an_output_folder_without_room_for_staging_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let env = env(dir.path());
+    let e = evaluate(&env);
+    let run = dir.path().join("build/run");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = persist::write_evaluation(&env, &e.model, &e.evidence, &e.receipt, Path::new("build/run"));
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_refused(result.map(|_| ()), "run output cannot be written");
+    assert_eq!(std::fs::read_dir(&run).unwrap().count(), 0);
+}
+
 #[test]
 fn test_a_pack_mixed_by_a_failed_move_is_refused_by_validate_review() {
     let dir = TempDir::new();
@@ -1442,6 +1458,8 @@ fn test_decimal_padding_reports_context_overflow_without_panicking() {
     let overflow = decimal_string(&d("1E+26")).unwrap_err();
     assert_eq!(overflow, Failure::Crash("[<class 'decimal.InvalidOperation'>]".into()));
     assert_eq!(String::from(overflow), "[<class 'decimal.InvalidOperation'>]");
+    // Over 1 GiB of fixed-point digits is CPython's MemoryError.
+    assert_eq!(decimal_string(&d("1E-2000000000")), Err(Failure::Crash("MemoryError".into())));
     for (input, expected) in [
         ("1E+25", "10000000000000000000000000.00"),
         ("-0.0", "-0.00"),

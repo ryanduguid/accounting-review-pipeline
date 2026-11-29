@@ -934,6 +934,16 @@ mod tests {
     }
 
     #[test]
+    fn a_long_program_name_keeps_short_usage_on_one_line() {
+        let help = Part {
+            plain: "[-h]".into(),
+            coloured: "[-h]".into(),
+        };
+        // argparse puts the options under "usage: " on one line when they fit.
+        assert_eq!(wrapped_usage(&"p".repeat(70), &[help], &[], 80), "\n       [-h]");
+    }
+
+    #[test]
     fn difflib_ratio_suggests_like_python() {
         assert_eq!(close_match("", &["evaluate", ""]), Some(""));
         assert_eq!(close_match("", &["evaluate"]), None);
@@ -942,6 +952,9 @@ mod tests {
             Some("evaluate")
         );
         assert_eq!(close_match("zzz", &["evaluate", "validate-review"]), None);
+        // Equal scores: heapq.nlargest keeps the larger string, in either order.
+        assert_eq!(close_match("abc", &["abd", "abe"]), Some("abe"));
+        assert_eq!(close_match("abc", &["abe", "abd"]), Some("abe"));
         // A carried lone surrogate is one code point, as in Python: "eval\udcff"
         // scores 8/13 against "evaluate", above the 0.6 cutoff.
         let mut word = "eval".to_string();

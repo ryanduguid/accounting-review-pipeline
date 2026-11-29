@@ -29,9 +29,7 @@ pub fn os_error(error: &io::Error, filename: Option<&Path>, other: Option<&Path>
     let code = error.raw_os_error();
     let mut message = error.to_string();
     if code.is_some() {
-        if let Some(at) = message.rfind(" (os error ") {
-            message.truncate(at);
-        }
+        message.truncate(message.rfind(" (os error ").unwrap_or(message.len()));
         if cfg!(windows) {
             message.truncate(message.trim_end_matches(|c: char| c == '.' || c.is_whitespace()).len());
         }
