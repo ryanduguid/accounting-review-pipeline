@@ -385,12 +385,55 @@ fn digit_runs(text: &str) -> Vec<(usize, usize)> {
 }
 
 fn passes_identifier_check(digits: &str) -> Result<bool> {
-    for kind in ["tfn", "acn", "medicare", "abn"] {
+    Ok(checked_kind(digits)?.is_some())
+}
+
+/// The first identifier kind whose check `digits` passes, in the bare scan's order.
+pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
+    for kind in ["abn", "medicare", "tfn", "acn"] {
         if patterns::valid(kind, digits)? {
-            return Ok(true);
+            return Ok(Some(kind));
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+/// The identifiers inside the numbers this sweep finds, as byte spans with their
+/// kind: what `redact` halts on, for the hook, which masks instead. A number beside
+/// an identifier's label is one whole, checked or not (`number` when no check
+/// passes). Elsewhere each run of whole digit groups, joined as the number joins
+/// them and not written as money, that passes a check. A window that starts or ends
+/// inside a digit group is part of a different, longer number and is not one.
+pub fn identifiers_in_numbers(text: &str) -> Result<Vec<(usize, usize, &'static str)>> {
+    let mut found = Vec::new();
+    for s in numbers(text)? {
+        if near_label(text, (s.start, s.end)) {
+            let kind = checked_kind(&patterns::digits(&s.value))?.unwrap_or("number");
+            found.push((s.start, s.end, kind));
+            continue;
+        }
+        let runs: Vec<_> = digit_runs(&s.value)
+            .into_iter()
+            .map(|(start, end)| (s.start + start, s.start + end))
+            .collect();
+        let money = money_runs(text, &runs);
+        for first in 0..runs.len() {
+            let mut digits = String::new();
+            for last in first..runs.len() {
+                if money[last] {
+                    break;
+                }
+                digits.push_str(&text[runs[last].0..runs[last].1]);
+                if digits.chars().count() > 11 {
+                    break;
+                }
+                if let Some(kind) = checked_kind(&digits)? {
+                    found.push((runs[first].0, runs[last].1, kind));
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Whether `text` holds an identifier's label as whole words, in any case.

@@ -63,7 +63,7 @@ fn failure_mode_1_raw_string_keying_assigns_one_token_across_spellings() {
     )
     .unwrap();
     let second = mask_tool_result(
-        r#"{"client_tfn":"123 456 782","abn":"51824753556","medicare":"2123456701"}"#,
+        r#"{"client_tfn":"123 456 782","abn":"51824753556","medicare":"2123-45670-1/1"}"#,
         &mut map,
     )
     .unwrap();
@@ -131,28 +131,29 @@ fn redact_placeholders_pass_through_and_are_never_restored() {
 }
 
 #[test]
-fn failure_mode_3_paths_file_extensions_and_scanner_stamps_are_exempt_while_real_ids_mask() {
+fn paths_file_names_and_labelled_numbers_failing_their_check_mask_and_restore() {
     let mut map = test_map();
+    // A number no check passes, near no label, stays: `Scan_20260630.pdf`.
     let input = concat!(
-        r#"{"win_path":"C:\clients\123456782\return.pdf","#,
+        r#"{"scan":"Scan_20260630.pdf","email":"demo@example.invalid","#,
+        r#""win_path":"C:\clients\123456782\return.pdf","#,
         r#""unix_path":"/work/51824753556/tb.csv","#,
-        r#""file":"123456782.pdf","#,
-        r#""scan":"Scan_20260630.pdf","#,
         r#""scan_tfn":"Scan_123456782.pdf","#,
-        r#""invalid_tfn":"TFN: 123456789","#,
-        r#""email":"demo@example.invalid","#,
-        r#""real_tfn":"123456782."}"#,
+        r#""invalid_tfn":"TFN: 123456789"}"#,
     );
     let masked = mask_tool_result(input, &mut map).unwrap();
-    assert!(masked.contains(r#"C:\clients\123456782\return.pdf"#), "{masked}");
-    assert!(masked.contains(r#"/work/51824753556/tb.csv"#), "{masked}");
-    assert!(masked.contains(r#""file":"123456782.pdf""#), "{masked}");
-    assert!(masked.contains(r#""scan":"Scan_20260630.pdf""#), "{masked}");
-    assert!(masked.contains(r#""scan_tfn":"Scan_123456782.pdf""#), "{masked}");
-    assert!(masked.contains(r#""invalid_tfn":"TFN: 123456789""#), "{masked}");
-    assert!(masked.contains(r#""email":"demo@example.invalid""#), "{masked}");
-    assert!(masked.contains(&tag(r#""real_tfn":"HOOK_TFN_01.""#)), "{masked}");
-    assert_eq!(map.entries.len(), 1);
+    let expected = concat!(
+        r#"{"scan":"Scan_20260630.pdf","email":"demo@example.invalid","#,
+        r#""win_path":"C:\clients\HOOK_TFN_01\return.pdf","#,
+        r#""unix_path":"/work/HOOK_ABN_01/tb.csv","#,
+        r#""scan_tfn":"Scan_HOOK_TFN_01.pdf","#,
+        r#""invalid_tfn":"TFN: HOOK_TFN_02"}"#,
+    );
+    assert_eq!(masked, tag(expected));
+    assert_eq!(
+        restore_tool_arguments(&masked, &map).unwrap(),
+        RestoreOutcome::Restored(input.into())
+    );
 }
 
 #[test]
@@ -549,4 +550,257 @@ fn concurrent_post_tool_calls_never_share_a_placeholder_or_lose_an_entry() {
             RestoreOutcome::Restored(tfn.to_owned())
         );
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Expect {
+    /// None of the listed digits reach the model, and pre-tool restores the input exactly.
+    Masked,
+    /// The output is the input.
+    Clear,
+}
+
+const T: &str = "123456782";
+const T2: &str = "123456715";
+const A: &str = "51824753556";
+const C: &str = "004085616";
+const M: &str = "2123456701";
+
+/// Each identifier kind beside separators and neighbours a tool result can hold.
+/// Nothing listed may come out in clear. The rows marked `Clear` hold no identifier
+/// the hook claims to catch, and README.md lists each shape.
+const ADVERSARIAL: &[(&str, &str, &[&str], Expect)] = &[
+    // M1: JSON escapes, a full stop glued to a word, paths and file names.
+    (
+        "json escaped newline after",
+        r#"{"output":"TFN: 123456782\nName: Jane Citizen"}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "json escaped newline before",
+        r#"{"output":"Name: Jane Citizen\n123456782 is her TFN"}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "json escaped tab",
+        r#"{"stdout":"Jane\t123456782\tNSW"}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "json escaped quote",
+        r#"{"text":"TFN \"123456782\" on file"}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    ("json number", r#"{"tfn":123456782,"name":"x"}"#, &[T], Expect::Masked),
+    (
+        "full stop glued to a word",
+        "Her TFN is 123456782.Please confirm",
+        &[T],
+        Expect::Masked,
+    ),
+    ("windows path", r"C:\clients\123456782\return.pdf", &[T], Expect::Masked),
+    ("unix path", "/work/51824753556/tb.csv", &[A], Expect::Masked),
+    ("file name", "Scan_123456782.pdf", &[T], Expect::Masked),
+    (
+        "url path",
+        "https://example.com/clients/123456782",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "url query",
+        "https://example.com/c?tfn=123456782&x=y",
+        &[T],
+        Expect::Masked,
+    ),
+    ("email local part", "123456782@example.com", &[T], Expect::Masked),
+    ("abn email local part", "51824753556@example.com", &[A], Expect::Masked),
+    // M2: another number beside the identifier.
+    (
+        "csv then amount",
+        "Jane Citizen,123456782,45000.00",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "csv tfn abn date",
+        "Jane Citizen,123456782,51824753556,2026-06-30",
+        &[T, A],
+        Expect::Masked,
+    ),
+    ("tsv", "Jane Citizen\t123456782\t30/06/2026", &[T], Expect::Masked),
+    ("json array", "[123456782, 51824753556]", &[T, A], Expect::Masked),
+    (
+        "followed by a year",
+        "TFN 123456782 2026 return lodged",
+        &[T],
+        Expect::Masked,
+    ),
+    ("comma list", "TFNs: 123456782, 123456715", &[T, T2], Expect::Masked),
+    ("id column first", "17,123456782,Jane", &[T], Expect::Masked),
+    ("row number first", "1. 123456782 Jane", &[T], Expect::Masked),
+    ("slash then label", "TFN:123456782/DOB:1980", &[T], Expect::Masked),
+    ("csv acn", "x,004085616,7", &[C], Expect::Masked),
+    ("csv spaced abn", "x,51 824 753 556,7", &[A], Expect::Masked),
+    ("tsv medicare", "Jane\t2123456701\t2026", &[M], Expect::Masked),
+    ("dollar sign", "$123456782", &[T], Expect::Masked),
+    // M3: wrapped across a line break and ending a sentence.
+    (
+        "wrapped sentence end",
+        "Her tax file number is 123 456\n782.\nShe lodged late.",
+        &[T],
+        Expect::Masked,
+    ),
+    ("wrapped end of text", "TFN: 123 456\n782.", &[T], Expect::Masked),
+    (
+        "wrapped abn",
+        "The trust's ABN is 51 824 753\n556. It is registered for GST.",
+        &[A],
+        Expect::Masked,
+    ),
+    ("wrapped mid sentence", "client 123 456\n782 here", &[T], Expect::Masked),
+    // M4: 2 reference numbers on one card, and a bare card then a referenced one.
+    (
+        "medicare 2 references",
+        "Medicare 2123 45670 1/1 and spouse 2123 45670 1/2",
+        &[M],
+        Expect::Masked,
+    ),
+    (
+        "medicare bare then reference",
+        "2123456701 then 2123 45670 1/3",
+        &[M],
+        Expect::Masked,
+    ),
+    // M5: a labelled number of 8 digits, or failing its check.
+    ("labelled 8 digits", "TFN: 12345678", &["12345678"], Expect::Masked),
+    (
+        "labelled failing check",
+        "TFN: 123456789",
+        &["123456789"],
+        Expect::Masked,
+    ),
+    (
+        "labelled failing check then year",
+        "TFN 123456789 2026",
+        &["123456789"],
+        Expect::Masked,
+    ),
+    // S1: glued to a word character.
+    ("glued letter before", r#"{"id":"C123456782"}"#, &[T], Expect::Masked),
+    ("glued underscore before", "ref_123456782", &[T], Expect::Masked),
+    ("glued letters after", "123456782abc", &[T], Expect::Masked),
+    ("glued label", "TFN123456782", &[T], Expect::Masked),
+    // S4: separators.
+    ("spaces", "client 123 456 782 here", &[T], Expect::Masked),
+    ("hyphens", "client 123-456-782 here", &[T], Expect::Masked),
+    (
+        "en dashes",
+        "client 123\u{2013}456\u{2013}782 here",
+        &[T],
+        Expect::Masked,
+    ),
+    ("dots", "client 123.456.782 here", &[T], Expect::Masked),
+    (
+        "no-break spaces",
+        "client 123\u{a0}456\u{a0}782 here",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "thin spaces",
+        "client 123\u{2009}456\u{2009}782 here",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "narrow no-break spaces",
+        "client 123\u{202f}456\u{202f}782 here",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "zero-width space",
+        "client 123\u{200b}456782 here",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "full-width digits",
+        "client \u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff18}\u{ff12} here",
+        &["\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff18}\u{ff12}"],
+        Expect::Masked,
+    ),
+    ("hyphenated abn", "ABN 51-824-753-556", &[A], Expect::Masked),
+    ("spaced acn", "ACN 004 085 616", &[C], Expect::Masked),
+    (
+        "medicare no-break spaces",
+        "card 2123\u{a0}45670\u{a0}1",
+        &[M],
+        Expect::Masked,
+    ),
+    // Clear: a check that passes only on a window starting or ending inside a digit
+    // group belongs to a longer, different number; masking every such window would
+    // mask most long numbers. README.md lists this.
+    ("10-digit run holding a tfn", "ref 9123456782", &[], Expect::Clear),
+    ("12-digit run holding a tfn", "invoice 912345678234", &[], Expect::Clear),
+    // Clear: no check and no label, so nothing says it is an identifier.
+    ("unlabelled 8 digits", "batch 12345678", &[], Expect::Clear),
+    ("unlabelled failing check", "invoice 123456789", &[], Expect::Clear),
+    ("amounts and a date", "Total 45000.00 on 30/06/2026", &[], Expect::Clear),
+];
+
+#[test]
+fn adversarial_inputs_are_masked_and_restore_exactly_never_clear() {
+    let mut failures = Vec::new();
+    for &(name, input, digits, expect) in ADVERSARIAL {
+        let mut map = test_map();
+        let masked = mask_tool_result(input, &mut map).unwrap();
+        let ok = match expect {
+            Expect::Clear => masked == input,
+            Expect::Masked => {
+                let left = patterns::digits(&HOOK_PLACEHOLDER.replace_all(&masked, "#"));
+                digits.iter().all(|d| !left.contains(d))
+                    && restore_tool_arguments(&masked, &map).unwrap() == RestoreOutcome::Restored(input.into())
+            }
+        };
+        if !ok {
+            failures.push(format!("{name}: {input:?} -> {masked:?}"));
+        }
+    }
+    assert!(ADVERSARIAL.len() >= 40);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn distinct_medicare_references_get_distinct_placeholders() {
+    let mut map = test_map();
+    let masked = mask_tool_result("2123 45670 1/1 and 2123 45670 1/2", &mut map).unwrap();
+    assert_eq!(masked, tag("HOOK_MEDICARE_01 and HOOK_MEDICARE_02"));
+}
+
+#[test]
+fn a_glued_placeholder_restores_or_refuses() {
+    let mut map = test_map();
+    let masked = mask_tool_result(r#"{"id":"C123456782"}"#, &mut map).unwrap();
+    assert_eq!(masked, tag(r#"{"id":"CHOOK_TFN_01"}"#));
+    assert_eq!(
+        restore_tool_arguments(&tag("xHOOK_TFN_01y and HOOK_TFN_99z"), &map).unwrap(),
+        RestoreOutcome::Unmapped(vec![tag("HOOK_TFN_99")])
+    );
+    assert_eq!(
+        restore_tool_arguments(&tag("xHOOK_TFN_01y"), &map).unwrap(),
+        RestoreOutcome::Restored("x123456782y".into())
+    );
+}
+
+#[test]
+fn a_number_beside_a_label_with_no_check_masks_as_number() {
+    let mut map = test_map();
+    let masked = mask_tool_result("TFN 123456789 2026", &mut map).unwrap();
+    assert_eq!(masked, tag("TFN HOOK_NUMBER_01"));
 }

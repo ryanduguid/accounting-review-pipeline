@@ -203,9 +203,9 @@ pub fn structured_spans(text: &str) -> Result<Vec<Span>> {
 }
 
 /// Spans of `kinds` alone, so a longer span of another kind, such as an email
-/// address around a TFN, cannot hide one of them.
-pub fn structured_spans_of(text: &str, kinds: &[&str]) -> Result<Vec<Span>> {
-    scan(text, |kind| kinds.contains(&kind)).map(|(spans, _)| spans)
+/// address around a TFN, cannot hide one of them, with the wrapped identifiers.
+pub fn structured_and_ambiguous_of(text: &str, kinds: &[&str]) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
+    scan(text, |kind| kinds.contains(&kind))
 }
 
 /// Return the structured and wrapped identifiers from the same scan.

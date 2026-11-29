@@ -3,13 +3,13 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Reversible identifier placeholders at the agent tool seam:
-//! - `post-tool` masks check-digit-valid identifiers into an owner-only session map;
+//! - `post-tool` masks identifiers into an owner-only session map;
 //! - `pre-tool` restores placeholders in tool arguments and refuses unmapped ones.
 use crate::{
     files, oserror,
     patterns::{self, Result},
     pyjson::{self, Json},
-    pypath, pytext,
+    pypath, pytext, redact,
 };
 use fancy_regex::Regex;
 use std::{
@@ -23,15 +23,15 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-const HOOK_KINDS: [&str; 4] = ["tfn", "abn", "acn", "medicare"];
+/// The 4 kinds the scan finds, then `number`: a number the hook masks with no check
+/// to name it, beside an identifier's label or where a list marker cuts it.
+const HOOK_KINDS: [&str; 5] = ["tfn", "abn", "acn", "medicare", "number"];
 
 static HOOK_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    fancy_regex::RegexBuilder::new(
-        r"(?<![A-Za-z0-9_])HOOK_[0-9A-F]{8}_(?:TFN|ABN|ACN|MEDICARE)_[0-9]{2,}(?![A-Za-z0-9_])",
-    )
-    .backtrack_limit(patterns::BACKTRACK_LIMIT)
-    .build()
-    .expect("valid hook placeholder regex")
+    fancy_regex::RegexBuilder::new(r"HOOK_[0-9A-F]{8}_(?:TFN|ABN|ACN|MEDICARE|NUMBER)_[0-9]{2,}(?![0-9])")
+        .backtrack_limit(patterns::BACKTRACK_LIMIT)
+        .build()
+        .expect("valid hook placeholder regex")
 });
 
 /// `HOOK_` keeps these apart from `redact`'s per-document `TFN_01`, so a redacted
@@ -165,7 +165,7 @@ fn parse_entry(entry: &Json, generation: &str) -> Result<SessionEntry> {
     let value = field("value")?;
     if !HOOK_KINDS.contains(&kind.as_str())
         || !placeholder.starts_with(&placeholder_prefix(generation, &kind))
-        || normalise_identifier(&kind, &value) != normalised
+        || patterns::digits(&value) != normalised
     {
         return Err("session map entry has unsupported kind, placeholder or key".into());
     }
@@ -265,68 +265,39 @@ fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Resu
         .map_err(|e| oserror::file_error(&e, &files::text(path)))
 }
 
-fn token_delimiter(ch: char) -> bool {
-    pytext::is_space(ch as u32)
-        || matches!(
-            ch,
-            '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '`' | '|' | '='
-        )
-}
-
-fn has_file_extension(token: &str) -> bool {
-    let trimmed = token.trim_end_matches(['.', ':', '!', '?']);
-    let Some((stem, ext)) = trimmed.rsplit_once('.') else {
-        return false;
-    };
-    !stem.is_empty()
-        && (1..=6).contains(&ext.len())
-        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-        && ext.bytes().any(|b| b.is_ascii_alphabetic())
-}
-
-fn is_path_or_filename_exempt(text: &str, start: usize, end: usize) -> bool {
-    let left = text[..start]
-        .char_indices()
-        .rev()
-        .find(|&(_, ch)| token_delimiter(ch))
-        .map_or(0, |(idx, ch)| idx + ch.len_utf8());
-    let right = text[end..]
-        .char_indices()
-        .find(|&(_, ch)| token_delimiter(ch))
-        .map_or(text.len(), |(idx, _)| end + idx);
-    let prefix = &text[left..start];
-    let suffix = &text[end..right];
-    let token = &text[left..right];
-    // An email address's domain is not a file extension.
-    prefix.contains(['/', '\\']) || suffix.contains(['/', '\\']) || (!token.contains('@') && has_file_extension(token))
-}
-
-fn normalise_identifier(kind: &str, value: &str) -> String {
-    let digits = patterns::digits(value);
-    if kind == "medicare" {
-        digits.chars().take(10).collect()
-    } else {
-        digits
-    }
-}
-
+/// Masks, in one pass: every labelled match, checked or not (an 8-digit TFN has no
+/// published check); every bare match that passed its check in the scan; every
+/// identifier wrapped where a list marker makes its end unclear; and whatever the
+/// residual sweep finds in the numbers left, whatever their neighbours. Masking is
+/// reversible, so doubt masks.
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
     let text = pytext::nfc(text);
-    let spans = patterns::structured_spans_of(&text, &HOOK_KINDS)?;
+    let (spans, ambiguous) = patterns::structured_and_ambiguous_of(&text, &HOOK_KINDS[..4])?;
+    let mut found: Vec<(usize, usize, &str)> = spans.iter().map(|s| (s.start, s.end, s.kind.as_str())).collect();
+    for a in &ambiguous {
+        let kind = redact::checked_kind(&patterns::digits(&a.value))?.unwrap_or("number");
+        found.push((a.digit_start, a.end, kind));
+    }
+    // The sweep reads the rest: a '#' per byte keeps offsets and ends a number.
+    let mut rest = text.clone().into_bytes();
+    for &(start, end, _) in &found {
+        rest[start..end].fill(b'#');
+    }
+    let rest = String::from_utf8(rest).expect("whole characters were blanked");
+    found.extend(redact::identifiers_in_numbers(&rest)?);
+    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end - start)));
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    for span in spans {
-        let normalised = normalise_identifier(&span.kind, &span.value);
-        if !patterns::valid(&span.kind, &normalised)? {
+    for (start, end, kind) in found {
+        if end <= cursor {
             continue;
         }
-        if is_path_or_filename_exempt(&text, span.start, span.end) {
-            continue;
-        }
-        let placeholder = map.assign(&span.kind, normalised, &span.value);
-        out.push_str(&text[cursor..span.start]);
+        let start = start.max(cursor);
+        let value = &text[start..end];
+        let placeholder = map.assign(kind, patterns::digits(value), value);
+        out.push_str(&text[cursor..start]);
         out.push_str(&placeholder);
-        cursor = span.end;
+        cursor = end;
     }
     out.push_str(&text[cursor..]);
     Ok(out)

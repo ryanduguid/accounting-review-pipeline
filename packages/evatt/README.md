@@ -217,35 +217,62 @@ evatt hook post-tool --session .evatt/session.json --in result.txt --out masked.
 evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored.json
 ```
 
-- `post-tool` replaces each check-digit-valid TFN, ABN, ACN and Medicare number
-  with `HOOK_<generation>_TFN_01`, `HOOK_<generation>_ABN_01` and so on, where
-  the generation is 8 hex digits chosen when the map is created. Spellings of one
-  number share a placeholder, because the map is keyed on its digits; Medicare is keyed on its
-  first 10, so the reference digit does not split it. `redact`'s own placeholders,
-  such as `TFN_01`, pass through untouched and are never restored.
-- `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder. If
-  any placeholder has no entry it writes nothing, names the placeholders and
-  exits 2 with 're-read the source'. A placeholder from a lost or deleted map
-  carries the old generation, so it refuses rather than restoring the identifier
-  a new map numbered the same.
+- `post-tool` replaces TFNs, ABNs, ACNs and Medicare numbers with
+  `HOOK_<generation>_TFN_01`, `HOOK_<generation>_ABN_01` and so on, where the
+  generation is 8 hex digits chosen when the map is created. Masking is
+  reversible, so doubt masks. It masks:
+  - every number after an identifier's label, whatever its check digit says,
+    including an 8-digit TFN (the ATO calls a TFN 'usually 9 digits' and
+    publishes no check for 8);
+  - every bare number that passes its check digit, wherever it sits: beside
+    other numbers in a CSV or TSV row or a JSON array, in a path, a file name, a
+    URL or an email address, glued to a word, beside a JSON escape such as `\n`,
+    or split by spaces, hyphens, dashes, dots, no-break, thin or zero-width
+    spaces, in full-width digits too;
+  - a number wrapped across a line break, even where a full stop after it reads
+    as a list marker (`123 456` then `782.`);
+  - any other number of 8 or more digits on the line within 40 bytes of an
+    identifier's label, as `HOOK_<generation>_NUMBER_01` when no check names it.
+  A placeholder covers whole digit groups, so a number beside an identifier may
+  be masked with it (`TFN 123456789 2026` becomes `TFN HOOK_<generation>_NUMBER_01`),
+  and a group of ordinary numbers that passes a check by chance is masked too.
+  Spellings of one number share a placeholder, because the map is keyed on all
+  its digits; 2 Medicare reference numbers on one card get 2 placeholders.
+  `redact`'s own placeholders, such as `TFN_01`, pass through untouched and are
+  never restored.
+- `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder,
+  including one glued to other text (`CHOOK_..._TFN_01`). If any placeholder has
+  no entry it writes nothing, names the placeholders and exits 2 with 're-read the
+  source'. A placeholder from a lost or deleted map carries the old generation,
+  so it refuses rather than restoring the identifier a new map numbered the same.
 - The session map holds each identifier in clear. It must be a regular file with
   one link that git ignores inside a work tree; evatt checks the file it opened and
   refuses a symlink, a hard link, a directory, a tracked file and, on Unix, any
   mode but owner-only (it writes `0600`). Windows keeps the folder's access
-  control; evatt does not check it. `--out` may not name the map. A map that is not
-  byte for byte what evatt writes, such as one edited by hand or cut short by a
-  failed write, or one that repeats a placeholder or an identifier, is refused:
-  delete it and re-read the sources.
-- A number inside a longer match of another kind, such as an email address
-  (`123456782@example.com`), is still masked.
+  control; evatt does not check it. `--out` may not name the map. A map is refused
+  when it is not in the hook's own encoding (byte for byte, as a write cut short
+  leaves it), when an entry's key does not match its value, or when it repeats a
+  placeholder or an identifier: delete it and re-read the sources. The map is not
+  authenticated: an edit kept in that encoding loads, so swapping 2 entries'
+  placeholders restores each to the other's number.
+- On any non-zero exit nothing is written to standard output; the wrapper must
+  withhold the tool result or the tool call.
 
 What reaches the model in clear:
 
-- a number that fails its check digit, even after a `TFN` label (`redact` takes
-  the label alone as enough);
-- a number inside a path or file name: a token holding `/` or `\`, or ending in a
-  file extension, as in `C:\clients\123456782\return.pdf` or `Scan_123456782.pdf`;
-- BSBs, account numbers, names and every other kind `redact` covers.
+- names, addresses, dates of birth, email addresses, phone numbers, BSBs and bank
+  account numbers, and every other kind `redact` covers but the hook does not;
+- a bare number that fails every check digit and has no label within 40 bytes
+  on its line, including an 8-digit TFN written without a label;
+- a check that passes only on digits starting or ending inside a longer run, as
+  in `9123456782` or `912345678234`: that is a different, longer number, and
+  masking every such window would mask most long numbers;
+- an identifier whose digits a non-digit character other than a separator cuts,
+  such as a letter or `#`, or a gap a number cannot span (a run of punctuation
+  across 2 line breaks);
+- identifiers in images, PDFs or other binary output: the hook reads text only;
+- an identifier a tool re-encodes after `pre-tool` restored it, for example
+  when the model asks a tool to reverse, space out or spell a number.
 
 Hook mode changes text only. Wiring it into a particular agent's hooks, and
 deciding which tools pass through it, is the operator's job.
