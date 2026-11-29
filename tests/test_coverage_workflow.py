@@ -110,19 +110,18 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No source files", result.stderr)
 
-    def inventory(self, names):
+    def inventory(self, names, selected=WORKFLOW["jobs"]["rust"]["strategy"]["matrix"]["package_dir"]):
         directory = self.root / "coverage"
         directory.mkdir()
         for name in names:
             (directory / name).write_text("", encoding="utf-8")
-        return self.execute(script("upload-coverage", "require every current component and platform report"),
-                            self.root)
+        return self.execute(script("upload-coverage", "require every selected component and platform report"),
+                            self.root, SELECTED=json.dumps(selected))
 
-    def expected_reports(self):
-        components = ("elizabeth-anne-alexander", "evatt", "xero-trial-balance-export",
-                      "review-ready-gate", "monthly-close-control-plane",
-                      "accounting-excel-toolkit", "grant-acquittal-workpapers",
-                      "australian-accounting-power-bi")
+    def expected_reports(self, components=("elizabeth-anne-alexander", "evatt", "xero-trial-balance-export",
+                                           "review-ready-gate", "monthly-close-control-plane",
+                                           "accounting-excel-toolkit", "grant-acquittal-workpapers",
+                                           "australian-accounting-power-bi")):
         return {f"coverage-{component}-{platform}-{profile}.lcov"
                 for component in components for platform in ("Linux", "Windows")
                 for profile in ("debug", "release")} | {f"coverage-python-{platform}.xml"
@@ -153,6 +152,24 @@ class CoverageWorkflowTests(unittest.TestCase):
         result = self.inventory(names)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing=['coverage-australian-accounting-power-bi-Windows-release.lcov']", result.stderr)
+
+    def test_inventory_follows_the_selected_components(self):
+        selected = ["packages/evatt", "apps/grant-acquittal-workpapers"]
+        names = self.expected_reports(("evatt", "grant-acquittal-workpapers"))
+        result = self.inventory(names, selected)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = (self.root / "output").read_text(encoding="utf-8").strip()
+        self.assertEqual(output, "files=" + ",".join("coverage/" + name for name in sorted(names)))
+        # A report from a component the change did not select is not uploaded silently.
+        (self.root / "coverage").rename(self.root / "previous")
+        result = self.inventory(names | self.expected_reports(("review-ready-gate",)), selected)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("extra=['coverage-review-ready-gate-", result.stderr)
+
+    def test_empty_selection_is_refused(self):
+        result = self.inventory(self.expected_reports(()), [])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No component was selected", result.stderr)
 
     def test_only_a_fork_may_skip_the_uploader(self):
         gate = script("pipeline-gates", "Require the selected checks to complete")

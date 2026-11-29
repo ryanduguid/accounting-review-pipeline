@@ -91,7 +91,11 @@ On a pull request, unchanged components skip their matrix jobs and
 the final result accepts that only after successful path selection. A push to
 `main` runs every job, so the release commit carries the component evidence the
 release gate requires. File moves select both the source and destination
-components.
+components. In the `tests` workflow a pull request runs the native legs of each
+changed component and of the components whose tests or builds read it
+(`CI_COMPONENTS` in `ci.yml`); a change outside every component runs them all.
+A leg that is not selected runs no step, and the coverage upload then expects
+reports from the selected components only.
 
 Run `python -m unittest tests.test_ci_paths -v` for selector changes. The joined
 and standard-library workflows run this regression suite before selecting work.
