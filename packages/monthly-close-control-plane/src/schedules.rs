@@ -32,7 +32,9 @@ pub(crate) fn text(value: &Json, label: &str) -> Result<PyStr> {
     {
         return Err(error());
     }
-    Ok(raw.to_utf8().map_or_else(
+    // Identifiers stay as written, as in an export's identifier columns.
+    let identifier = |text: &str| crate::redact::joins(label) && crate::redact::identifier(text);
+    Ok(raw.to_utf8().filter(|text| !identifier(text)).map_or_else(
         || raw.clone(),
         |text| PyStr::from(crate::redact::credentials(&text).as_str()),
     ))
@@ -870,5 +872,13 @@ mod tests {
         // A lone surrogate has no UTF-8 form and is kept as read.
         let surrogate = PyStr(vec![0x44, 0xD800]);
         assert_eq!(text(&Json::Str(surrogate.clone()), "item"), Ok(surrogate));
+        // A hexadecimal identifier stays as written in an id member only.
+        let hex = Json::str(concat!("9f86d081884c7d659a2f", "eaa0c55ad015"));
+        assert_eq!(
+            text(&hex, "items.item_id"),
+            Ok(hex.as_pystr().unwrap().clone())
+        );
+        let read = text(&hex, "reference").unwrap();
+        assert_eq!(read.to_utf8().unwrap(), "[REDACTED credential 2]");
     }
 }

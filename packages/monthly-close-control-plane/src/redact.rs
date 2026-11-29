@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-//! Credential-shaped values in input text. Every CSV text field, schedule text
-//! and query-response text passes through [`credentials`] as it is read, so a
-//! token pasted into a memo never reaches a pack, a listing, an error message
-//! or an MCP response.
+//! Credential-shaped values in input text. Every CSV text field, schedule text,
+//! query-response text and free text of a review note, calculation evidence or
+//! equity schedule passes through [`credentials`] as it is read, so a token
+//! pasted into a memo in a form listed here is replaced before it reaches a
+//! pack, a listing, an error message or an MCP response.
 //!
 //! Replaced: the value after a secret's key name and `=` or `:` (quoted, or up
-//! to the next key, `;`, `,`, `&` or the line's end), a word after `Bearer`, a
+//! to the next key, `;`, `,`, `&` or the line's end), the word after its name
+//! and a space, `is`, `was` or a dash when typed as one, a word after `Bearer`, a
 //! URL's password, an AWS access key id, a JWT, a provider-prefixed token, 32
 //! or more hexadecimal digits that mix digits and letters, and 32 or more
 //! letters and digits that switch case or between letter and digit often
@@ -69,13 +71,15 @@ fn marker(secret: &str) -> String {
 
 /// Words that make a key name a secret's, compared without case, `_` or `-`,
 /// with or without a plural `s`. A name matches when it ends in one
-/// (`PGPASSWORD`, `secretAccessKey`) or holds one as a part between `_`, `-`
-/// and camel-case changes (`DBPassword`, `aws_secret_key_id`).
-const SECRET_WORDS: [&str; 16] = [
+/// (`PGPASSWORD`, `secretAccessKey`), or its last 3 words do with the single
+/// spaces between them removed (`Xero API key`), or it holds one as a part
+/// between `_`, `-` and camel-case changes (`DBPassword`, `aws_secret_key_id`).
+const SECRET_WORDS: [&str; 17] = [
     "password",
     "passwd",
     "pwd",
     "passphrase",
+    "passcode",
     "secret",
     "token",
     "apikey",
@@ -89,6 +93,11 @@ const SECRET_WORDS: [&str; 16] = [
     "signature",
     "sig",
 ];
+
+/// Words that make a key name a secret's only as its whole last part, as
+/// they also end ordinary words (`spin`, `bypass`): `card PIN`, `ATO portal
+/// PW`, `pass`.
+const SHORT_WORDS: [&str; 3] = ["pw", "pin", "pass"];
 
 /// Prefixes that providers put on their tokens.
 const PREFIXES: [&str; 16] = [
@@ -154,7 +163,8 @@ fn pem_keys(text: &str) -> String {
 
 /// Whether `text` is an accounting system's identifier, kept as written in an
 /// identifier column: a GUID, perhaps in braces, or hexadecimal digits, alone
-/// or after a prefix of up to 8 letters and `_`, `-`, `.` or `:`.
+/// or after a prefix of up to 8 letters and `_`, `-`, `.` or `:` that is not
+/// a secret's key name, `key` or `bearer`.
 pub fn identifier(text: &str) -> bool {
     let bare = text
         .strip_prefix('{')
@@ -167,8 +177,20 @@ pub fn identifier(text: &str) -> bool {
         || bare
             .split_once(['_', '-', '.', ':'])
             .is_some_and(|(prefix, rest)| {
-                prefix.len() <= 8 && prefix.bytes().all(|b| b.is_ascii_alphabetic()) && id(rest)
+                prefix.len() <= 8
+                    && prefix.bytes().all(|b| b.is_ascii_alphabetic())
+                    && !secret_key(prefix)
+                    && !["key", "bearer"]
+                        .iter()
+                        .any(|word| prefix.eq_ignore_ascii_case(word))
+                    && id(rest)
             })
+}
+
+/// Whether a column or member named `field` joins rows within and across
+/// runs: a name ending in `ID` or `_id`, or the tenant.
+pub fn joins(field: &str) -> bool {
+    field.ends_with("ID") || field.ends_with("_id") || field.eq_ignore_ascii_case("tenant")
 }
 
 fn guid(text: &str) -> bool {
@@ -187,20 +209,20 @@ fn is_key(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
 }
 
-fn secret_key(name: &str) -> bool {
-    let secret = |part: &str| {
-        let lower = part.replace(['_', '-'], "").to_ascii_lowercase();
-        let singular = lower.strip_suffix('s').unwrap_or(&lower);
-        SECRET_WORDS
-            .iter()
-            .any(|word| lower.ends_with(word) || singular.ends_with(word))
-    };
-    let whole = |part: &str| {
-        let lower = part.to_ascii_lowercase();
-        let singular = lower.strip_suffix('s').unwrap_or(&lower);
-        SECRET_WORDS.contains(&lower.as_str()) || SECRET_WORDS.contains(&singular)
-    };
+/// Whether `name`, without case, `_`, `-`, spaces or tabs, ends in a secret's
+/// word.
+fn ends_secret(name: &str) -> bool {
+    let lower = name.replace(['_', '-', ' ', '\t'], "").to_ascii_lowercase();
+    let singular = lower.strip_suffix('s').unwrap_or(&lower);
+    SECRET_WORDS
+        .iter()
+        .any(|word| lower.ends_with(word) || singular.ends_with(word))
+}
+
+/// The parts of a key name between `_`, `-` and camel-case changes.
+fn parts(name: &str) -> Vec<&str> {
     let bytes = name.as_bytes();
+    let mut found = Vec::new();
     let mut start = 0;
     for at in 1..=bytes.len() {
         let cut = at == bytes.len()
@@ -210,13 +232,93 @@ fn secret_key(name: &str) -> bool {
                 && (!bytes[at - 1].is_ascii_uppercase()
                     || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase)));
         if cut {
-            if whole(&name[start..at]) {
-                return true;
-            }
+            found.push(&name[start..at]);
             start = at;
         }
     }
-    secret(name)
+    found
+}
+
+fn secret_key(name: &str) -> bool {
+    let whole = |part: &&str| {
+        let lower = part.to_ascii_lowercase();
+        let singular = lower.strip_suffix('s').unwrap_or(&lower);
+        SECRET_WORDS.contains(&lower.as_str()) || SECRET_WORDS.contains(&singular)
+    };
+    let parts = parts(name);
+    parts.iter().any(whole)
+        || ends_secret(name)
+        || parts.last().is_some_and(|last| {
+            SHORT_WORDS
+                .iter()
+                .any(|word| last.eq_ignore_ascii_case(word))
+        })
+}
+
+fn ends_passcode(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with("passcode") || lower.ends_with("passcodes")
+}
+
+/// Where the key name ending in the word at `start` begins: up to 2 words
+/// earlier, each before a single space or tab.
+fn phrase_start(bytes: &[u8], mut start: usize) -> usize {
+    for _ in 0..2 {
+        if start < 2 || !matches!(bytes[start - 1], b' ' | b'\t') || !is_key(bytes[start - 2]) {
+            break;
+        }
+        start -= 1;
+        while start > 0 && is_key(bytes[start - 1]) {
+            start -= 1;
+        }
+    }
+    start
+}
+
+/// Where a value starts after a key name and spaces, then `is`, `was` or a
+/// dash and spaces, or spaces alone: how a person writes `PIN is 4821`.
+fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
+    let start = skip_spaces(bytes, at, false);
+    if start == at {
+        return None;
+    }
+    let word = bytes[start..]
+        .iter()
+        .take_while(|b| !b.is_ascii_whitespace())
+        .count();
+    let after = skip_spaces(bytes, start + word, false);
+    let linked = after > start + word
+        && ["is", "was", "-", "\u{2013}", "\u{2014}"]
+            .iter()
+            .any(|link| bytes[start..start + word].eq_ignore_ascii_case(link.as_bytes()));
+    let value = if linked { after } else { start };
+    bytes
+        .get(value)
+        .is_some_and(|b| !b.is_ascii_whitespace())
+        .then_some(value)
+}
+
+/// The value at `start` up to the next white space, quote, backslash, `,`,
+/// `;`, `&`, `<` or `>`, without a closing bracket or punctuation.
+fn word_end(bytes: &[u8], start: usize) -> (usize, usize) {
+    let mut end = start;
+    while bytes
+        .get(end)
+        .is_some_and(|b| !b.is_ascii_whitespace() && !b"\"'\\,;&<>".contains(b))
+    {
+        end += 1;
+    }
+    while end > start && b".,;:)]}".contains(&bytes[end - 1]) {
+        end -= 1;
+    }
+    (start, end)
+}
+
+/// Whether a key name's last part is `word`, ignoring case.
+fn last_part(name: &str, word: &str) -> bool {
+    parts(name)
+        .last()
+        .is_some_and(|last| last.eq_ignore_ascii_case(word))
 }
 
 /// Whether a key name is an `Authorization` header's, whose value starts with
@@ -267,7 +369,7 @@ fn pair_at(bytes: &[u8], mut at: usize, colon: bool) -> bool {
 /// end or a `;`, `,`, `&` or space run after `scan` that ends the text or
 /// starts another pair: `name=`, or `name:` after a `;`, `,` or `&`, so a
 /// passphrase with a colon after a space stays whole. A sentence's closing
-/// full stop is left out.
+/// full stop, and a closing bracket the value does not open, are left out.
 fn value_end(bytes: &[u8], start: usize, scan: usize) -> (usize, usize) {
     if let Some(&quote @ (b'"' | b'\'')) = bytes.get(start) {
         let mut at = start + 1;
@@ -305,7 +407,17 @@ fn value_end(bytes: &[u8], start: usize, scan: usize) -> (usize, usize) {
             Some(_) => at += 1,
         }
     };
-    while end > start && bytes[end - 1] == b'.' {
+    // A closing bracket is the text's when the value does not open it.
+    let unopened = |end: usize| {
+        let open = match bytes[end - 1] {
+            b')' => b'(',
+            b']' => b'[',
+            b'}' => b'{',
+            other => return other == b'.',
+        };
+        !bytes[start..end].contains(&open)
+    };
+    while end > start && unopened(end) {
         end -= 1;
     }
     (start, end)
@@ -345,6 +457,39 @@ fn percent_decoded(text: &str) -> (Vec<u8>, Vec<usize>) {
     (bytes, starts)
 }
 
+/// Where the value after the key name `name`, which ends at `at`, starts and
+/// ends, if it is one to replace.
+fn secret_value(bytes: &[u8], at: usize, name: &str) -> Option<(usize, usize)> {
+    let (from, to, typed) = if let Some(value) = separator(bytes, at) {
+        // An `Authorization` value's scheme word is part of the value.
+        let scheme = bytes[value..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphabetic())
+            .count();
+        let scan = if authorization(name) && bytes.get(value + scheme) == Some(&b' ') {
+            skip_spaces(bytes, value + scheme, false)
+        } else {
+            value
+        };
+        let (from, to) = value_end(bytes, value, scan);
+        (from, to, last_part(name, "pass"))
+    } else {
+        let value = loose_separator(bytes, at).filter(|&value| !pair_at(bytes, value, true))?;
+        let (from, to) = match bytes[value] {
+            b'"' | b'\'' => value_end(bytes, value, value),
+            _ => word_end(bytes, value),
+        };
+        (from, to, true)
+    };
+    // After `pass`, or a name and a space, `is`, `was` or a dash, a value is
+    // one only when typed as one: letters and digits, or a PIN's digits.
+    let value = bytes[from..to].trim_ascii();
+    let digits = value.iter().filter(|b| b.is_ascii_digit()).count();
+    let mixed = digits > 0 && value.iter().any(u8::is_ascii_alphabetic);
+    let pin = digits == value.len() && (last_part(name, "pin") || ends_passcode(name));
+    (value.len() >= 4 && (!typed || mixed || pin)).then_some((from, to))
+}
+
 /// Replaces the value after each secret's key name, matched in the text with
 /// its percent escapes decoded.
 fn keyed(text: &str) -> String {
@@ -353,6 +498,14 @@ fn keyed(text: &str) -> String {
     let mut copied = 0;
     let mut at = 0;
     while at < bytes.len() {
+        // A marker's words are not a key name.
+        if let Some(marker) = [MARKER, QUOTED]
+            .iter()
+            .find(|marker| bytes[at..].starts_with(marker.as_bytes()))
+        {
+            at += marker.len();
+            continue;
+        }
         if !is_key(bytes[at]) {
             at += 1;
             continue;
@@ -362,26 +515,13 @@ fn keyed(text: &str) -> String {
             at += 1;
         }
         let name = String::from_utf8_lossy(&bytes[start..at]);
-        if !secret_key(&name) {
+        let phrase = String::from_utf8_lossy(&bytes[phrase_start(&bytes, start)..at]);
+        if !secret_key(&name) && !ends_secret(&phrase) {
             continue;
         }
-        let Some(value) = separator(&bytes, at) else {
+        let Some((from, to)) = secret_value(&bytes, at, &name) else {
             continue;
         };
-        // An `Authorization` value's scheme word is part of the value.
-        let scheme = bytes[value..]
-            .iter()
-            .take_while(|b| b.is_ascii_alphabetic())
-            .count();
-        let scan = if authorization(&name) && bytes.get(value + scheme) == Some(&b' ') {
-            skip_spaces(&bytes, value + scheme, false)
-        } else {
-            value
-        };
-        let (from, to) = value_end(&bytes, value, scan);
-        if bytes[from..to].trim_ascii().len() < 4 {
-            continue;
-        }
         let (from_text, to_text) = (starts[from], starts[to]);
         out.push_str(&text[copied..from_text]);
         out.push_str(&marker(&text[from_text..to_text]));

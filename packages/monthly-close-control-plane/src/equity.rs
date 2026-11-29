@@ -236,6 +236,22 @@ pub fn load_schedule(snapshot: &SourceSnapshot) -> Result<Json> {
             return Err("Equity movement must have exactly one positive side.".into());
         }
     }
+    // Free text is shown in the pack and matches nothing, so credential-shaped
+    // values in it are replaced.
+    let movements = movements
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
+            for key in ["description", "evidence_reference"] {
+                if let Some(text) = row.at(key).as_pystr().and_then(PyStr::to_utf8) {
+                    row.set(key, js(&crate::redact::credentials(&text)));
+                }
+            }
+            row
+        })
+        .collect();
+    let mut document = document;
+    document.set("movements", Json::Array(movements));
     Ok(document)
 }
 
@@ -759,4 +775,40 @@ pub fn validate_result(value: &Json, sources: &Json, exceptions: &[Json]) -> Res
         return Err("Equity result status disagrees with its findings.".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A credential typed into a movement's description or evidence reference
+    /// is replaced as the schedule is read; ids and amounts stay as written.
+    #[test]
+    fn movement_text_is_redacted() {
+        let digest = "0".repeat(64);
+        let raw = format!(
+            r#"{{"schema_version":1,"tenant":"Demo","opening_date":"2026-06-30",
+            "closing_date":"2026-07-31","currency":"AUD","basis":"ledger_equity",
+            "prior_source_sha256":"{digest}","current_source_sha256":"{digest}",
+            "equity_account_ids":["900"],"complete":true,"movements":[{{
+            "movement_id":"m1","date":"2026-07-15","account_id":"900","debit":"0",
+            "credit":"10.00","description":"Drawings, bank PIN: 4821",
+            "evidence_reference":"{}"}}]}}"#,
+            concat!("https://files:Wombat77", "plum@docs.example/m1")
+        );
+        crate::redact::begin();
+        let document = load_schedule(&SourceSnapshot::new(
+            std::path::Path::new("equity.json"),
+            raw.into_bytes(),
+        ))
+        .unwrap();
+        let row = &document.at("movements").as_array().unwrap()[0];
+        assert!(
+            row.at("description")
+                .is_str("Drawings, bank PIN: [REDACTED credential 1]")
+        );
+        let reference = "https://files:[REDACTED credential 2]@docs.example/m1";
+        assert!(row.at("evidence_reference").is_str(reference));
+        assert!(row.at("movement_id").is_str("m1") && row.at("credit").is_str("10.00"));
+    }
 }

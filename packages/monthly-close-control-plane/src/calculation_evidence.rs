@@ -99,9 +99,14 @@ fn text(value: &Json, name: &str, path: &Path, limit: usize) -> Result<String> {
     }
     Ok(value.to_utf8().expect("validated evidence text"))
 }
+/// [`text`] with credential-shaped values replaced, for text that is shown
+/// and matches nothing.
+fn prose(value: &Json, name: &str, path: &Path, limit: usize) -> Result<String> {
+    text(value, name, path, limit).map(|text| crate::redact::credentials(&text))
+}
 fn or_empty_text(value: &Json, name: &str, path: &Path, limit: usize) -> Result<String> {
     if truthy(value) {
-        text(value, name, path, limit)
+        prose(value, name, path, limit)
     } else {
         Ok(String::new())
     }
@@ -270,7 +275,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
                 findings.push(format!("the manifest entry at {name} carries no uri string, so nothing there names a rate table"));
                 continue;
             }
-            rate_tables.push(text(
+            rate_tables.push(prose(
                 field(entry, "uri"),
                 &format!("{name}.uri"),
                 source,
@@ -288,7 +293,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
                 findings.push(format!("the advisory note at advisory.notes[{index}] is {}, not text, so the calculator's boundary statement is not readable", type_name(note)));
                 continue;
             }
-            advisory_notes.push(text(
+            advisory_notes.push(prose(
                 note,
                 &format!("advisory.notes[{index}]"),
                 source,
@@ -343,7 +348,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
             }
             findings.push(format!(
                 "the producer recorded a validation finding: {}",
-                text(finding, &name, source, 600)?
+                prose(finding, &name, source, 600)?
             ));
         }
     }

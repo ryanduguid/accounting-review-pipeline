@@ -13,8 +13,10 @@ mod temp;
 mod child_profile;
 
 use monthly_close_control_plane::{
+    classification,
     pycsv::{self, DictReader},
-    pyjson,
+    pyjson::{self, Json},
+    sha256,
 };
 use std::{
     fs,
@@ -596,13 +598,21 @@ fn hexadecimal_journal_ids_are_kept_and_tested_apart() {
 #[test]
 fn a_marker_typed_into_an_identifier_is_refused() {
     let temp = TempDir::new();
-    let listing = listing_with(&temp, HEX_IDS[0], "[REDACTED credential 1]");
-    for (command, args) in [("jet", JET.to_owned()), ("prepost", prepost_args())] {
-        let output = run_with(command, &args, &listing);
-        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let refusal = "row 4 TransactionID holds a redaction marker";
-        assert!(stderr.contains(refusal), "{command}: {stderr}");
+    let forged = "[REDACTED credential 1]";
+    let text = fs::read_to_string(listing_with(&temp, HEX_IDS[0], HEX_IDS[1])).unwrap();
+    let tenant = temp.join("tenant.csv");
+    fs::write(&tenant, text.replace("Varrock Ventures Pty Ltd", forged)).unwrap();
+    let listing = listing_with(&temp, HEX_IDS[0], forged);
+    for (file, refusal) in [
+        (&listing, "row 4 TransactionID holds a redaction marker"),
+        (&tenant, "row 2 Tenant holds a redaction marker"),
+    ] {
+        for (command, args) in [("jet", JET.to_owned()), ("prepost", prepost_args())] {
+            let output = run_with(command, &args, file);
+            assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(refusal), "{command}: {stderr}");
+        }
     }
 }
 
@@ -712,22 +722,44 @@ fn drivers_joins_hexadecimal_account_ids_across_runs() {
 #[test]
 fn drivers_and_compare_refuse_a_pack_keyed_on_a_redacted_account() {
     let temp = TempDir::new();
-    let [pack, current] = pack_with_ids(&temp, "token", JOURNAL_IDS, false);
+    let account = pack_with_ids(&temp, "token", JOURNAL_IDS, false);
+    // The example exports with a token typed into every Tenant cell.
+    let tenant = "Varrock Ventures Pty Ltd";
+    let typed = format!("{tenant} token={}", SECRETS[0]);
+    let [tenant_current, tenant_prior] = ["current", "prior"].map(|period| {
+        let file = temp.join(format!("tenant-{period}.csv"));
+        let text = fs::read_to_string(example(&format!("{period}_trial_balance.csv"))).unwrap();
+        fs::write(&file, text.replace(tenant, &typed)).unwrap();
+        file
+    });
+    let tenant_pack = temp.join("tenant-pack");
+    let output = run(&[
+        "review",
+        "--current",
+        path(&tenant_current),
+        "--prior",
+        path(&tenant_prior),
+        "--output",
+        path(&tenant_pack),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     let transactions = example("variance_transactions.csv");
-    let drivers = drivers_args(&pack, &temp.join("drivers"));
-    let compare = format!(
-        "--previous-pack {0} --current-pack {0} --previous-tb {{file}} --current-tb {{file}}",
-        path(&pack)
-    );
-    for (command, args, file) in [
-        ("drivers", drivers, &transactions),
-        ("compare", compare, &current),
-    ] {
-        let output = run_with(command, &args, file);
-        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let refusal = "keys on a redacted tenant or account_id";
-        assert!(stderr.contains(refusal), "{command}: {stderr}");
+    for [pack, current] in [account, [tenant_pack, tenant_current]] {
+        let drivers = drivers_args(&pack, &temp.join("drivers"));
+        let compare = format!(
+            "--previous-pack {0} --current-pack {0} --previous-tb {{file}} --current-tb {{file}}",
+            path(&pack)
+        );
+        for (command, args, file) in [
+            ("drivers", drivers, &transactions),
+            ("compare", compare, &current),
+        ] {
+            let output = run_with(command, &args, file);
+            assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let refusal = "keys on a redacted tenant or account_id";
+            assert!(stderr.contains(refusal), "{command}: {stderr}");
+        }
     }
 }
 
@@ -946,4 +978,144 @@ fn no_output_file_holds_any_of_ten_planted_credentials() {
     );
     let output = run_with("reconcile", &args, &clearing);
     assert_none_of_ten("reconcile", &output, &[&out]);
+}
+
+/// Credentials as a person types them into a ledger, each value split in the
+/// source: a key name of several words, or a short one.
+const TYPED: [(&str, &str); 7] = [
+    ("API key: ", concat!("Qk4vTz81", "mBx2")),
+    ("Secret key: ", concat!("Dingo88", "lime")),
+    ("ATO portal PW: ", concat!("Wombat77", "plum")),
+    ("passcode: ", concat!("9041", "7733")),
+    ("card PIN: ", concat!("48", "21")),
+    ("pass: ", concat!("Numbat55", "fig")),
+    ("Xero API key = ", concat!("Kp8Wn3Hs", "6Jd1")),
+];
+
+/// Every pack file and the view of a review whose account names end in typed
+/// credentials hold none of them, and the pack counts each.
+#[test]
+fn typed_key_names_are_redacted_from_every_pack_file() {
+    let temp = TempDir::new();
+    let current = temp.join("current.csv");
+    let typed = |index: usize| {
+        let (name, value) = TYPED[(index - 1) % TYPED.len()];
+        format!("{name}{value}")
+    };
+    let planted = plant_with(
+        "current_trial_balance.csv",
+        &current,
+        &["AccountName"],
+        &typed,
+    );
+    assert_eq!(planted, TYPED.len());
+    let pack = temp.join("pack");
+    let output = review(&current, &pack);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let view = run(&["view", "--pack-dir", path(&pack)]);
+    for output in [&output, &view] {
+        for (source, text) in texts(output, &[&pack]) {
+            for (name, value) in TYPED {
+                let typed = format!("{name}{value}");
+                assert!(!text.contains(&typed), "{source} holds {typed}");
+                assert!(
+                    value.len() < 8 || !text.contains(value),
+                    "{source} holds {value}"
+                );
+            }
+        }
+    }
+    let json = fs::read_to_string(pack.join("close-review-pack.json")).unwrap();
+    let document = pyjson::loads(&json).unwrap();
+    let count = document.at("redacted_credentials").as_plain_int();
+    assert_eq!(count, Some(&TYPED.len().into()), "{json}");
+}
+
+/// The example classification with transaction `software-1` given the id
+/// `transaction`, and the software lines recoded to account `target` when it
+/// is given.
+fn classified(temp: &TempDir, label: &str, transaction: &str, target: Option<&str>) -> Json {
+    let folder = example("classification");
+    let source = fs::read_to_string(folder.join("transactions.csv")).unwrap();
+    let source = source.replace(",software-1,", &format!(",{transaction},"));
+    let current = target.map_or_else(
+        || source.clone(),
+        |target| {
+            source
+                .replace(",610,AUD,software-", &format!(",{target},AUD,software-"))
+                .replace(
+                    &format!(",610,AUD,{transaction},"),
+                    &format!(",{target},AUD,{transaction},"),
+                )
+        },
+    );
+    let evidence = fs::read_to_string(folder.join("coding-evidence.json")).unwrap();
+    let mut evidence = pyjson::loads(&evidence).unwrap();
+    evidence.set("original_sha256", Json::str(&sha256(source.as_bytes())));
+    evidence.set("current_sha256", Json::str(&sha256(current.as_bytes())));
+    let Json::Object(members) = &mut evidence else {
+        panic!("object")
+    };
+    let (_, Json::Array(rows)) = members
+        .iter_mut()
+        .find(|(name, _)| name.is("expectations"))
+        .unwrap()
+    else {
+        panic!("expectations")
+    };
+    for row in rows {
+        if row.at("transaction_id").is_str("software-1") {
+            row.set("transaction_id", Json::str(transaction));
+        }
+        // The software lines are the ones expected in account 620.
+        if let Some(target) = target.filter(|_| row.at("expected_account_id").is_str("620")) {
+            row.set("current_account_id", Json::str(target));
+            row.set("expected_account_id", Json::str(target));
+        }
+    }
+    let paths = ["original.csv", "current.csv", "evidence.json"]
+        .map(|name| temp.join(format!("{label}-{name}")));
+    fs::write(&paths[0], &source).unwrap();
+    fs::write(&paths[1], &current).unwrap();
+    fs::write(&paths[2], pyjson::pretty(&evidence)).unwrap();
+    classification::classify(&paths[0], &paths[1], &paths[2], "AUD").unwrap()
+}
+
+/// The status of `result`, each item as JSON text with the hexadecimal ids
+/// read as `software-1` and `620`, in order, and how many current lines are
+/// unmatched.
+fn outcome(result: &Json) -> (String, Vec<String>, usize) {
+    let status = result.at("status").as_pystr().unwrap().to_utf8().unwrap();
+    let mut items: Vec<String> = result
+        .at("items")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            pyjson::canonical(item)
+                .replace(HEX_IDS[0], "software-1")
+                .replace(HEX_IDS[1], "620")
+        })
+        .collect();
+    items.sort();
+    let unmatched = result.at("unmatched_current").as_array().unwrap().len();
+    (status, items, unmatched)
+}
+
+/// `classify` joins its coding evidence to the listing on a 32-hexadecimal
+/// transaction or account id as it does on a plain one.
+#[test]
+fn classify_joins_hexadecimal_ids_as_plain_ones() {
+    let temp = TempDir::new();
+    for (label, plain_target, hex_target) in [
+        ("as-coded", None, None),
+        ("recoded", Some("620"), Some(HEX_IDS[1])),
+    ] {
+        let plain = classified(&temp, &format!("{label}-plain"), "software-1", plain_target);
+        let hex = classified(&temp, &format!("{label}-hex"), HEX_IDS[0], hex_target);
+        assert_eq!(outcome(&hex), outcome(&plain), "{label}");
+    }
+    let (status, items, unmatched) =
+        outcome(&classified(&temp, "check", HEX_IDS[0], Some(HEX_IDS[1])));
+    assert_eq!((status.as_str(), items.len(), unmatched), ("PASS", 24, 0));
 }

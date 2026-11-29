@@ -190,8 +190,29 @@ fn identifiers_are_kept_only_whole() {
         format!("TX1_{hex}"),
         format!("{guid}-x"),
         format!("{hex} 1"),
+        // A secret's key name, `key` or `bearer` is no identifier's prefix.
+        concat!("pass", "word:cafe1234").to_owned(),
+        "pwd:abc123".to_owned(),
+        format!("key-{hex}"),
+        format!("Bearer:{hex}"),
     ] {
         assert!(!identifier(&text), "{text}");
+    }
+}
+
+#[test]
+fn identifier_columns_and_members_join() {
+    for field in [
+        "AccountID",
+        "transaction_id",
+        "items.item_id",
+        "Tenant",
+        "tenant",
+    ] {
+        assert!(joins(field), "{field}");
+    }
+    for field in ["Description", "Paid", "purpose", "tenants"] {
+        assert!(!joins(field), "{field}");
     }
 }
 

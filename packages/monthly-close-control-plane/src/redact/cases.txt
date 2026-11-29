@@ -16,8 +16,8 @@ Passwo|rd=P@ssw0rd!2026; => Passwo|rd={1};
 Pwd=My$ecret#1; => Pwd={1};
 passwo|rd=Tr0ub4|dor&3xtra => passwo|rd={1}
 Passwo|rd: correct horse battery staple => Passwo|rd: {1}
-passwo|rd is hunter|22abc
-pass: hunter|22abc
+passwo|rd is hunter|22abc => passwo|rd is {1}
+pass: hunter|22abc => pass: {1}
 passph|rase: hunter|22abc => passph|rase: {1}
 api-key: abcd12|34efgh => api-key: {1}
 x-api-key: abcd12|34efgh => x-api-key: {1}
@@ -317,7 +317,65 @@ Contact ID 8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
 password: changed on request by the client => password: {1}
 Secret: Santa gift for staff party => Secret: {1}
 # round 3: forms not recognised (README)
---password hunter|22abc
+--password hunter|22abc => --password {1}
 <password>hunter|22abc</password>
 Bearer short1|234
 https:/|/user:pa/ss@host/db
+# round 4: names a person types, with or without `=` or `:`
+Westpac login - PW: Wombat77|plum => Westpac login - PW: {1}
+Passwo|rd is Wombat77|plum => Passwo|rd is {1}
+passwo|rd was Hunter|22abc until June => passwo|rd was {1} until June
+PASSWO|RD=Hunter|22abc => PASSWO|RD={1}
+Passwo|rds: Wombat77|plum, Numbat55|fig => Passwo|rds: {1}
+pw Wombat77|plum => pw {1}
+PIN 48|21 => PIN {1}
+PIN is 48|21 => PIN is {1}
+card pin: 48|21 => card pin: {1}
+Passco|de 9041|7733 => Passco|de {1}
+MYOB passco|de - 9041|7733 => MYOB passco|de - {1}
+API Key = Qk4vTz81|mBx2 => API Key = {1}
+Xero api key:Qk4vTz81|mBx2 => Xero api key:{1}
+(PW: Wombat77|plum) => (PW: {1})
+[passwo|rd=Hunter|22abc] => [passwo|rd={1}]
+"passwo|rd": "Hunter|22abc" => "passwo|rd": "{1}"
+login 'admin' passwo|rd 'Hunter|22abc' => login 'admin' passwo|rd '{1}'
+Passwo|rd:\nWombat77|plum => Passwo|rd:\n{1}
+user admin / pass Numbat55|fig => user admin / pass {1}
+Token: abcd12|34efgh => Token: {1}
+bank feed token is Zq7Lm2|Xv => bank feed token is {1}
+Pass word: Hunter|22abc => Pass word: {1}
+Pin: 12|34 (temp) => Pin: {1}
+passwo|rd — Hunter|22abc => passwo|rd — {1}
+API key: Qk4vTz81|mBx2 => API key: {1}
+Secret key: Dingo88|lime => Secret key: {1}
+Access key: Dingo88|lime => Access key: {1}
+Private key: Dingo88|lime => Private key: {1}
+Api Key = Dingo88|lime => Api Key = {1}
+Xero API key: Qk4vTz81|mBx2 => Xero API key: {1}
+PW: Wombat77|plum => PW: {1}
+passco|de: 9041|7733 => passco|de: {1}
+PIN: 48|21 => PIN: {1}
+pass: Numbat55|fig => pass: {1}
+https://ledger:hunter|22abc@db.example/x => https://ledger:{1}@db.example/x
+# round 4: replaced by design after `pass` or a name and a space
+Boarding pass: QF401 => Boarding pass: {1}
+EFTPOS auth A12B34 => EFTPOS auth {1}
+# round 4: stated limits (README 'Not recognised')
+Pin No: 48|21
+Secret Key (Stripe): Qk4vTz81|mBx2
+Passwo|rd\nWombat77|plum
+pass: 48|21
+Passwo|rdWombat77|plum
+password is hunter
+PW is 9041|7733
+# round 4: prose and accounting text kept
+Pass: through to tenant
+Password is reset monthly
+Password reset fees: 1200.00
+PIN pad: 1200.00
+Bypass: 4821abcd
+Spin class: 4821
+Chopin Abc123 recital
+Token deposits held 2026
+Auth code: 123456
+Pre-auth hold: 250.00

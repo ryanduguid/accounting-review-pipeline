@@ -193,7 +193,7 @@ pub(crate) fn input_text(
     }
     // Identifiers and tenants join rows within and across runs, and a marker's
     // number holds for one run only.
-    if field.ends_with("ID") || field == "Tenant" {
+    if redact::joins(field) {
         if text.contains(redact::MARKER) {
             return Err(format!(
                 "{}: row {row} {field} holds a redaction marker; marker numbers restart in each run, so it cannot be matched.",
@@ -680,9 +680,9 @@ pub fn load_reviewer_acknowledgement(
             .collect::<String>()
     };
     Ok(Some(ReviewerAcknowledgement {
-        reviewer_initials: literal(stripped_initials),
+        reviewer_initials: redact::credentials(&literal(stripped_initials)),
         reviewed_on,
-        comment: literal(stripped_comment),
+        comment: redact::credentials(&literal(stripped_comment)),
     }))
 }
 
@@ -786,6 +786,35 @@ mod tests {
             load_reviewer_acknowledgement(Some(&duplicate)).unwrap_err(),
             "input.csv: review note could not be read (JSON member 'comment' appears more than once.)."
         );
+    }
+
+    #[test]
+    fn a_json_id_member_keeps_hexadecimal_ids_and_refuses_markers() {
+        let path = Path::new("evidence.json");
+        let hex = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+        let read = |field: &str, text: &str| {
+            json_input_text(&pyjson::Json::str(text), field, 1, path, false)
+        };
+        assert_eq!(read("transaction_id", hex).as_deref(), Ok(hex));
+        assert_eq!(read("tenant", hex).as_deref(), Ok(hex));
+        assert_ne!(read("purpose", hex).as_deref(), Ok(hex));
+        assert_eq!(
+            read("current_account_id", "[REDACTED credential 1]").unwrap_err(),
+            "evidence.json: row 1 current_account_id holds a redaction marker; marker numbers restart in each run, so it cannot be matched."
+        );
+    }
+
+    #[test]
+    fn an_acknowledgement_comment_is_redacted() {
+        let note = snapshot(concat!(
+            r#"{"reviewer_initials":"RD","reviewed_on":"2026-03-31","#,
+            r#""comment":"Portal PW: Wombat77"#,
+            r#"plum"}"#
+        ));
+        crate::redact::begin();
+        let read = load_reviewer_acknowledgement(Some(&note)).unwrap().unwrap();
+        assert_eq!(read.comment, "Portal PW: [REDACTED credential 1]");
+        assert_eq!(read.reviewer_initials, "RD");
     }
 
     #[test]
