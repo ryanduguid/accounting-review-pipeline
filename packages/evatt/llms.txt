@@ -19,6 +19,7 @@
 - `src/verify.rs`: Re-scans an already sanitised file and reports every reason it is not clean, naming finding kinds and line numbers without printing detected values.
 - `src/cli.rs` and `src/commands.rs`: `redact`, `restore`, `verify`, `disclosure-record`, `disclosure-check` and `hook`, and the question every command asks git about the map before it runs.
 - `src/hook.rs`: `hook post-tool` and `hook pre-tool`, which mask identifiers in tool results and restore them in tool arguments through a git-ignored session map.
+- `src/hook/reader.rs`: how `hook post-tool` reads numbers (the README's 'How the hook reads numbers').
 
 ## Architectural boundaries
 1. **No network step.** evatt's code has no HTTP, API or model call, and `tests/no_network.rs` checks that with a denylist, not a proof. Evatt reads the map locally and has no step that sends it anywhere. Dependencies, FFI, subprocesses and transfers by other tools have not been fully excluded.

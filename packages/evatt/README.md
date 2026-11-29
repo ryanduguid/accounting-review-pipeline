@@ -210,7 +210,17 @@ the one place evatt records structured identifiers, and only in its own session 
 
 `evatt hook` sits at an agent's tool seam: it masks a tool result before the
 model reads it and restores placeholders in the model's tool arguments before
-the tool runs. Input is `--in` or standard input; output is `--out` or standard output.
+the tool runs. Input is `--in` or standard input; output is `--out` or standard
+output. It protects a result only if the host withholds the result when the hook
+fails. Claude Code does not: its hooks documentation (read 29 November 2026)
+says a `PostToolUse` hook that exits non-zero, fails to start or passes its
+timeout (600 seconds unless the hook sets `timeout`) leaves the tool's original
+output with the model, and no setting changes that, since `onFailure: "block"`
+on that event only reports the failure beside the result. As a Claude Code
+`PostToolUse` hook, `post-tool` therefore fails open. To fail closed, run the
+tool through a wrapper that pipes its output through `evatt hook post-tool` and
+prints nothing when evatt exits non-zero, and treat any other host the same way
+unless its documentation says a failed or timed-out hook withholds the result.
 
 ```
 evatt hook post-tool --session .evatt/session.json --in result.txt --out masked.txt
@@ -219,49 +229,25 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
 
 - `post-tool` replaces TFNs, ABNs, ACNs and Medicare numbers with
   `HOOK_<generation>_TFN_01`, `HOOK_<generation>_ABN_01` and so on, where the
-  generation is 8 hex digits chosen when the map is created. Masking is
-  reversible, so doubt masks. It masks:
-  - every number after an identifier's label, whatever its check digit says,
-    including an 8-digit TFN (the ATO calls a TFN 'usually 9 digits' and
-    publishes no check for 8);
-  - every bare number that passes its check digit, wherever it sits: beside
-    other numbers or an amount in a CSV or TSV row or a JSON array, in a path, a
-    file name, a URL or an email address, glued to a word, beside a JSON escape
-    such as `\n`, or split by spaces, hyphens, dashes, dots, no-break, thin or
-    zero-width spaces, in full-width digits too;
-  - a number wrapped across a line break, even where a full stop after it reads
-    as a list marker (`123 456` then `782.`), the break written as `\n` included;
-  - a number of 10 or more digits holding a TFN or an ABN that starts or ends
-    inside one of its digit groups, such as an ATO payment reference number,
-    which holds the file number: the whole number, as `HOOK_<generation>_NUMBER_01`;
-  - any other number of 8 or more digits on the line within 40 bytes of an
-    identifier's label, as `HOOK_<generation>_NUMBER_01` when no check names it.
-
-  How the hook reads numbers: an amount is 1 to 3 digits then comma groups of
-  exactly 3, with any decimals (`5,928,990`, `1,450.00`), or digits, a point and
-  more digits (`450.00`). An amount or a valid date is never cut or joined to
-  the digits beside it, and is masked only whole, when its ungrouped whole part
-  passes a check (`123456782.15`); an identifier in its usual grouping keeps the
-  leading digits an amount would take, so `123 456 782,450.00` masks
-  `123 456 782`. Other digit groups join across any gap on one line holding no
-  letter, digit or `#`, and across a wrapped line break; markup and the JSON
-  escapes `\n`, `\r`, `\t` and `\uXXXX` count as the characters they stand for.
-  Overlapping matches merge into one placeholder, so a number beside an
-  identifier may be masked with it (`TFN 123456789 2026` becomes
-  `TFN HOOK_<generation>_NUMBER_01`), one placeholder can replace several cells
-  of a row (`| 123 | 456 | 782 |`), and ordinary numbers that pass a check by
-  chance are masked too. A number the scan reads as an identifier is keyed on
-  its digits, so its spellings share a placeholder; any other masked text is
-  keyed on its exact text. 2 Medicare reference numbers on one card get 2
-  placeholders. `redact`'s own placeholders, such as `TFN_01`, pass through
-  untouched and are never restored, and so does a `HOOK_` placeholder already
-  in the text.
+  generation is 8 hex digits chosen when the map is created, and other numbers
+  it masks with `HOOK_<generation>_NUMBER_01`. The next section gives the rule.
+  It refuses a result over 4 MiB (exit 1, nothing written). On a result just
+  under 4 MiB the release build took 2.3 to 5.1 s for `post-tool` and 0.4 to
+  1.7 s for `pre-tool`, by shape of text; a result over the limit is refused in
+  0.01 s.
 - `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder,
-  including one glued to other text (`CHOOK_..._TFN_01`), so only a second
-  spelling of a number the scan read comes back in the first one's form. If any placeholder has
-  no entry it writes nothing, names the placeholders and exits 2 with 're-read the
-  source'. A placeholder from a lost or deleted map carries the old generation,
-  so it refuses rather than restoring the identifier a new map numbered the same.
+  including one glued to other text (`CHOOK_..._TFN_01`). If any placeholder has
+  no entry it writes nothing, names the placeholders and exits 2 with 're-read
+  the source'. A placeholder from a lost or deleted map carries the old
+  generation, so it refuses rather than restoring the identifier a new map
+  numbered the same. `redact`'s own placeholders, such as `TFN_01`, pass through
+  untouched and are never restored, and so does a `HOOK_` placeholder already in
+  the text.
+- `post-tool` then `pre-tool` gives back the input byte for byte: the hook
+  changes no character outside a placeholder and keeps CRLF line endings, with
+  one exception: a number in an identifier's printed form (digits, spaces and
+  hyphens) is keyed on its digits, so all its spellings share one placeholder and
+  come back as the first spelling seen. Anything else masked is keyed on its exact text.
 - The session map holds each identifier in clear. It must be a regular file with
   one link that git ignores inside a work tree; evatt checks the file it opened and
   refuses a symlink, a hard link, a directory, a tracked file and, on Unix, any
@@ -275,29 +261,102 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
 - On any non-zero exit nothing is written to standard output; the wrapper must
   withhold the tool result or the tool call.
 
-What reaches the model in clear:
+### How the hook reads numbers
 
-- names, addresses, dates of birth, email addresses, phone numbers, BSBs and bank
-  account numbers, and every other kind `redact` covers but the hook does not;
-- a bare number that fails every check digit and has no label within 40 bytes
-  on its line, including an 8-digit TFN written without a label;
-- an identifier written as an amount, with commas every 3 digits
-  (`123,456,782`), unless the scan's labelled match takes it; and an identifier
-  whose first or last digit group an amount's comma groups take, other than in
-  its usual grouping (`123456,782,450.00`, or `12,345,123 456 782` in an
-  unquoted CSV row);
-- an ACN or Medicare number inside a longer digit run: only a TFN or ABN window
-  makes the hook mask a long number;
+The rule: where a digit sequence could be an identifier, mask it, but mask only
+the identifier-sized window, never a whole row. Restore is exact, so masking a
+number that is not an identifier costs only the model's view of it; missing an
+identifier leaks a client's number.
+
+1. The hook reads the text once. A JSON escape (`\n`, `\r`, `\t`, `\"`,
+   `\uXXXX`, behind any number of backslashes) and a character reference
+   (`&nbsp;`, `&#160;`, `&#xA0;`, `&#49;`) count as the characters they stand
+   for; every space-like character (space, no-break, figure, thin, narrow
+   no-break and ideographic spaces) as a space; zero-width characters and soft
+   hyphens as nothing; and every script's decimal digits, full-width included,
+   as ASCII digits. A placeholder covers the original bytes.
+2. 2 digit groups join only across exactly one separator: a space-like
+   character, a tab, a hyphen or dash, a comma or a point, or one line break with
+   only spaces, tabs and at most one hyphen around it (a wrap). Anything else
+   separates them: 2 or more spaces, a pipe, a quote, a slash, a letter, a `HOOK_`
+   placeholder. Markup between groups joins them only when one space is all that
+   is left (`</span> <span>`).
+3. A window of groups is masked when its digits pass the check of a kind it is
+   written as:
+
+   | Written as | TFN | ACN | ABN | Medicare |
+   |---|---|---|---|---|
+   | Unbroken | 9 digits | 9 digits | 11 digits | 10 digits |
+   | Usual grouping, joined by spaces, tabs, hyphens or a wrap | 3 3 3 | 3 3 3 | 2 3 3 3 | 4 5 1 |
+   | The same, as a whole number joined by points | 3.3.3 | 3.3.3 | 2.3.3.3 | 4.5.1 |
+   | Comma form | 3,3,3 | 3,3,3 | 2,3,3,3 | 1,3,3,3 |
+   | Any grouping joined by single spaces or hyphens that fills a quoted, markup or table cell | 9 digits | 9 digits | 11 digits | 10 digits |
+
+   A window is found wherever it sits: a field before or after it, a date, an
+   amount or a placeholder never stops one. Digits straight after a decimal point
+   start none. The hook also masks:
+   - an unbroken run of 10 or more digits holding a 9-digit window that passes
+     the TFN check or an 11-digit window that passes the ABN check, whole, as
+     NUMBER (an ATO payment reference number holds the file number);
+   - a number of 8 or more digits (groups joined by single spaces or hyphens)
+     on the same line within 40 bytes of an identifier's label, whole, as the
+     kind its check names or NUMBER, and every labelled match `redact` makes,
+     checked or not (the ATO calls a TFN 'usually 9 digits' and publishes no
+     check for 8);
+   - a number wrapped across a line break where a full stop after it reads as a
+     list marker (`123 456` then `782.`).
+4. Nothing is cut. Decimals after a masked group go with it (`123456782.15`). A
+   `yyyy-mm-dd` or `dd-mm-yyyy` date, a comma-grouped amount or a phone number
+   (`0412 345 678`, `1300 123 456`, `61 412 345 678`, groups joined by single
+   spaces) that a mask would cut is masked whole with it as NUMBER, so
+   `Ph 0412 345 678 912-751-830` becomes one placeholder and
+   `Client,12,345,123 456 782` masks from `12,345`. A comma run reads as an amount
+   only when its first group joins no digits before it: in
+   `Jane,123 456 782,450.00` the comma after `782` is a field delimiter, so the
+   TFN alone is masked and `450.00` stays in clear. Overlapping masks merge into
+   one placeholder.
+
+Over-masking, measured on the release build with 1,500 generated lines a shape
+(600 a table shape), each line restored exactly:
+
+- none masked: whole-dollar and cents tables of 2 to 12 columns (tab, 1, 2 or 4
+  spaces, comma, pipe or quoted CSV), random 8-digit numbers, 16 digits in 4
+  spaced groups, invoice numbers, ISO timestamps, decimal fractions and
+  `04xx xxx xxx` mobiles;
+- a number of identifier size or longer masks when a window in it passes a check:
+  18.1% of random 9-digit numbers, 15.9% of whole numbers under 1e9, 20.5% of
+  amounts with cents up to 10 digits, 15.8% of BSB and account number pairs
+  (the account number), 20.7% of `+61 4xx xxx xxx` mobiles (the whole number),
+  17.1% of 10-digit epoch seconds, 52.5% of 12 to 18 digit bank transaction
+  ids, 70.7% of 20-digit numbers and 96.9% of 39-digit numbers.
+
+One cut remains: in `Units 310 311 267,365.39` the hook masks `310 311 267`
+and leaves `,365.39`, because a comma after a spaced group reads as a field
+delimiter. If the text meant 2 counts and the amount `267,365.39`, the model
+sees the amount cut; 18.0% of lines of that shape were.
+
+What reaches the model in clear, each pinned by a test input that must come back
+unchanged:
+
+- names, addresses, dates of birth, email addresses, phone numbers (unless a mask
+  would cut one, as above), BSBs and bank account numbers, and every other kind
+  `redact` covers but the hook does not;
+- a number that fails every check digit and has no label within 40 bytes on its
+  line, including an 8-digit TFN written without a label (`invoice 123456789`);
+- an identifier whose groups a field delimiter splits: a pipe, 2 or more spaces,
+  or a comma outside the comma form (`| 123 | 456 | 782 |`,
+  `client 123  456  782`, `Client,123456,782,450.00`);
+- an identifier in a grouping the table does not list, outside a quoted, markup
+  or table cell (`Jane,1234 56782,450.00`);
+- a TFN or ABN inside a longer number printed in groups, where the window starts
+  inside a group (`EFT code 5510 0946 1697 9040 21`), and an ACN or Medicare
+  number inside any longer digit run;
+- digits straight after a decimal point (`0.123456782`);
 - digits glued to the end of a `HOOK_` placeholder already in the text, which
-  read as its number (`HOOK_12345678_TFN_01123456782`);
-- an escaped digit (`&#49;23456782`) or any encoding other than the JSON
-  escapes and markup named above: the hook reads the text as given otherwise;
-- an identifier whose digits a non-digit character other than a separator cuts,
-  such as a letter or `#`, or a gap a number cannot span (a run of punctuation
-  across 2 line breaks);
-- identifiers in images, PDFs or other binary output: the hook reads text only;
-- an identifier a tool re-encodes after `pre-tool` restored it, for example
-  when the model asks a tool to reverse, space out or spell a number.
+  read as its number (`HOOK_12345678_TFN_01123 456 782`);
+- an identifier a tool re-encodes after `pre-tool` restored it, for example when
+  the model asks a tool to reverse, space out or spell a number;
+- identifiers in images, PDFs or other binary output: the hook reads text only.
 
 Hook mode changes text only. Wiring it into a particular agent's hooks, and
 deciding which tools pass through it, is the operator's job.

@@ -13,15 +13,20 @@ use crate::{
 };
 use fancy_regex::Regex;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
     sync::LazyLock,
 };
 
+mod reader;
 #[cfg(test)]
 mod tests;
+
+/// The largest tool result `post-tool` reads. A larger one is refused, so the host
+/// sees a failure instead of waiting on it.
+pub const MAX_RESULT_BYTES: usize = 4 << 20;
 
 /// The 4 kinds the scan finds, then `number`: a number the hook masks with no check
 /// to name it, beside an identifier's label or where a list marker cuts it.
@@ -75,37 +80,6 @@ impl Default for SessionMap {
 }
 
 impl SessionMap {
-    fn find_by_key(&self, kind: &str, normalised: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|e| e.kind == kind && e.normalised == normalised)
-            .map(|e| e.placeholder.as_str())
-    }
-
-    fn assign(&mut self, kind: &str, normalised: String, raw_value: &str) -> String {
-        if let Some(existing) = self.find_by_key(kind, &normalised) {
-            return existing.to_owned();
-        }
-        let prefix = placeholder_prefix(&self.generation, kind);
-        let next = self
-            .entries
-            .iter()
-            .filter(|e| e.kind == kind)
-            .filter_map(|e| e.placeholder.strip_prefix(&prefix))
-            .filter_map(|n| n.parse::<usize>().ok())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let placeholder = format!("{prefix}{next:02}");
-        self.entries.push(SessionEntry {
-            kind: kind.to_owned(),
-            normalised,
-            placeholder: placeholder.clone(),
-            value: raw_value.to_owned(),
-        });
-        placeholder
-    }
-
     fn by_placeholder(&self) -> BTreeMap<&str, &str> {
         self.entries
             .iter()
@@ -131,6 +105,50 @@ impl SessionMap {
             ("generation", Json::str(&self.generation)),
             ("entries", Json::Array(entries)),
         ])
+    }
+}
+
+/// Hands out placeholders from an index of the map built once, so a call that
+/// masks n numbers takes time linear in n and the map's size.
+struct Assigner<'a> {
+    map: &'a mut SessionMap,
+    known: HashMap<(String, String), usize>,
+    next: HashMap<String, usize>,
+}
+
+impl<'a> Assigner<'a> {
+    fn new(map: &'a mut SessionMap) -> Self {
+        let mut known = HashMap::new();
+        let mut next = HashMap::new();
+        for (index, entry) in map.entries.iter().enumerate() {
+            known.insert((entry.kind.clone(), entry.normalised.clone()), index);
+            let ordinal = entry
+                .placeholder
+                .strip_prefix(&placeholder_prefix(&map.generation, &entry.kind))
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(0);
+            let top = next.entry(entry.kind.clone()).or_insert(0);
+            *top = ordinal.max(*top);
+        }
+        Self { map, known, next }
+    }
+
+    fn assign(&mut self, kind: &str, normalised: String, raw_value: &str) -> String {
+        let key = (kind.to_owned(), normalised);
+        if let Some(&index) = self.known.get(&key) {
+            return self.map.entries[index].placeholder.clone();
+        }
+        let ordinal = self.next.entry(kind.to_owned()).or_insert(0);
+        *ordinal += 1;
+        let placeholder = format!("{}{:02}", placeholder_prefix(&self.map.generation, kind), ordinal);
+        self.known.insert(key.clone(), self.map.entries.len());
+        self.map.entries.push(SessionEntry {
+            kind: key.0,
+            normalised: key.1,
+            placeholder: placeholder.clone(),
+            value: raw_value.to_owned(),
+        });
+        placeholder
     }
 }
 
@@ -267,62 +285,88 @@ fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Resu
         .map_err(|e| oserror::file_error(&e, &files::text(path)))
 }
 
-/// Masks, in one pass: every labelled match, checked or not (an 8-digit TFN has no
-/// published check); every bare match that passed its check in the scan; every
-/// identifier wrapped where a list marker makes its end unclear; and whatever the
-/// sweep finds (`redact::identifiers_in_numbers`). Overlapping spans merge into one
-/// placeholder; a span inside a `HOOK_` placeholder already in the text is left.
-/// A span the scan found as it stands is keyed on its digits, so its spellings share
-/// a placeholder; any other on its exact text, so it restores byte for byte.
-/// Masking is reversible, so doubt masks.
+/// Masks, in one pass: every labelled match the scan finds, checked or not (an
+/// 8-digit TFN has no published check); every identifier wrapped where a list
+/// marker makes its end unclear; and whatever `reader::identifiers` reads.
+/// Overlapping spans merge into one placeholder. A `HOOK_` placeholder already in
+/// the text is left whole: a span crossing one keeps its digits outside it. A span
+/// in an identifier's printed form (digits, spaces and hyphens) is keyed on its
+/// digits, so its spellings share a placeholder; any other on its exact text.
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
-    let text = pytext::nfc(text);
-    let (spans, ambiguous) = patterns::structured_and_ambiguous_of(&text, &HOOK_KINDS[..4])?;
-    let mut found: Vec<(usize, usize, &str, bool)> =
-        spans.iter().map(|s| (s.start, s.end, s.kind.as_str(), true)).collect();
-    for a in &ambiguous {
-        let kind = redact::checked_kind(&patterns::digits(&a.value))?.unwrap_or("number");
-        found.push((a.digit_start, a.end, kind, true));
-    }
-    let swept = redact::identifiers_in_numbers(&text)?;
-    found.extend(swept.into_iter().map(|(start, end, kind)| (start, end, kind, false)));
-    let placeholders = HOOK_PLACEHOLDER
-        .find_iter(&text)
+    let held = HOOK_PLACEHOLDER
+        .find_iter(text)
         .map(|m| m.map(|m| (m.start(), m.end())).map_err(patterns::runtime))
         .collect::<Result<Vec<_>>>()?;
-    found.retain(|&(start, end, _, _)| !placeholders.iter().any(|&(s, e)| start < e && s < end));
-    found.sort_by_key(|&(start, end, _, scanned)| (start, std::cmp::Reverse(end), !scanned));
-    let mut merged: Vec<(usize, usize, &str, bool)> = Vec::new();
+    let (spans, ambiguous) = patterns::labelled_and_ambiguous_of(text, &HOOK_KINDS[..4])?;
+    let mut found: Vec<(usize, usize, &str)> = spans.iter().map(|s| (s.start, s.end, s.kind.as_str())).collect();
+    for a in &ambiguous {
+        let kind = redact::checked_kind(&patterns::digits(&a.value))?.unwrap_or("number");
+        found.push((a.digit_start, a.end, kind));
+    }
+    let mut found = outside(text, found, &held);
+    found.extend(reader::identifiers(text, &held)?);
+    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    let mut merged: Vec<(usize, usize, &str)> = Vec::new();
     for span in found {
         match merged.last_mut() {
             Some(last) if span.0 < last.1 => {
                 if span.1 > last.1 {
-                    *last = (last.0, span.1, "", false);
+                    *last = (last.0, span.1, "");
                 }
             }
             _ => merged.push(span),
         }
     }
+    let mut assigner = Assigner::new(map);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    for (start, end, kind, scanned) in merged {
+    for (start, end, kind) in merged {
         let value = &text[start..end];
+        let digits = patterns::digits(value);
         let kind = match kind {
-            "" => redact::checked_kind(&patterns::digits(value))?.unwrap_or("number"),
+            "" => redact::checked_kind(&digits)?.unwrap_or("number"),
             kind => kind,
         };
-        let key = if scanned {
-            patterns::digits(value)
-        } else {
-            value.to_owned()
-        };
-        let placeholder = map.assign(kind, key, value);
+        let printed = value
+            .chars()
+            .all(|c| pytext::is_digit(c as u32) || c == ' ' || c == '-');
+        let key = if printed { digits } else { value.to_owned() };
         out.push_str(&text[cursor..start]);
-        out.push_str(&placeholder);
+        out.push_str(&assigner.assign(kind, key, value));
         cursor = end;
     }
     out.push_str(&text[cursor..]);
     Ok(out)
+}
+
+/// `spans` with each `held` placeholder taken out: the parts left either side,
+/// each trimmed to its first and last digit.
+fn outside<'k>(
+    text: &str,
+    spans: Vec<(usize, usize, &'k str)>,
+    held: &[(usize, usize)],
+) -> Vec<(usize, usize, &'k str)> {
+    let mut kept = Vec::new();
+    for (start, end, kind) in spans {
+        let mut pieces = vec![(start, end)];
+        for &(s, e) in held.iter().filter(|&&(s, e)| s < end && start < e) {
+            pieces = pieces
+                .into_iter()
+                .flat_map(|(a, b)| [(a, b.min(s)), (a.max(e), b)])
+                .filter(|(a, b)| a < b)
+                .collect();
+        }
+        for (a, b) in pieces {
+            let digit = |(_, c): &(usize, char)| pytext::is_digit(*c as u32);
+            let piece = &text[a..b];
+            if let (Some((first, _)), Some((last, c))) =
+                (piece.char_indices().find(digit), piece.char_indices().rfind(digit))
+            {
+                kept.push((a + first, a + last + c.len_utf8(), kind));
+            }
+        }
+    }
+    kept
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -365,7 +409,7 @@ fn read_input(path: Option<&Path>, mut reader: impl std::io::Read) -> Result<(St
             reader
                 .read_to_string(&mut text)
                 .map_err(|e| format!("cannot read hook input: {e}"))?;
-            Ok((text.replace("\r\n", "\n"), "\n"))
+            Ok((text, "\n"))
         }
     }
 }
@@ -394,6 +438,12 @@ fn dispatch_hook(
     }
     match action {
         "post-tool" => {
+            if input.len() > MAX_RESULT_BYTES {
+                return Err(format!(
+                    "tool result is {} bytes; post-tool reads at most {MAX_RESULT_BYTES}: withhold it",
+                    input.len()
+                ));
+            }
             let (mut file, mut map) = open_session_map(session_path, true)?;
             let known = map.entries.len();
             let masked = mask_tool_result(&input, &mut map)?;

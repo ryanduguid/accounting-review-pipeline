@@ -69,7 +69,7 @@ fn failure_mode_1_raw_string_keying_assigns_one_token_across_spellings() {
     .unwrap();
     assert_eq!(
         first,
-        tag(r#"{"client_tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01","medicare":"HOOK_MEDICARE_01"}"#)
+        tag(r#"{"client_tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01","medicare":"HOOK_MEDICARE_01/1"}"#)
     );
     assert_eq!(second, first);
     assert_eq!(map.entries.len(), 3);
@@ -446,7 +446,7 @@ fn a_rewrite_cut_short_at_any_byte_never_loads_a_different_map() {
     let old_text = fs::read_to_string(&session).unwrap();
     let old = open_session_map(&session, false).unwrap().1;
     let mut new = old.clone();
-    new.assign("tfn", "123456707".into(), "123 456 707");
+    Assigner::new(&mut new).assign("tfn", "123456707".into(), "123 456 707");
     let new_text = encode(&new);
     for k in 0..new_text.len() {
         let torn = format!("{}{}", &new_text[..k], old_text.get(k..).unwrap_or(""));
@@ -562,7 +562,7 @@ const M: &str = "2123456701";
 /// None of the listed digits may come out in clear, and pre-tool restores each
 /// input exactly.
 const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
-    // M1: JSON escapes, a full stop glued to a word, paths and file names.
+    // Round 1: JSON escapes, a full stop glued to a word, paths and file names.
     (
         "json escaped newline after",
         r#"{"output":"TFN: 123456782\nName: Jane Citizen"}"#,
@@ -584,7 +584,7 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
     ("url query", "https://example.com/c?tfn=123456782&x=y", &[T]),
     ("email local part", "123456782@example.com", &[T]),
     ("abn email local part", "51824753556@example.com", &[A]),
-    // M2: another number beside the identifier.
+    // Round 1: another number beside the identifier.
     ("csv then amount", "Jane Citizen,123456782,45000.00", &[T]),
     (
         "csv tfn abn date",
@@ -602,7 +602,7 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
     ("csv spaced abn", "x,51 824 753 556,7", &[A]),
     ("tsv medicare", "Jane\t2123456701\t2026", &[M]),
     ("dollar sign", "$123456782", &[T]),
-    // M3: wrapped across a line break and ending a sentence.
+    // Round 1: wrapped across a line break and ending a sentence.
     (
         "wrapped sentence end",
         "Her tax file number is 123 456\n782.\nShe lodged late.",
@@ -615,23 +615,24 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
         &[A],
     ),
     ("wrapped mid sentence", "client 123 456\n782 here", &[T]),
-    // M4: 2 reference numbers on one card, and a bare card then a referenced one.
+    ("wrapped across crlf", "client 123 456\r\n782 here", &[T]),
+    // Round 1: reference numbers on a card.
     (
         "medicare 2 references",
         "Medicare 2123 45670 1/1 and spouse 2123 45670 1/2",
         &[M],
     ),
-    ("medicare bare then reference", "2123456701 then 2123 45670 1/3", &[M]),
-    // M5: a labelled number of 8 digits, or failing its check.
+    ("medicare then reference", "2123456701 then 2123456701/3", &[M]),
+    // Round 1: a labelled number of 8 digits, or failing its check.
     ("labelled 8 digits", "TFN: 12345678", &["12345678"]),
     ("labelled failing check", "TFN: 123456789", &["123456789"]),
     ("labelled failing check then year", "TFN 123456789 2026", &["123456789"]),
-    // S1: glued to a word character.
+    // Round 1: glued to a word character.
     ("glued letter before", r#"{"id":"C123456782"}"#, &[T]),
     ("glued underscore before", "ref_123456782", &[T]),
     ("glued letters after", "123456782abc", &[T]),
     ("glued label", "TFN123456782", &[T]),
-    // S4: separators.
+    // Round 1: separators.
     ("spaces", "client 123 456 782 here", &[T]),
     ("hyphens", "client 123-456-782 here", &[T]),
     ("en dashes", "client 123\u{2013}456\u{2013}782 here", &[T]),
@@ -648,7 +649,7 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
     ("hyphenated abn", "ABN 51-824-753-556", &[A]),
     ("spaced acn", "ACN 004 085 616", &[C]),
     ("medicare no-break spaces", "card 2123\u{a0}45670\u{a0}1", &[M]),
-    // Round 2 M1: an amount under 1,000 after an identifier is not its thousands group.
+    // Round 2: an amount under 1,000 after an identifier.
     ("tfn then cents", "Jane Citizen,123456782,450.00", &[T]),
     ("spaced tfn then cents", "Jane Citizen,123 456 782,450.00", &[T]),
     (
@@ -666,7 +667,7 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
     ("json array tfn then cents", "[123456782,450.00]", &[T]),
     ("tfn written with cents", "Ref 123456782.15 on file", &[T]),
     ("spaced medicare then cents", "Jane,2123 45670 1,450.00", &[M]),
-    // Round 2 M2: a TFN inside a longer digit run masks the whole run.
+    // Round 2: a TFN or ABN inside a longer unbroken run masks the whole run.
     ("10-digit run holding a tfn", "ref 9123456782", &["9123456782"]),
     ("12-digit run holding a tfn", "invoice 912345678234", &["912345678234"]),
     (
@@ -680,23 +681,17 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
         &["551002639012917521"],
     ),
     (
-        "spaced payment reference number",
-        "EFT code 5510 0946 1697 9040 21",
-        &["551009461697904021"],
-    ),
-    (
         "fixed-width record",
         "628DINBS12345678201011980CITIZEN",
         &["12345678201011980"],
     ),
     ("tfn glued to a year", "key 1234567822026", &[T]),
     ("tfn after leading zeros", "id 00123456782", &[T]),
-    // Round 2 M3: a real identifier beside a shifted window is masked whole.
+    // Round 2: an identifier beside another group.
     ("tfn then a group", "ids 123 456 782 004 end", &[T]),
     ("abn then branch", "ABN 51 824 753 556 001", &[A]),
     ("unlabelled abn then branch", "Acme 51 824 753 556 001", &[A]),
-    ("table cells", "| 123 | 456 | 782 |", &[T]),
-    // Round 2 S1: escapes and character references between digit groups.
+    // Round 2: escapes and character references between digit groups.
     ("json escaped wrap", r#"{"t":"TFN: 123 456\n782."}"#, &[T]),
     (
         "json escaped wrap mid sentence",
@@ -714,27 +709,88 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
         "client 123&#160;456&#160;782 here",
         &[T],
     ),
+    // Round 3 M1: a field ending in a digit before the identifier, and gaps
+    // written as escapes before an amount.
+    ("date of birth first", "Jane,01/02/1980,123 456 782,450.00", &[T]),
+    ("year first", "Jane,2000,51 824 753 556,450.00", &[A]),
+    ("date then spaced medicare", "05/03/2007,2123 45670 1,469.68", &[M]),
+    ("row number, name and year first", "7,Jane,2000,123 456 782,450", &[T]),
+    ("named no-break spaces", "Jane,123&nbsp;456&nbsp;782,450.00", &[T]),
+    ("hex character references", "Jane,123&#xA0;456&#xA0;782,450.00", &[T]),
+    (
+        "json no-break spaces then cents",
+        r#"{"r":"Jane,123\u00a0456\u00a0782,450.00"}"#,
+        &[T],
+    ),
+    ("json tabs then cents", r#"{"r":"Jane,123\t456\t782,450.00"}"#, &[T]),
+    ("ideographic spaces", "Jane,123\u{3000}456\u{3000}782,450.00", &[T]),
+    ("tab-joined medicare", "Jane\t2123\t45670\t1\t450.00", &[M]),
+    // Round 3 M2: a date, row number or amount before the identifier, and an
+    // identifier written with thousands separators.
+    ("iso date first", "2026-06-30,123 456 782,Jane", &[T]),
+    ("row number before a spaced tfn", "17,123 456 782,Jane", &[T]),
+    ("financial year first", "FY26,123 456 782,Jane", &[T]),
+    ("address first", "1 Main St,Unit 7,123 456 782", &[T]),
+    ("phone first", "+61 412 345 678,123 456 782", &[T]),
+    ("amount first", "Client,12,345,123 456 782", &[T]),
+    ("quoted grouped tfn", r#"Jane,"123,456,782",450.00"#, &[T]),
+    ("tab-separated grouped tfn", "Jane\t123,456,782\t450.00", &[T]),
+    ("grouped tfn with cents", r#"Jane,"123,456,782.00",450.00"#, &[T]),
+    ("grouped tfn inside a larger amount", "Total 1,123,456,782 2026", &[T]),
+    ("grouped abn", "Acme 51,824,753,556 x", &[A]),
+    ("grouped medicare", "card 2,123,456,701 x", &[M]),
+    // Round 3 M4, and escaped digits.
+    (
+        "full-width medicare",
+        "card \u{ff12}\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff10}\u{ff11} x",
+        &["\u{ff12}\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff10}\u{ff11}"],
+    ),
+    ("escaped digit", "client &#49;23456782 here", &["23456782"]),
+    (
+        "json escaped digit",
+        r#"{"t":"client \u003123456782 here"}"#,
+        &["23456782"],
+    ),
+    // Round 4: any grouping inside one quoted, markup or table cell.
+    ("quoted cell grouping", r#"Jane,"1234 56782",450.00"#, &[T]),
+    ("markup cell grouping", "<td>12 3456 782</td>", &[T]),
+    ("table cell grouping", "| 1234-56782 | x |", &[T]),
+    (
+        "markup around groups",
+        "<span>123</span> <span>456</span> <span>782</span>",
+        &[T],
+    ),
+    (
+        "named references",
+        "Tom &amp; Co &quot;123 456 782&quot; &ensp;&#; & y;",
+        &[T],
+    ),
 ];
 
-/// Inputs the hook must leave unchanged: no identifier it claims to catch, or a
-/// limit README.md states.
+/// Inputs the hook must leave unchanged: numbers it must not join, and each
+/// residue README.md states.
 const CLEAR: &[&str] = &[
-    // Amounts and dates are never cut or joined to a neighbour.
+    // Columns and amounts are never joined into one number.
     "Sales\t5,928,990\t86,932,803",
     "Sales 1,123,456 782,000",
     "| Sales | 1,123 | 456,782 | 9 |",
     "INV 1234502 30/06/2026 paid",
     "Total 45000.00 on 30/06/2026",
-    // Stated limits: an identifier written as an amount or cut by one's groups,
-    // an escaped digit, and digits glued to a placeholder.
-    "Total 1,123,456,782 2026",
-    "Client,123456,782,450.00",
-    "Client,12,345,123 456 782",
-    "client &#49;23456782 here",
-    "HOOK_12345678_TFN_01123456782",
+    "Sales\t376005\t359994",
+    "Sales 376005 359994",
+    "ratio 0.123456782",
     // No check and no label, so nothing says it is an identifier.
     "batch 12345678",
     "invoice 123456789",
+    // Residues: groups split by a field delimiter, 2 spaces or a comma out of
+    // comma form; an unusual grouping outside a cell; a TFN inside a longer
+    // number printed in groups; digits glued to a placeholder.
+    "| 123 | 456 | 782 |",
+    "client 123  456  782 here",
+    "Client,123456,782,450.00",
+    "Jane,1234 56782,450.00",
+    "EFT code 5510 0946 1697 9040 21",
+    "HOOK_12345678_TFN_01123 456 782",
 ];
 
 #[test]
@@ -760,7 +816,7 @@ fn adversarial_inputs_are_masked_and_restore_exactly_never_clear() {
 }
 
 #[test]
-fn a_placeholder_never_cuts_an_amount_or_takes_part_of_an_identifier() {
+fn a_placeholder_never_cuts_an_amount_a_date_or_decimals() {
     for (input, want) in [
         (
             "ABN 51 824 753 556    52,300.00    11,167.00    41,133.00",
@@ -770,10 +826,17 @@ fn a_placeholder_never_cuts_an_amount_or_takes_part_of_an_identifier() {
             "TFN 123 456 782  1,450.00  2,300.00",
             "TFN HOOK_TFN_01  1,450.00  2,300.00",
         ),
+        ("Jane Citizen,123456782,450.00", "Jane Citizen,HOOK_TFN_01,450.00"),
         ("Jane Citizen,123 456 782,450.00", "Jane Citizen,HOOK_TFN_01,450.00"),
+        ("Units 310 311 267,365.39", "Units HOOK_ACN_01,365.39"),
+        ("2000-06-15,842 331 580,224820.70", "2000-06-15,HOOK_TFN_01,224820.70"),
+        ("Ph 0412 345 678 912-751-830", "Ph HOOK_NUMBER_01"),
+        ("1300 123 456 826 305 300", "HOOK_NUMBER_01"),
+        ("Client,12,345,123 456 782", "Client,HOOK_NUMBER_01"),
         ("Ref 123456782.15 on file", "Ref HOOK_TFN_01 on file"),
         ("ids 123 456 782 004 end", "ids HOOK_NUMBER_01 end"),
-        ("EFT code 5510 0946 1697 9040 21", "EFT code HOOK_NUMBER_01"),
+        ("seen 30-06-2026 12344 1 x", "seen HOOK_NUMBER_01 x"),
+        ("dated 2026-06-12 000 000 041 x", "dated HOOK_NUMBER_01 x"),
     ] {
         assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), tag(want), "{input}");
     }
@@ -782,28 +845,62 @@ fn a_placeholder_never_cuts_an_amount_or_takes_part_of_an_identifier() {
     assert_eq!(mask_tool_result(own, &mut test_map()).unwrap(), own);
 }
 
-/// A span the sweep found is keyed on its exact text, so a spelling holding field
-/// delimiters never stands in for another spelling of the same digits.
+/// Round 3 S2: a labelled number with no check beside a placeholder masks.
 #[test]
-fn a_swept_span_restores_its_own_spelling_only() {
+fn a_labelled_number_beside_a_placeholder_masks() {
+    for (input, want) in [
+        (
+            "TFN: HOOK_0A0A0A0A_TFN_01 12345678",
+            "TFN: HOOK_0A0A0A0A_TFN_01 HOOK_0000000A_NUMBER_01",
+        ),
+        (
+            "TFN HOOK_0A0A0A0A_TFN_01 123456789",
+            "TFN HOOK_0A0A0A0A_TFN_01 HOOK_0000000A_NUMBER_01",
+        ),
+        // Round 3 M1: a placeholder in the field before an identifier.
+        (
+            "HOOK_ABCDEF12_NUMBER_07,123 456 782 x",
+            "HOOK_ABCDEF12_NUMBER_07,HOOK_0000000A_TFN_01 x",
+        ),
+    ] {
+        assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), want, "{input}");
+    }
+    // A scan span crossing a placeholder keeps the digits either side of it.
+    let text = "12 HOOK_0A0A0A0A_TFN_01 34";
+    assert_eq!(
+        outside(text, vec![(0, text.len(), "number")], &[(3, 23)]),
+        [(0, 2, "number"), (24, 26, "number")]
+    );
+}
+
+/// A span in an identifier's printed form is keyed on its digits; any other on
+/// its exact text, so a spelling holding a field delimiter restores as itself.
+#[test]
+fn a_span_with_a_delimiter_restores_its_own_spelling_only() {
     let mut map = test_map();
-    let inputs = ["x,123456,782,y", "TFN: 123456782", "a|123456|782|b"];
+    let inputs = [
+        "x,123,456,782,y",
+        "TFN: 123456782",
+        "a|123\t456\t782|b",
+        "id 123 456 782",
+    ];
     let masked: Vec<String> = inputs.iter().map(|i| mask_tool_result(i, &mut map).unwrap()).collect();
     assert_eq!(
         masked,
-        ["x,HOOK_TFN_01,y", "TFN: HOOK_TFN_02", "a|HOOK_TFN_03|b"].map(tag)
+        [
+            "x,HOOK_TFN_01,y",
+            "TFN: HOOK_TFN_02",
+            "a|HOOK_TFN_03|b",
+            "id HOOK_TFN_02"
+        ]
+        .map(tag)
     );
-    for (input, masked) in inputs.iter().zip(&masked) {
+    for (input, masked) in inputs.iter().zip(&masked).take(3) {
         assert_eq!(
             restore_tool_arguments(masked, &map).unwrap(),
             RestoreOutcome::Restored((*input).into())
         );
     }
-    // A spelling the scan reads, tabs included, shares the scan's placeholder.
-    assert_eq!(
-        mask_tool_result("a\t123456\t782\tb", &mut map).unwrap(),
-        tag("a\tHOOK_TFN_02\tb")
-    );
 }
 
 /// `n` with a comma every 3 digits, as an amount is printed.
@@ -852,17 +949,49 @@ fn mixed_row(next: &mut impl FnMut(u64) -> u64) -> (String, String, &'static str
     (row, amount, spelling)
 }
 
-/// The reviewer's random rows (seed 735) and rows mixing identifiers with amounts:
-/// each restores byte for byte, keeps every amount whole and shows no identifier.
-#[test]
-fn random_rows_restore_exactly_and_never_cut_an_amount() {
-    let mut seed = 735_u64;
-    let mut next = |below: u64| {
+/// The byte ranges of `input` that placeholders in `masked` stand for.
+fn covered(input: &str, masked: &str, map: &SessionMap) -> Vec<(usize, usize)> {
+    let values = map.by_placeholder();
+    let (mut ranges, mut at, mut from) = (Vec::new(), 0, 0);
+    for m in HOOK_PLACEHOLDER.find_iter(masked) {
+        let m = m.unwrap();
+        at += m.start() - from;
+        let length = values.get(m.as_str()).map_or(m.as_str().len(), |v| v.len());
+        if values.contains_key(m.as_str()) {
+            ranges.push((at, at + length));
+        }
+        at += length;
+        from = m.end();
+    }
+    assert_eq!(at + masked.len() - from, input.len(), "{input:?} -> {masked:?}");
+    ranges
+}
+
+/// Whether `range` lies wholly inside one of `ranges`.
+fn inside(ranges: &[(usize, usize)], range: (usize, usize)) -> bool {
+    ranges.iter().any(|&(s, e)| s <= range.0 && range.1 <= e)
+}
+
+/// Whether `range` meets none of `ranges`.
+fn untouched(ranges: &[(usize, usize)], range: (usize, usize)) -> bool {
+    !ranges.iter().any(|&(s, e)| s < range.1 && range.0 < e)
+}
+
+/// A seeded generator for the row tests: `next(n)` is below `n`.
+fn xorshift(mut seed: u64) -> impl FnMut(u64) -> u64 {
+    move |below: u64| {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
         seed % below
-    };
+    }
+}
+
+/// The reviewer's random rows (seed 735) and rows mixing identifiers with amounts:
+/// each restores byte for byte, masks each identifier and masks an amount only whole.
+#[test]
+fn random_rows_restore_exactly_and_never_cut_an_amount() {
+    let mut next = xorshift(735);
     for row in 0..2400 {
         let mut amounts = Vec::new();
         let mut secrets = Vec::new();
@@ -891,21 +1020,42 @@ fn random_rows_restore_exactly_and_never_cut_an_amount() {
             RestoreOutcome::Restored(input.clone()),
             "{input:?} -> {masked:?}"
         );
+        let ranges = covered(&input, &masked, &map);
+        let range = |part: &str| {
+            let start = input.find(part).unwrap();
+            (start, start + part.len())
+        };
         for amount in &amounts {
-            assert!(masked.contains(amount.as_str()), "{input:?} -> {masked:?}");
+            let amount = range(amount);
+            assert!(
+                inside(&ranges, amount) || untouched(&ranges, amount),
+                "{input:?} -> {masked:?}"
+            );
         }
-        for secret in &secrets {
-            assert!(!masked.contains(secret), "{input:?} -> {masked:?}");
+        for secret in secrets {
+            assert!(inside(&ranges, range(secret)), "{input:?} -> {masked:?}");
         }
     }
 }
 
-/// One search for an amount crosses a whole result with none in it, as in a large
-/// export of whole numbers; it must finish, not exhaust a backtracking limit.
+/// One read crosses a whole result with no identifier in it, as in a large
+/// export of whole numbers.
 #[test]
-fn the_sweep_reads_a_megabyte_of_whole_numbers() {
+fn the_reader_reads_a_megabyte_of_whole_numbers() {
     let csv = "123456789,".repeat(110_000);
-    assert!(redact::identifiers_in_numbers(&csv).unwrap().is_empty());
+    assert!(reader::identifiers(&csv, &[]).unwrap().is_empty());
+}
+
+#[test]
+fn post_tool_refuses_a_result_over_the_size_limit() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("big-session.json");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let input = "x".repeat(MAX_RESULT_BYTES + 1);
+    let code = run_hook_io("post-tool", &session, None, None, input.as_bytes(), &mut out, &mut err);
+    assert_eq!(code, 1);
+    assert!(out.is_empty());
+    assert!(String::from_utf8(err).unwrap().contains("withhold it"));
 }
 
 #[test]
@@ -919,10 +1069,10 @@ fn post_tool_creates_a_new_map_folder_before_asking_git() {
 }
 
 #[test]
-fn distinct_medicare_references_get_distinct_placeholders() {
+fn medicare_reference_numbers_stay_beside_one_placeholder() {
     let mut map = test_map();
     let masked = mask_tool_result("2123 45670 1/1 and 2123 45670 1/2", &mut map).unwrap();
-    assert_eq!(masked, tag("HOOK_MEDICARE_01 and HOOK_MEDICARE_02"));
+    assert_eq!(masked, tag("HOOK_MEDICARE_01/1 and HOOK_MEDICARE_01/2"));
 }
 
 #[test]
@@ -945,4 +1095,166 @@ fn a_number_beside_a_label_with_no_check_masks_as_number() {
     let mut map = test_map();
     let masked = mask_tool_result("TFN 123456789 2026", &mut map).unwrap();
     assert_eq!(masked, tag("TFN HOOK_NUMBER_01"));
+}
+
+/// Rows of whole-dollar amounts (1,000 to 999,999, no thousands separators) are
+/// rarely touched, and never with one placeholder across columns.
+#[test]
+fn whole_dollar_rows_are_rarely_touched_and_never_joined() {
+    let mut next = xorshift(2026);
+    for width in [2, 6, 12] {
+        for separator in ["\t", " ", "  ", ",", " | "] {
+            let mut map = test_map();
+            let mut touched = 0;
+            for _ in 0..600 {
+                let cells: Vec<String> = (0..width).map(|_| (1000 + next(999_000)).to_string()).collect();
+                let row = format!("Sales{separator}{}", cells.join(separator));
+                touched += usize::from(mask_tool_result(&row, &mut map).unwrap() != row);
+            }
+            eprintln!("whole-dollar rows, {width} columns, {separator:?}: {touched} of 600 touched");
+            assert!(touched * 20 < 600, "{width} columns {separator:?}: {touched}");
+            let delimiter = separator
+                .trim()
+                .chars()
+                .next()
+                .unwrap_or(separator.chars().next().unwrap());
+            assert!(map.entries.iter().all(|e| !e.value.contains(delimiter)));
+        }
+    }
+}
+
+/// A valid identifier of `kind`.
+fn valid_identifier(kind: &str, next: &mut impl FnMut(u64) -> u64) -> String {
+    let length = match kind {
+        "abn" => 11,
+        "medicare" => 10,
+        _ => 9,
+    };
+    loop {
+        let mut digits: Vec<u32> = (0..length).map(|_| next(10) as u32).collect();
+        if kind == "medicare" {
+            digits[0] = 2 + next(5) as u32;
+        }
+        let weighted = |weights: &[u32]| digits.iter().zip(weights).map(|(d, w)| d * w).sum::<u32>();
+        match kind {
+            "acn" => digits[8] = (10 - weighted(&[8, 7, 6, 5, 4, 3, 2, 1]) % 10) % 10,
+            "medicare" => digits[8] = weighted(&[1, 3, 7, 9, 1, 3, 7, 9]) % 10,
+            _ => {}
+        }
+        let text: String = digits.iter().map(|d| char::from_digit(*d, 10).unwrap()).collect();
+        if patterns::valid(kind, &text).unwrap() {
+            return text;
+        }
+    }
+}
+
+/// Separators a tool result can join an identifier's groups with: space-like
+/// characters, a tab, hyphens, and their character references and JSON escapes.
+const SEPARATORS: [&str; 14] = [
+    " ", "\t", "-", "\u{2013}", "\u{a0}", "\u{2007}", "\u{2009}", "\u{202f}", "\u{3000}", "&nbsp;", "&#160;", "&#xA0;",
+    r"\u00a0", r"\t",
+];
+
+/// `digits` in one spelling: unbroken, a usual grouping with one separator, or
+/// the kind's comma form; in ASCII, full-width or Arabic-Indic digits.
+fn spelling(kind: &str, digits: &str, next: &mut impl FnMut(u64) -> u64) -> String {
+    let pick = |forms: [(&str, &'static [usize]); 4]| forms.iter().find(|(k, _)| *k == kind).unwrap().1;
+    let (sizes, separator) = match next(4) {
+        0 => (&[digits.len()][..], ""),
+        1 => (pick(reader::COMMA_FORMS), ","),
+        _ => (
+            pick(reader::GROUPINGS),
+            SEPARATORS[next(SEPARATORS.len() as u64) as usize],
+        ),
+    };
+    let mut parts = Vec::new();
+    let mut at = 0;
+    for size in sizes {
+        parts.push(&digits[at..at + size]);
+        at += size;
+    }
+    let base = [0x30, 0xFF10, 0x0660][next(3) as usize];
+    let shift = |c: char| char::from_u32(base + c.to_digit(10).unwrap()).unwrap();
+    let parts: Vec<String> = parts.iter().map(|part| part.chars().map(shift).collect()).collect();
+    parts.join(separator)
+}
+
+/// A field that often sits beside an identifier.
+fn neighbour(next: &mut impl FnMut(u64) -> u64) -> String {
+    match next(10) {
+        0 => format!("{:04}-{:02}-{:02}", 1960 + next(67), 1 + next(12), 1 + next(28)),
+        1 => format!("{:02}/{:02}/{:04}", 1 + next(28), 1 + next(12), 1960 + next(67)),
+        2 => format!("{}.{:02}", next(1_000_000), next(100)),
+        3 => next(1_000_000).to_string(),
+        4 => format!("{}.{:02}", grouped(1000 + next(99_999_000)), next(100)),
+        5 => format!("04{:02} {:03} {:03}", next(100), next(1000), next(1000)),
+        6 => format!("(0{}) {:04} {:04}", 2 + next(7), next(10_000), next(10_000)),
+        7 => format!("{:03}-{:03}", next(1000), next(1000)),
+        8 => format!("{:08}", next(100_000_000)),
+        _ => "Jane Citizen".into(),
+    }
+}
+
+/// `fields` as one row of CSV (plain or quoted), tab-separated, pipe-separated,
+/// fixed-width or JSON text, with the byte range of field `id` in it.
+fn row_of(fields: &[String], id: usize, format: u64) -> (String, (usize, usize)) {
+    let (open, between, close) = match format {
+        0 => ("", ",", ""),
+        1 => ("\"", "\",\"", "\""),
+        2 => ("", "\t", ""),
+        3 => ("| ", " | ", " |"),
+        4 => ("", "", ""),
+        _ => ("{\"a\":\"", "\",\"b\":\"", "\"}"),
+    };
+    let mut row = open.to_owned();
+    let mut range = (0, 0);
+    for (k, field) in fields.iter().enumerate() {
+        if k > 0 {
+            row.push_str(between);
+        }
+        // A plain CSV writer quotes a field holding a comma.
+        let quote = format == 0 && field.contains(',');
+        row.push_str(if quote { "\"" } else { "" });
+        if k == id {
+            range = (row.len(), row.len() + field.len());
+        }
+        row.push_str(field);
+        row.push_str(if quote { "\"" } else { "" });
+        if format == 4 {
+            row.push_str(&" ".repeat(2 + 30usize.saturating_sub(field.chars().count())));
+        }
+    }
+    row.push_str(close);
+    (row, range)
+}
+
+/// Generated rows: a valid identifier of each kind, in each spelling and separator,
+/// in each column among dates, amounts, phone, BSB and account numbers, in each
+/// format. Every identifier is masked and every row restores byte for byte.
+/// `EVATT_PROPERTY_CASES` sets the count (2,000 by default); the seed is 73529.
+#[test]
+fn generated_rows_mask_every_identifier_and_restore_exactly() {
+    let cases: u64 = std::env::var("EVATT_PROPERTY_CASES").map_or(2000, |n| n.parse().unwrap());
+    let mut next = xorshift(73529);
+    let kinds = ["tfn", "abn", "acn", "medicare"];
+    for case in 0..cases {
+        let kind = kinds[(case % 4) as usize];
+        let digits = valid_identifier(kind, &mut next);
+        let mut fields: Vec<String> = (0..2 + next(4)).map(|_| neighbour(&mut next)).collect();
+        let id = next(fields.len() as u64 + 1) as usize;
+        fields.insert(id, spelling(kind, &digits, &mut next));
+        let (row, range) = row_of(&fields, id, next(6));
+        let mut map = test_map();
+        let masked = mask_tool_result(&row, &mut map).unwrap();
+        assert_eq!(
+            restore_tool_arguments(&masked, &map).unwrap(),
+            RestoreOutcome::Restored(row.clone()),
+            "case {case}: {row:?} -> {masked:?}"
+        );
+        assert!(
+            inside(&covered(&row, &masked, &map), range),
+            "case {case}: {row:?} -> {masked:?}"
+        );
+    }
+    eprintln!("generated rows: {cases} cases, seed 73529");
 }

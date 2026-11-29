@@ -92,7 +92,9 @@ dates of birth, email addresses, phone numbers, BSBs, bank account numbers and
 anything in an image or binary output reach the model in clear; the package
 README's 'What reaches the model in clear' gives the full list. On a non-zero
 exit the hook writes nothing to standard output, and the wrapper must withhold
-the tool result.
+the tool result: a host that keeps the result when a hook fails or times out,
+as Claude Code does for a `PostToolUse` hook, passes it to the model unmasked
+(the README's 'Hook mode').
 
 ## 6. Limits
 
