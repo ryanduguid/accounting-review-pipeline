@@ -64,9 +64,9 @@ pub fn callback_config(uri: &str) -> Result<CallbackConfig> {
     }
     let parsed = reqwest::Url::parse(uri)
         .map_err(|_| Failure::message("XERO_REDIRECT_URI has an invalid port"))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| Failure::message("XERO_REDIRECT_URI must include a host"))?;
+    // The scheme is http and the authority is non-empty, and an http URL that parses
+    // always has a host.
+    let host = parsed.host_str().expect("a parsed http URL has a host");
     if host != "localhost" {
         return Err(Failure::message(
             "XERO_REDIRECT_URI must use localhost for this local callback server",
