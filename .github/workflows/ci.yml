@@ -147,15 +147,19 @@ jobs:
           CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
           CI_HEAD: ${{ github.sha }}
           # <component>: <components whose tests or builds read it>
+          # Find edges by searching each component's tests, include paths and
+          # manifest paths, and this workflow's steps, for another component's
+          # folder, and by finding repository-wide scans. evatt's fixture screen
+          # reads every tracked fixture, so every component lists evatt.
           CI_COMPONENTS: |
-            packages/elizabeth-anne-alexander:
+            packages/elizabeth-anne-alexander: packages/evatt
             packages/evatt:
-            packages/xero-trial-balance-export:
-            packages/review-ready-gate: packages/monthly-close-control-plane apps/australian-accounting-power-bi
-            packages/monthly-close-control-plane: apps/australian-accounting-power-bi
-            adapters/accounting-excel-toolkit:
-            apps/grant-acquittal-workpapers:
-            apps/australian-accounting-power-bi:
+            packages/xero-trial-balance-export: packages/evatt
+            packages/review-ready-gate: packages/evatt packages/monthly-close-control-plane apps/australian-accounting-power-bi
+            packages/monthly-close-control-plane: packages/evatt apps/australian-accounting-power-bi
+            adapters/accounting-excel-toolkit: packages/evatt
+            apps/grant-acquittal-workpapers: packages/evatt
+            apps/australian-accounting-power-bi: packages/evatt
         run: python .github/ci/select_paths.py >> "$GITHUB_OUTPUT"
 
   rust:

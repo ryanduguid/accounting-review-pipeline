@@ -330,9 +330,15 @@ class ComponentSelectionTests(unittest.TestCase):
         for paths, expected in (
             (["packages/evatt/src/lib.rs"], [EVATT]),
             (["packages/evatt/README.md"], [EVATT]),
-            (["packages/review-ready-gate/src/engine.rs"], [GATE, CLOSE, POWER_BI]),
-            (["packages/monthly-close-control-plane/src/mcp.rs"], [CLOSE, POWER_BI]),
-            (["apps/australian-accounting-power-bi/src/main.rs"], [POWER_BI]),
+            # evatt's fixture screen reads every component's tracked fixtures.
+            (["packages/elizabeth-anne-alexander/src/main.rs"], [EAA, EVATT]),
+            (["packages/xero-trial-balance-export/src/main.rs"], [EVATT, XERO]),
+            (["packages/review-ready-gate/src/engine.rs"], [EVATT, GATE, CLOSE, POWER_BI]),
+            (["packages/review-ready-gate/examples/x/clients.csv"], [EVATT, GATE, CLOSE, POWER_BI]),
+            (["packages/monthly-close-control-plane/src/mcp.rs"], [EVATT, CLOSE, POWER_BI]),
+            (["adapters/accounting-excel-toolkit/samples/x.csv"], [EVATT, EXCEL]),
+            (["apps/grant-acquittal-workpapers/src/main.rs"], [EVATT, GRANT]),
+            (["apps/australian-accounting-power-bi/src/main.rs"], [EVATT, POWER_BI]),
             (["apps/grant-acquittal-workpapers/a.rs", "packages/evatt/b.rs"], [EVATT, GRANT]),
             (["packages/evatt/a.rs", "uv.lock"], EVERY),
             ([".github/workflows/ci.yml"], EVERY),
