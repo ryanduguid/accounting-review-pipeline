@@ -92,8 +92,10 @@ impl NativeHttp {
     pub fn new(environment: &crate::config::Environment) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .build()
-            .map_err(|e| Failure::message(e.to_string()))?;
+            .build();
+        #[cfg(test)]
+        let runtime = crate::faults::check("runtime", std::path::Path::new("")).and(runtime);
+        let runtime = runtime.map_err(|e| Failure::message(e.to_string()))?;
         let client = {
             let _entered = runtime.enter();
             let configured_roots = environment
@@ -584,6 +586,19 @@ mod tests {
         ] {
             assert_eq!(retry_after(Some(header), now), seconds, "{header}");
         }
+    }
+
+    #[test]
+    fn a_non_json_api_response_is_refused() {
+        let scratch = Scratch::new();
+        let http = Scripted::new(
+            &scratch.0.join("token.json"),
+            vec![response(200, "not JSON", None)],
+        );
+        assert_eq!(
+            scripted_get(&http).unwrap_err().stderr.trim_end(),
+            "error: Xero returned a non-JSON API response."
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@ pub mod cli;
 pub mod config;
 pub mod dpapi;
 pub mod export;
+#[cfg(test)]
+mod faults;
 #[cfg(any(test, feature = "tools"))]
 #[doc(hidden)]
 pub mod fuzzing;
@@ -87,6 +89,24 @@ mod testing {
     impl Drop for Scratch {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).expect("remove owned test directory");
+        }
+    }
+
+    #[test]
+    fn scratch_skips_names_an_earlier_process_left_behind() {
+        let next = NEXT.load(Ordering::Relaxed);
+        // Occupy the next names; another test may take some first, so remove only ours.
+        let left: Vec<PathBuf> = (next..next + 64)
+            .map(|n| {
+                std::env::temp_dir().join(format!("xero-rust-test-{}-{n}", std::process::id()))
+            })
+            .filter(|path| fs::create_dir(path).is_ok())
+            .collect();
+        let scratch = Scratch::new();
+        assert!(scratch.0.is_dir());
+        assert!(!left.contains(&scratch.0));
+        for path in left {
+            fs::remove_dir(path).unwrap();
         }
     }
 }
