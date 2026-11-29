@@ -31,7 +31,7 @@ pub const COMMA_FORMS: [(&str, &[usize]); 4] = [
     ("medicare", &[1, 3, 3, 3]),
 ];
 
-/// The 10 classes a character between digits falls into.
+/// The 12 classes a character between digits falls into.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Class {
     Space,
@@ -39,6 +39,8 @@ enum Class {
     Hyphen,
     Comma,
     Dot,
+    Slash,
+    Colon,
     Break,
     Quote,
     Tag,
@@ -63,21 +65,25 @@ enum Join {
     Hyphen,
     Comma,
     Dot,
+    Slash,
+    Colon,
     Wrap,
 }
 
 /// What lies between 2 digit groups, counted by class, with the first and last
-/// class other than a space.
+/// class other than a space, and the class of its last character.
 #[derive(Clone, Copy, Default)]
 struct Gap {
-    counts: [u32; 10],
+    counts: [u32; 12],
     first: Option<Class>,
     last: Option<Class>,
+    tail: Option<Class>,
 }
 
 impl Gap {
     fn add(&mut self, class: Class) {
         self.counts[class as usize] += 1;
+        self.tail = Some(class);
         if class != Class::Space {
             self.first.get_or_insert(class);
             self.last = Some(class);
@@ -106,6 +112,8 @@ impl Gap {
             (Class::Hyphen, Join::Hyphen),
             (Class::Comma, Join::Comma),
             (Class::Dot, Join::Dot),
+            (Class::Slash, Join::Slash),
+            (Class::Colon, Join::Colon),
         ];
         single
             .into_iter()
@@ -116,6 +124,18 @@ impl Gap {
     /// Whether this side of a run is a quoted, markup or table cell's edge.
     fn cell_edge(class: Option<Class>) -> bool {
         matches!(class, Some(Class::Quote | Class::Tag | Class::Pipe))
+    }
+
+    /// Whether the digits after this gap start a field: the text starts there, or
+    /// its last character is a space-like character, tab, line break, comma, quote,
+    /// pipe or markup.
+    fn starts_field(&self) -> bool {
+        matches!(
+            self.tail,
+            None | Some(
+                Class::Space | Class::Tab | Class::Break | Class::Comma | Class::Quote | Class::Pipe | Class::Tag
+            )
+        )
     }
 }
 
@@ -129,6 +149,8 @@ fn classify(c: char) -> Atom {
         '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' => Class::Hyphen,
         ',' => Class::Comma,
         '.' => Class::Dot,
+        '/' => Class::Slash,
+        ':' => Class::Colon,
         '\n' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => Class::Break,
         '\r' => return Atom::Cr,
         '"' | '\'' => Class::Quote,
@@ -138,8 +160,9 @@ fn classify(c: char) -> Atom {
     })
 }
 
-/// A character reference (`&nbsp;`, `&#160;`, `&#xA0;`) as the character it stands
-/// for; any other named one as `Other`.
+/// A real character reference as the character it stands for: `&#160;` or `&#xA0;`
+/// naming a character, or a name of letters (`&nbsp;`), at most 2 digits after them
+/// (`&frac12;`), read as `Other` unless it is a space or quote.
 fn reference(rest: &str) -> Option<(Atom, usize)> {
     let end = rest.bytes().take(12).position(|b| b == b';')?;
     let body = &rest[1..end];
@@ -147,10 +170,16 @@ fn reference(rest: &str) -> Option<(Atom, usize)> {
         Some(hex) if hex.starts_with(['x', 'X']) => (&hex[1..], 16),
         Some(decimal) => (decimal, 10),
         None => {
+            let letters = body.bytes().take_while(u8::is_ascii_alphabetic).count();
             let named = match body {
                 "nbsp" | "ensp" | "emsp" | "thinsp" => Class::Space,
                 "quot" | "apos" => Class::Quote,
-                _ if !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric()) => Class::Other,
+                _ if letters > 0
+                    && body.len() - letters <= 2
+                    && body[letters..].bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    Class::Other
+                }
                 _ => return None,
             };
             return Some((Atom::Class(named), end + 1));
@@ -164,8 +193,9 @@ fn reference(rest: &str) -> Option<(Atom, usize)> {
 }
 
 /// A JSON escape, behind any number of backslashes so a string escaped twice reads
-/// the same: `\n`, `\r`, `\t`, `\"` and `\uXXXX`. Other backslashes are `Other`.
-fn escape(rest: &str) -> (Atom, usize) {
+/// the same: `\n`, `\r`, `\t`, `\"` and `\u` with 4 hex digits. Other backslashes
+/// are `Other`.
+fn escape(rest: &str, decimal: bool) -> (Atom, usize) {
     let slashes = rest.bytes().take_while(|&b| b == b'\\').count();
     let tail = &rest[slashes..];
     let decoded = match tail.bytes().next() {
@@ -175,7 +205,9 @@ fn escape(rest: &str) -> (Atom, usize) {
         Some(b'"') => Some((Atom::Class(Class::Quote), 1)),
         Some(b'u') => tail
             .get(1..5)
-            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .filter(|hex| {
+                hex.bytes().all(|b| b.is_ascii_hexdigit()) && (decimal || !hex.bytes().all(|b| b.is_ascii_digit()))
+            })
             .and_then(|hex| char::from_u32(u32::from_str_radix(hex, 16).ok()?))
             .map(|c| (classify(c), 5)),
         _ => None,
@@ -193,9 +225,11 @@ struct Group {
 }
 
 /// The atom at the start of `rest` and its length in bytes; `in_tag` tracks
-/// whether a `<name` has opened a tag that a `>` closes.
-fn atom_at(rest: &str, in_tag: &mut bool) -> (Atom, usize) {
-    let tag_name = |b: &u8| b.is_ascii_alphanumeric() || *b == b'/';
+/// whether a `<name` has opened a tag that a `>` closes. A tag's name is read as
+/// letters only, so digits after them are read as digits; `decimal` says whether a
+/// `\u` escape written wholly in decimal digits is decoded.
+fn atom_at(rest: &str, in_tag: &mut bool, decimal: bool) -> (Atom, usize) {
+    let tag_name = |b: &u8| b.is_ascii_alphabetic() || *b == b'/';
     match rest.as_bytes()[0] {
         b'<' if rest
             .as_bytes()
@@ -213,7 +247,7 @@ fn atom_at(rest: &str, in_tag: &mut bool) -> (Atom, usize) {
             (Atom::Class(Class::Tag), 1)
         }
         b'&' => reference(rest).unwrap_or((Atom::Class(Class::Other), 1)),
-        b'\\' => escape(rest),
+        b'\\' => escape(rest, decimal),
         _ => {
             let c = rest.chars().next().expect("a character boundary");
             (classify(c), c.len_utf8())
@@ -229,9 +263,9 @@ struct Reading {
 }
 
 impl Reading {
-    /// Reads `text` once. Each placeholder range in `held` (sorted) reads as one
-    /// `Other` character.
-    fn new(text: &str, held: &[(usize, usize)]) -> Self {
+    /// Reads `text` once; `decimal` as `atom_at` takes it. Each placeholder range in
+    /// `held` (sorted) reads as one `Other` character.
+    fn new(text: &str, held: &[(usize, usize)], decimal: bool) -> Self {
         let mut reading = Self {
             groups: Vec::new(),
             gaps: vec![Gap::default()],
@@ -242,7 +276,7 @@ impl Reading {
             while held.next_if(|&&(start, _)| start < at).is_some() {}
             let (atom, length) = match held.next_if(|&&(start, _)| start == at) {
                 Some(&(_, end)) => (Atom::Class(Class::Other), end - at),
-                None => atom_at(&text[at..], &mut in_tag),
+                None => atom_at(&text[at..], &mut in_tag, decimal),
             };
             let class = match atom {
                 Atom::Digit(value) => {
@@ -383,7 +417,8 @@ impl Reading {
     }
 
     /// The phone number group `i` sits in, if any: 4 3 3 groups led by 0, 1300 or
-    /// 1800, or 2 3 3 3 led by 61, joined by single spaces and to no digits before.
+    /// 1800, or 2 3 3 3 led by 61, joined by single spaces or by single hyphens and
+    /// to no digits before.
     fn phone(&self, i: usize) -> Option<(usize, usize)> {
         let shapes = [
             (&[4, 3, 3][..], &["0", "1300", "1800"][..]),
@@ -399,27 +434,38 @@ impl Reading {
                         .iter()
                         .enumerate()
                         .all(|(k, &size)| self.groups[first + k].digits.len() == size)
-                    && (first..last).all(|k| self.join(k) == Some(Join::Space));
+                    && [Join::Space, Join::Hyphen]
+                        .iter()
+                        .any(|&join| (first..last).all(|k| self.join(k) == Some(join)));
                 fits.then_some((first, last))
             })
         })
     }
 
-    /// `found` as byte spans, each widened so it cuts no date, comma-grouped amount,
-    /// phone number or decimals: one taken in makes the span NUMBER. A comma run
-    /// whose first group joins the digits before it belongs to them, not an amount.
+    /// `found` as byte spans, each widened so it cuts no date, time, BSB, comma-grouped
+    /// amount, phone number or decimals: one taken in makes the span NUMBER. A comma
+    /// run is an amount only where a field starts, joined to no digits before it.
     fn widen(&self, found: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
-        let dates = self.runs(&[Join::Hyphen]);
+        let hyphens = self.runs(&[Join::Hyphen]);
+        let slashes = self.runs(&[Join::Slash]);
+        let colons = self.runs(&[Join::Colon]);
         let amounts = self.runs(&[Join::Comma]);
+        let sizes = |(first, last): (usize, usize)| -> Vec<usize> {
+            self.groups[first..=last].iter().map(|g| g.digits.len()).collect()
+        };
         let whole = |i: usize| {
-            let (first, last) = dates[i];
-            let date = (last == first + 2 && is_date(&self.groups[first..=last])).then_some((first, last));
+            let date = [hyphens[i], slashes[i]]
+                .into_iter()
+                .find(|&(first, last)| is_date(&self.groups[first..=last]));
+            let bsb = (sizes(hyphens[i]) == [3, 3]).then_some(hyphens[i]);
+            let time = matches!(sizes(colons[i]).as_slice(), [1 | 2, 2] | [1 | 2, 2, 2]).then_some(colons[i]);
             let (first, last) = amounts[i];
             let amount = last > first
                 && (first == 0 || self.join(first - 1).is_none())
+                && self.gaps[first].starts_field()
                 && (1..=3).contains(&self.groups[first].digits.len())
                 && self.groups[first + 1..=last].iter().all(|g| g.digits.len() == 3);
-            [date, amount.then_some((first, last)), self.phone(i)]
+            [date, bsb, time, amount.then_some((first, last)), self.phone(i)]
                 .into_iter()
                 .flatten()
                 .reduce(|x, y| (x.0.min(y.0), x.1.max(y.1)))
@@ -453,8 +499,11 @@ fn embeds_identifier(digits: &str) -> Result<bool> {
 }
 
 /// The identifiers the hook reads in `text` as byte spans with their kind; README.md
-/// 'How the hook reads numbers' states the rule. `held` are the `HOOK_` placeholders
-/// already in the text, sorted: read as `Other`, never as a label.
+/// 'How the hook reads numbers' states the rule. The text is read twice: once with
+/// every real reference and escape decoded, once with a `\u` escape written
+/// wholly in decimal digits (`\u1234`) read as the digits it shows, so
+/// decoding never hides an identifier. `held` are the `HOOK_` placeholders already in the
+/// text, sorted: read as `Other`, never as a label.
 pub fn identifiers(text: &str, held: &[(usize, usize)]) -> Result<Vec<(usize, usize, &'static str)>> {
     let mut label_text = Cow::Borrowed(text);
     if !held.is_empty() {
@@ -464,18 +513,23 @@ pub fn identifiers(text: &str, held: &[(usize, usize)]) -> Result<Vec<(usize, us
         }
         label_text = Cow::Owned(String::from_utf8(bytes).expect("whole ASCII placeholders were blanked"));
     }
-    let reading = Reading::new(text, held);
-    let found = reading.windows(&label_text)?;
-    Ok(reading.widen(found))
+    let mut spans = Vec::new();
+    for decimal in [true, false] {
+        let reading = Reading::new(text, held, decimal);
+        let found = reading.windows(&label_text)?;
+        spans.extend(reading.widen(found));
+    }
+    Ok(spans)
 }
 
-/// Whether 3 hyphen-joined groups are a valid `yyyy-mm-dd` or `dd-mm-yyyy` date.
+/// Whether 3 groups are a valid `yyyy-mm-dd`, `dd-mm-yyyy` or `dd-mm-yy` date.
 fn is_date(groups: &[Group]) -> bool {
     let value = |k: usize| groups[k].digits.parse::<u32>().unwrap_or(0);
     let lengths: Vec<usize> = groups.iter().map(|g| g.digits.len()).collect();
     match lengths.as_slice() {
         [4, 2, 2] => entities::date_valid(value(0), value(1), value(2)),
         [1 | 2, 1 | 2, 4] => entities::date_valid(value(2), value(1), value(0)),
+        [1 | 2, 1 | 2, 2] => entities::date_valid(2000 + value(2), value(1), value(0)),
         _ => false,
     }
 }

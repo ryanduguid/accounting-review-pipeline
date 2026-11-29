@@ -231,10 +231,14 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
   `HOOK_<generation>_TFN_01`, `HOOK_<generation>_ABN_01` and so on, where the
   generation is 8 hex digits chosen when the map is created, and other numbers
   it masks with `HOOK_<generation>_NUMBER_01`. The next section gives the rule.
-  It refuses a result over 4 MiB (exit 1, nothing written). On a result just
-  under 4 MiB the release build took 2.3 to 5.1 s for `post-tool` and 0.4 to
-  1.7 s for `pre-tool`, by shape of text; a result over the limit is refused in
-  0.01 s.
+  It refuses a result over 4 MiB (exit 1, nothing written). Time grows linearly
+  with the result and the map. On 12 shapes of result just under 4 MiB the
+  release build took 2.0 to 8.6 s for `post-tool` and 0.1 to 4.2 s for
+  `pre-tool`; the slowest were a valid TFN on every line (8.6 s and 4.2 s, with
+  a 57 MiB map) and labelled 8-digit numbers (5.3 s and 3.7 s). Each call also
+  reads and rewrites the whole map, so a later call on a large map takes longer;
+  set a host's hook timeout well above these. A result over the limit is refused
+  in 0.01 s.
 - `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder,
   including one glued to other text (`CHOOK_..._TFN_01`). If any placeholder has
   no entry it writes nothing, names the placeholders and exits 2 with 're-read
@@ -242,14 +246,21 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
   generation, so it refuses rather than restoring the identifier a new map
   numbered the same. `redact`'s own placeholders, such as `TFN_01`, pass through
   untouched and are never restored, and so does a `HOOK_` placeholder already in
-  the text.
+  the text. Beside a number, `post-tool` leaves `TFN_01` whole when 8 or more
+  digits follow it and its digits complete no checked identifier
+  (`TFN_01 123456782` gives `TFN_01 HOOK_..._TFN_01`); otherwise its digits go
+  into the placeholder (`TFN_12 345 678` gives `TFN_HOOK_..._NUMBER_01`).
+- Until the first `post-tool` makes the map, `pre-tool` reads it as empty: tool
+  arguments with no placeholder pass unchanged and one with a placeholder is
+  refused (exit 2). Nothing is created.
 - `post-tool` then `pre-tool` gives back the input byte for byte: the hook
   changes no character outside a placeholder and keeps CRLF line endings, with
   one exception: a number in an identifier's printed form (digits, spaces and
   hyphens) is keyed on its digits, so all its spellings share one placeholder and
   come back as the first spelling seen. Anything else masked is keyed on its exact text.
 - The session map holds each identifier in clear. It must be a regular file with
-  one link that git ignores inside a work tree; evatt checks the file it opened and
+  one link that git ignores inside a work tree. evatt asks git before it makes the
+  map's folder, so a refused path leaves nothing behind; it checks the file it opened and
   refuses a symlink, a hard link, a directory, a tracked file and, on Unix, any
   mode but owner-only (it writes `0600`). Windows keeps the folder's access
   control; evatt does not check it. `--out` may not name the map. A map is refused
@@ -268,19 +279,27 @@ the identifier-sized window, never a whole row. Restore is exact, so masking a
 number that is not an identifier costs only the model's view of it; missing an
 identifier leaks a client's number.
 
-1. The hook reads the text once. A JSON escape (`\n`, `\r`, `\t`, `\"`,
-   `\uXXXX`, behind any number of backslashes) and a character reference
-   (`&nbsp;`, `&#160;`, `&#xA0;`, `&#49;`) count as the characters they stand
-   for; every space-like character (space, no-break, figure, thin, narrow
-   no-break and ideographic spaces) as a space; zero-width characters and soft
-   hyphens as nothing; and every script's decimal digits, full-width included,
-   as ASCII digits. A placeholder covers the original bytes.
+1. The hook reads the text twice. A real JSON escape (`\n`, `\r`, `\t`, `\"`, or
+   `\u` and 4 hex digits, behind any number of backslashes) and a real character
+   reference (`&#160;` or `&#xA0;` naming a character, or a name of letters with
+   at most 2 digits after them, `&nbsp;`, `&frac12;`) count as the characters
+   they stand for; a tag's name is its letters (`<td`), so digits after them are
+   read as digits; every space-like character (space, no-break, figure, thin,
+   narrow no-break and ideographic spaces) counts as a space; zero-width
+   characters and soft hyphens as nothing; and every script's decimal digits,
+   full-width included, as ASCII digits. The second reading takes a `\u` escape
+   written wholly in decimal digits (`\u1234`) as the digits it shows. So decoding
+   never hides the digits it follows or precedes: `C:\clients\u123456782\notes.txt`,
+   `Smith&123456782;450` and `<jane123456782@example.com>` all mask, and so do
+   digits in a tag's attributes. A numeric reference ends in `;`, so its own
+   digits never join a neighbour's. Each window either reading finds is masked;
+   a placeholder covers the original bytes.
 2. 2 digit groups join only across exactly one separator: a space-like
    character, a tab, a hyphen or dash, a comma or a point, or one line break with
    only spaces, tabs and at most one hyphen around it (a wrap). Anything else
-   separates them: 2 or more spaces, a pipe, a quote, a slash, a letter, a `HOOK_`
-   placeholder. Markup between groups joins them only when one space is all that
-   is left (`</span> <span>`).
+   separates them: 2 or more spaces, a pipe, a quote, a slash, a colon, a letter or a `HOOK_`
+   placeholder. Markup between groups joins them only when one
+   space is all that is left (`</span> <span>`).
 3. A window of groups is masked when its digits pass the check of a kind it is
    written as:
 
@@ -305,35 +324,51 @@ identifier leaks a client's number.
      check for 8);
    - a number wrapped across a line break where a full stop after it reads as a
      list marker (`123 456` then `782.`).
-4. Nothing is cut. Decimals after a masked group go with it (`123456782.15`). A
-   `yyyy-mm-dd` or `dd-mm-yyyy` date, a comma-grouped amount or a phone number
-   (`0412 345 678`, `1300 123 456`, `61 412 345 678`, groups joined by single
-   spaces) that a mask would cut is masked whole with it as NUMBER, so
-   `Ph 0412 345 678 912-751-830` becomes one placeholder and
-   `Client,12,345,123 456 782` masks from `12,345`. A comma run reads as an amount
-   only when its first group joins no digits before it: in
-   `Jane,123 456 782,450.00` the comma after `782` is a field delimiter, so the
-   TFN alone is masked and `450.00` stays in clear. Overlapping masks merge into
-   one placeholder.
+4. A mask cuts no date, time, BSB, amount, phone number or decimals, apart
+   from the 3 cuts below. Decimals after a masked group go with it (`123456782.15`). A date
+   (`yyyy-mm-dd`, `dd-mm-yyyy`, `dd/mm/yy`, `d/m/yyyy`), a time (`17:10`,
+   `17:10:05`), a BSB (`220-123`), a comma-grouped amount or a phone number
+   (`0412 345 678`, `0412-345-678`, `1300 123 456`, `61 412 345 678`) that a mask
+   would cut is masked whole with it as NUMBER, so `Ph 0412 345 678 912-751-830`
+   becomes one placeholder and `Client,12,345,123 456 782` masks from `12,345`. A
+   comma run reads as an amount only where a field starts (the start of the text,
+   or a space-like character, tab, line break, comma, quote, pipe or markup
+   before it) and its first group joins no digits before it: in
+   `Jane,30/06/26,123 456 782,450.00` the date and `450.00` stay in clear and the
+   TFN alone is masked. Overlapping masks merge into one placeholder.
 
 Over-masking, measured on the release build with 1,500 generated lines a shape
 (600 a table shape), each line restored exactly:
 
-- none masked: whole-dollar and cents tables of 2 to 12 columns (tab, 1, 2 or 4
-  spaces, comma, pipe or quoted CSV), random 8-digit numbers, 16 digits in 4
-  spaced groups, invoice numbers, ISO timestamps, decimal fractions and
-  `04xx xxx xxx` mobiles;
+- none masked: whole-dollar tables of 2 to 12 columns of 4 to 6 digit cells
+  (tab, 1 or 2 spaces, comma or pipe), cents tables of 2 to 12 columns of
+  amounts under 1,000,000 (tab, 1 space or comma), quoted CSV of grouped
+  amounts, random 8-digit numbers, 16 digits in 4 spaced groups, invoice
+  numbers, ISO timestamps, decimal fractions and `04xx xxx xxx` mobiles;
 - a number of identifier size or longer masks when a window in it passes a check:
-  18.1% of random 9-digit numbers, 15.9% of whole numbers under 1e9, 20.5% of
-  amounts with cents up to 10 digits, 15.8% of BSB and account number pairs
-  (the account number), 20.7% of `+61 4xx xxx xxx` mobiles (the whole number),
-  17.1% of 10-digit epoch seconds, 52.5% of 12 to 18 digit bank transaction
-  ids, 70.7% of 20-digit numbers and 96.9% of 39-digit numbers.
+  17.9% of random 9-digit numbers, 16.3% of whole numbers under 1e9, 4.3% of
+  amounts with cents of 1 to 10 digits (about 1 in 5 of those with 9 or 10),
+  5.2% of BSB and 6 to 9 digit account number pairs, 20.7% of
+  `+61 4xx xxx xxx` mobiles (the whole number), 17.5% of 10-digit epoch seconds,
+  48.1% of 12 to 18 digit bank transaction ids, 72.8% of 20-digit numbers and
+  95.9% of 39-digit numbers;
+- groups that join into an identifier's grouping mask when they pass its check:
+  58% of rows of six 3-digit cells on tabs or single spaces
+  (`Qty 760 562 136 825 756 777`), and 18.3% of 3 spaced groups after a short
+  date and a comma (`11/12/16,951 736 159`), the date left whole.
 
-One cut remains: in `Units 310 311 267,365.39` the hook masks `310 311 267`
-and leaves `,365.39`, because a comma after a spaced group reads as a field
-delimiter. If the text meant 2 counts and the amount `267,365.39`, the model
-sees the amount cut; 18.0% of lines of that shape were.
+Measured with 300 rows a shape beside 3 spaced groups (79,200 rows, 264
+shapes), 3 cuts remain in 19 shapes. None leaves a digit of the identifier
+in clear, and every row restores exactly:
+
+- a comma after a spaced group reads as a field delimiter, so in
+  `Units 310 311 267,365.39` the hook masks `310 311 267` and leaves `,365.39`
+  (17.3% of lines of that shape; 0.3% of comma amounts after 3 groups);
+- a chance 2 3 3 3 window that starts on digits glued to letters masks them
+  and leaves the letters: `FY54 370 971 028` gives `FY` and a placeholder
+  (1.3% to 2.0% of `FY26` labels before 3 groups on a space or tab);
+- the `+` of a `+61` number stays outside the placeholder that masks the
+  number whole (16% to 45% of rows with such a mobile beside 3 groups).
 
 What reaches the model in clear, each pinned by a test input that must come back
 unchanged:
@@ -347,11 +382,24 @@ unchanged:
   or a comma outside the comma form (`| 123 | 456 | 782 |`,
   `client 123  456  782`, `Client,123456,782,450.00`);
 - an identifier in a grouping the table does not list, outside a quoted, markup
-  or table cell (`Jane,1234 56782,450.00`);
+  or table cell (`Jane,1234 56782,450.00`); a tab-separated field is not such a
+  cell (`Jane<TAB>1234 56782<TAB>450.00`);
+- an identifier grouped by a separator rule 2 does not join, even beside a label:
+  a slash, underscore or colon (`Tax file number: 123/456/782`), URL encoding
+  (`123+456+782`, `51%20824%20753%20556`), `&ndash;`, `&numsp;` or `&shy;`, or
+  U+200E or U+2063 between the groups; and a wrap behind a quote mark
+  (`> TFN is 123 456` then `> 782`);
 - a TFN or ABN inside a longer number printed in groups, where the window starts
   inside a group (`EFT code 5510 0946 1697 9040 21`), and an ACN or Medicare
-  number inside any longer digit run;
-- digits straight after a decimal point (`0.123456782`);
+  number inside any longer digit run, including a Medicare number with its
+  reference number as 11 digits or 4 5 2 (`21234567011`, `2123 45670 11`);
+- digits straight after a decimal point (`0.123456782`), a file name after a
+  year and a point included (`report.2026.123456782.csv`);
+- digits a real escape or reference holds never join the digits after it: in
+  `\u00a1` then `23456782` the `1` belongs to the escape; and a number read
+  only by mixing the 2 readings, as when its first 4 digits are a `\u` escape
+  and its separators are escapes in decimal digits too
+  (`\u2123\u200745670\u20071`);
 - digits glued to the end of a `HOOK_` placeholder already in the text, which
   read as its number (`HOOK_12345678_TFN_01123 456 782`);
 - an identifier a tool re-encodes after `pre-tool` restored it, for example when

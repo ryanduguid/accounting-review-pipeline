@@ -198,18 +198,19 @@ fn parse_entry(entry: &Json, generation: &str) -> Result<SessionEntry> {
 /// Opens the session map and locks it until the file is dropped: exclusively to
 /// assign placeholders, shared to read them. Parallel tool calls therefore never
 /// hand one placeholder to 2 identifiers or lose an entry between load and save.
-pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionMap)> {
+/// A map not yet made reads as empty when `create` is false, with no file to lock.
+pub fn open_session_map(path: &Path, create: bool) -> Result<(Option<fs::File>, SessionMap)> {
     let exists = fs::symlink_metadata(path).is_ok();
-    if !exists && create {
-        // git is asked from the map's folder, so the folder comes first.
+    // git is asked before the folder is made, so a refused path leaves nothing.
+    files::ignored(path, "the hook session map")?;
+    if !exists && !create {
+        return Ok((None, SessionMap::default()));
+    }
+    if !exists {
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
         files::mkdir(parent.unwrap_or(Path::new(".")))?;
     }
-    files::ignored(path, "the hook session map")?;
     let io = |e: std::io::Error| oserror::file_error(&e, &files::text(path));
-    if !exists && !create {
-        return Err(format!("session map does not exist: {}", files::text(path)));
-    }
     let mut options = OpenOptions::new();
     options.read(true).write(create).create(create);
     #[cfg(unix)]
@@ -229,9 +230,9 @@ pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionM
     let mut text = String::new();
     file.read_to_string(&mut text).map_err(io)?;
     if text.is_empty() {
-        return Ok((file, SessionMap::default()));
+        return Ok((Some(file), SessionMap::default()));
     }
-    Ok((file, parse_session_map(&text)?))
+    Ok((Some(file), parse_session_map(&text)?))
 }
 
 /// Accepts only the hook's own encoding of a map with no repeated placeholder or
@@ -317,10 +318,12 @@ pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
             _ => merged.push(span),
         }
     }
+    let ordinals = redact_placeholders(text)?;
     let mut assigner = Assigner::new(map);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
     for (start, end, kind) in merged {
+        let (start, kind) = after_redact_placeholder(text, (start, end, kind), &ordinals)?;
         let value = &text[start..end];
         let digits = patterns::digits(value);
         let kind = match kind {
@@ -348,15 +351,21 @@ fn outside<'k>(
 ) -> Vec<(usize, usize, &'k str)> {
     let mut kept = Vec::new();
     for (start, end, kind) in spans {
-        let mut pieces = vec![(start, end)];
-        for &(s, e) in held.iter().filter(|&&(s, e)| s < end && start < e) {
-            pieces = pieces
-                .into_iter()
-                .flat_map(|(a, b)| [(a, b.min(s)), (a.max(e), b)])
-                .filter(|(a, b)| a < b)
-                .collect();
-        }
-        for (a, b) in pieces {
+        // `held` is sorted and never overlaps, so its ends are sorted too: a binary
+        // search finds the first placeholder the span meets, keeping a call linear.
+        let mut from = start;
+        let first = held.partition_point(|&(_, e)| e <= start);
+        let mut pieces: Vec<(usize, usize)> = held[first..]
+            .iter()
+            .take_while(|&&(s, _)| s < end)
+            .map(|&(s, e)| {
+                let piece = (from, s);
+                from = from.max(e);
+                piece
+            })
+            .collect();
+        pieces.push((from, end));
+        for (a, b) in pieces.into_iter().filter(|(a, b)| a < b) {
             let digit = |(_, c): &(usize, char)| pytext::is_digit(*c as u32);
             let piece = &text[a..b];
             if let (Some((first, _)), Some((last, c))) =
@@ -367,6 +376,47 @@ fn outside<'k>(
         }
     }
     kept
+}
+
+/// The byte ranges of `redact`'s own placeholders (`TFN_01`) in `text`, sorted:
+/// those with an ordinal of 2 or 3 digits, as `redact` numbers its first 999.
+fn redact_placeholders(text: &str) -> Result<Vec<(usize, usize)>> {
+    let mut found = Vec::new();
+    for item in patterns::pattern("PLACEHOLDER").find_iter(text) {
+        let m = item.map_err(patterns::runtime)?;
+        if m.as_str()
+            .rsplit_once('_')
+            .is_some_and(|(_, ordinal)| ordinal.len() <= 3)
+        {
+            found.push((m.start(), m.end()));
+        }
+    }
+    Ok(found)
+}
+
+/// Where a masked span starts and its kind, once a `redact` placeholder it starts
+/// inside is left whole: the span starts after the placeholder when 8 or more
+/// digits follow it and the placeholder's digits complete no checked identifier.
+fn after_redact_placeholder<'k>(
+    text: &str,
+    (start, end, kind): (usize, usize, &'k str),
+    ordinals: &[(usize, usize)],
+) -> Result<(usize, &'k str)> {
+    let Some(&(s, e)) = ordinals.get(ordinals.partition_point(|&(_, e)| e <= start)) else {
+        return Ok((start, kind));
+    };
+    let rest = &text[e.min(end)..end];
+    if s < start
+        && patterns::digits(rest).len() >= 8
+        && redact::checked_kind(&patterns::digits(&text[start..end]))?.is_none()
+    {
+        let first = rest
+            .char_indices()
+            .find(|&(_, c)| pytext::is_digit(c as u32))
+            .map_or(0, |(at, _)| at);
+        return Ok((e + first, ""));
+    }
+    Ok((start, kind))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -451,8 +501,8 @@ fn dispatch_hook(
             if let Some(hook) = tests::BEFORE_SAVE.take() {
                 hook(session_path);
             }
-            if map.entries.len() > known {
-                write_session_map(&mut file, &map, session_path)?;
+            if let Some(file) = file.as_mut().filter(|_| map.entries.len() > known) {
+                write_session_map(file, &map, session_path)?;
             }
             write_output(output_path, &masked, ending, stdout)?;
             Ok(0)

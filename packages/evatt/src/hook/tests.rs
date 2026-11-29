@@ -128,6 +128,23 @@ fn redact_placeholders_pass_through_and_are_never_restored() {
         restore_tool_arguments(&tag("TFN_01 and HOOK_TFN_01"), &map).unwrap(),
         RestoreOutcome::Restored("TFN_01 and 123456782".into())
     );
+    // Round 5 N5: beside a number, too, unless its digits complete an identifier
+    // or the number is too short to stand alone.
+    for (input, want) in [
+        ("TFN_01 123456782", "TFN_01 HOOK_TFN_01"),
+        ("TFN_01 12345678 x", "TFN_01 HOOK_NUMBER_01 x"),
+        ("ABN_51 824 753 556", "ABN_HOOK_ABN_01"),
+        ("TFN_12 345 678", "TFN_HOOK_NUMBER_01"),
+        ("TFN_123456782", "TFN_HOOK_TFN_01"),
+    ] {
+        let mut map = test_map();
+        let masked = mask_tool_result(input, &mut map).unwrap();
+        assert_eq!(masked, tag(want), "{input}");
+        assert_eq!(
+            restore_tool_arguments(&masked, &map).unwrap(),
+            RestoreOutcome::Restored(input.into())
+        );
+    }
 }
 
 #[test]
@@ -167,8 +184,10 @@ fn vec_args(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
+/// Round 5 N2: before the first `post-tool`, `pre-tool` reads the missing map as
+/// empty: text with no placeholder passes, a placeholder is refused, nothing is made.
 #[test]
-fn hook_file_io_round_trip_and_missing_session_error() {
+fn hook_file_io_round_trip_and_missing_session_map() {
     let tmp = ignored_repo();
     let session = tmp.path().join("session.json");
     let input = tmp.path().join("in.json");
@@ -176,18 +195,18 @@ fn hook_file_io_round_trip_and_missing_session_error() {
     let restored_path = tmp.path().join("restored.json");
     fs::write(&input, "ACN 004 085 616\n").unwrap();
 
-    let mut err = Vec::new();
-    let code = run_hook_io(
-        "pre-tool",
-        &session,
-        None,
-        None,
-        "HOOK_ACN_01".as_bytes(),
-        &mut Vec::new(),
-        &mut err,
-    );
-    assert_eq!(code, 1);
-    assert!(String::from_utf8(err).unwrap().contains("does not exist"));
+    for (args, code, written) in [
+        ("HOOK_0000000A_ACN_01", 2, ""),
+        (r#"{"path":"notes.txt"}"#, 0, r#"{"path":"notes.txt"}"#),
+    ] {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_hook_io("pre-tool", &session, None, None, args.as_bytes(), &mut out, &mut err),
+            code
+        );
+        assert_eq!(String::from_utf8(out).unwrap(), written);
+        assert!(!session.exists());
+    }
 
     let mask_args = vec_args(&[
         "hook",
@@ -765,6 +784,28 @@ const ADVERSARIAL: &[(&str, &str, &[&str])] = &[
         "Tom &amp; Co &quot;123 456 782&quot; &ensp;&#; & y;",
         &[T],
     ),
+    // Round 5 M1: a tag, reference or escape never hides the digits it holds or
+    // the digits after it, attributes included.
+    (
+        "address in angle brackets",
+        "Jane Citizen <jane123456782@example.com>",
+        &[T],
+    ),
+    ("abn address in angle brackets", "Jane <j51824753556@example.com>", &[A]),
+    ("path in angle brackets", "<clients/123456782/notes.txt>", &[T]),
+    ("tag-like name", "<x123456782>", &[T]),
+    ("labelled tag-like name", "TFN <x123456782>", &[T]),
+    ("medicare in a tag-like name", "see <ref2123456701> card", &[M]),
+    ("groups in a tag-like name", "<b123 456 782>", &[T]),
+    ("generic type", "Vec<u123456782>", &[T]),
+    ("comparison", "if a<b123456782 then", &[T]),
+    ("attribute", r#"<td data-id="123456782">x</td>"#, &[T]),
+    ("reference-like digits", "Smith&123456782;450", &[T]),
+    ("reference-like word", "x&123456782;y", &[T]),
+    ("reference-like name", "&t123456782;", &[T]),
+    ("escape-like path", r"C:\clients\u123456782\notes.txt", &[T]),
+    ("escape-like abn path", r"D:\users\u51824753556.pdf", &[A]),
+    ("escape-like digits", r"\u123456782", &[T]),
 ];
 
 /// Inputs the hook must leave unchanged: numbers it must not join, and each
@@ -792,6 +833,23 @@ const CLEAR: &[&str] = &[
     "Jane,1234 56782,450.00",
     "EFT code 5510 0946 1697 9040 21",
     "HOOK_12345678_TFN_01123 456 782",
+    // Round 5 N4: groupings and encodings rule 2 does not join, and digits after
+    // a point in a file name.
+    "Tax file number: 123/456/782",
+    "report.2026.123456782.csv",
+    "card 21234567011",
+    "card 2123 45670 11",
+    "Jane\t1234 56782\t450.00",
+    "> TFN is 123 456\n> 782",
+    "id 123+456+782",
+    "id 51%20824%20753%20556",
+    "id 123&ndash;456&ndash;782",
+    "id 123&numsp;456&numsp;782",
+    "id 123&shy;456&shy;782",
+    "id 123\u{200e}456\u{200e}782",
+    "id 123\u{2063}456\u{2063}782",
+    r"id \u00a123456782",
+    r"id \u2123\u200745670\u20071",
 ];
 
 #[test]
@@ -838,6 +896,15 @@ fn a_placeholder_never_cuts_an_amount_a_date_or_decimals() {
         ("ids 123 456 782 004 end", "ids HOOK_NUMBER_01 end"),
         ("seen 30-06-2026 12344 1 x", "seen HOOK_NUMBER_01 x"),
         ("dated 2026-06-12 000 000 041 x", "dated HOOK_NUMBER_01 x"),
+        // Round 5 S1: a comma run is an amount only where a field starts, and a
+        // short date, a time, a BSB and a hyphenated phone are read whole.
+        ("Jane,30/06/26,123 456 782,450.00", "Jane,30/06/26,HOOK_TFN_01,450.00"),
+        ("17:10,123 456 782", "17:10,HOOK_TFN_01"),
+        ("FY81,123 456 782", "FY81,HOOK_TFN_01"),
+        ("on 30/06/51 824 753 556", "on HOOK_NUMBER_01"),
+        ("at 17:51 824 753 556", "at HOOK_NUMBER_01"),
+        ("220-123 456 782 x", "HOOK_NUMBER_01 x"),
+        ("0412-123-456 782", "HOOK_NUMBER_01"),
     ] {
         assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), tag(want), "{input}");
     }
@@ -1059,14 +1126,78 @@ fn post_tool_refuses_a_result_over_the_size_limit() {
     assert!(String::from_utf8(err).unwrap().contains("withhold it"));
 }
 
+/// Round 5 N1: git is asked before the map's folder is made, so a refused path
+/// leaves no folder behind: not ignored, inside `.git` or outside any work tree.
 #[test]
-fn post_tool_creates_a_new_map_folder_before_asking_git() {
+fn post_tool_asks_git_before_making_the_map_folder() {
     let tmp = ignored_repo();
     let session = tmp.path().join("dir-session").join("s.json");
     assert_eq!(
         post_tool(&session, "TFN 123456782"),
         tag_in(&session, "TFN HOOK_TFN_01")
     );
+    let outside = TempDir::new().unwrap();
+    for (made, session) in [
+        (tmp.path().join("open"), tmp.path().join("open/deep/s.txt")),
+        (tmp.path().join(".git/evatt"), tmp.path().join(".git/evatt/s.json")),
+        (outside.path().join("new"), outside.path().join("new/deep/s.json")),
+    ] {
+        let mut err = Vec::new();
+        let code = run_hook_io(
+            "post-tool",
+            &session,
+            None,
+            None,
+            "TFN 123456782".as_bytes(),
+            &mut Vec::new(),
+            &mut err,
+        );
+        assert_eq!(code, 1, "{}", String::from_utf8_lossy(&err));
+        assert!(!made.exists(), "{}", made.display());
+    }
+}
+
+/// Round 5 S2: cutting placeholders out of spans takes time linear in both, so
+/// 200,000 of each take well under the bound (the old filter took seconds).
+#[test]
+fn cutting_placeholders_out_of_spans_is_linear() {
+    let line = "TFN: 123456782 HOOK_0000000A_TFN_01\n";
+    let text = line.repeat(200_000);
+    let held: Vec<(usize, usize)> = (0..200_000)
+        .map(|k| (k * line.len() + 15, k * line.len() + 35))
+        .collect();
+    let spans = (0..200_000)
+        .map(|k| (k * line.len() + 5, k * line.len() + 35, "number"))
+        .collect();
+    let started = std::time::Instant::now();
+    let kept = outside(&text, spans, &held);
+    assert!(started.elapsed().as_secs_f64() < 2.0, "{:?}", started.elapsed());
+    assert_eq!(kept.len(), 200_000);
+    assert_eq!(&text[kept[7].0..kept[7].1], "123456782");
+}
+
+/// Round 5 S2: on the release build, time grows linearly with a result of the
+/// shape the old placeholder filter took quadratic time on: 4 times the text
+/// takes under 6 times as long (the filter took 10.7 times), and a result just
+/// under the size limit is masked within 60 s on any machine CI runs on.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a release-build bound: cargo test --release")]
+fn post_tool_time_grows_linearly_up_to_the_limit() {
+    let tmp = ignored_repo();
+    let mut next = xorshift(4);
+    let mut took = Vec::new();
+    for (k, size) in [MAX_RESULT_BYTES / 4, MAX_RESULT_BYTES - 64].into_iter().enumerate() {
+        let mut text = String::new();
+        while text.len() < size {
+            let tfn = valid_identifier("tfn", &mut next);
+            text.push_str(&format!("TFN: {tfn} HOOK_0000000A_TFN_{:02}\n", 1 + next(99)));
+        }
+        let started = std::time::Instant::now();
+        post_tool(&tmp.path().join(format!("timed-{k}.json")), &text);
+        took.push(started.elapsed().as_secs_f64());
+        eprintln!("{} bytes in {:.2} s", text.len(), took[k]);
+    }
+    assert!(took[1] < 6.0 * took[0] && took[1] < 60.0, "{took:?}");
 }
 
 #[test]
@@ -1258,4 +1389,40 @@ fn generated_rows_mask_every_identifier_and_restore_exactly() {
         );
     }
     eprintln!("generated rows: {cases} cases, seed 73529");
+}
+
+/// Round 5 M1: a valid identifier in any spelling, wrapped in or prefixed with the
+/// start of a tag, a character reference or a JSON escape, in any combination, is
+/// masked whole and restores exactly. `EVATT_PROPERTY_CASES` sets the count.
+#[test]
+fn identifiers_behind_markup_references_and_escapes_are_masked() {
+    let cases: u64 = std::env::var("EVATT_PROPERTY_CASES").map_or(2000, |n| n.parse().unwrap());
+    let starts = [
+        "<", "</", "<x", "<ref", "&", "&#", "&#x", "&t", r"\u", r"\\u", r"\", "j", " ",
+    ];
+    let ends = [">", ";", "@example.com>", "/notes.txt>", r"\notes.txt", "", " x"];
+    let mut next = xorshift(1735);
+    let kinds = ["tfn", "abn", "acn", "medicare"];
+    for case in 0..cases {
+        let kind = kinds[(case % 4) as usize];
+        let digits = valid_identifier(kind, &mut next);
+        let spelled = spelling(kind, &digits, &mut next);
+        let start: String = (0..1 + next(3))
+            .map(|_| starts[next(starts.len() as u64) as usize])
+            .collect();
+        let end: String = (0..next(3)).map(|_| ends[next(ends.len() as u64) as usize]).collect();
+        let row = format!("{start}{spelled}{end}");
+        let mut map = test_map();
+        let masked = mask_tool_result(&row, &mut map).unwrap();
+        assert_eq!(
+            restore_tool_arguments(&masked, &map).unwrap(),
+            RestoreOutcome::Restored(row.clone()),
+            "case {case}: {row:?} -> {masked:?}"
+        );
+        let range = (start.len(), start.len() + spelled.len());
+        assert!(
+            inside(&covered(&row, &masked, &map), range),
+            "case {case}: {row:?} -> {masked:?}"
+        );
+    }
 }

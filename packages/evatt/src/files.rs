@@ -311,8 +311,10 @@ fn exit_code(status: std::process::ExitStatus) -> i64 {
 }
 
 fn git(subcommand: &[&str], target: &Path) -> Result<i64> {
-    let parent = target.parent().unwrap_or(target);
-    let name = target.file_name().unwrap_or(std::ffi::OsStr::new(""));
+    // Asked from the nearest folder that exists, so a path is checked before any
+    // folder on it is made.
+    let parent = target.ancestors().skip(1).find(|p| p.is_dir()).unwrap_or(target);
+    let name = target.strip_prefix(parent).unwrap_or(Path::new("")).as_os_str();
     let preface = || format!("cannot ask git about {} in {}: ", text(Path::new(name)), text(parent));
     let ending = "; put git on PATH and re-run once the repository is idle";
     let executable = git_executable().ok_or_else(|| format!("{}git is not on PATH{ending}", preface()))?;
