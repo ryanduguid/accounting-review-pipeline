@@ -80,7 +80,7 @@ fn js(value: &str) -> Json {
 fn text(value: &Json, label: &str) -> Result<String> {
     let error = || format!("Equity {label} must be non-empty text without control characters.");
     let raw = value.as_pystr().ok_or_else(error)?;
-    let value = raw.to_utf8().unwrap_or_else(|| raw.os_text());
+    let value = raw.redactable(&format!("Equity {label}"))?;
     if pytext::strip(&value).is_empty() || raw.0.iter().any(|&cp| cp < 32) {
         return Err(error());
     }
@@ -243,9 +243,8 @@ pub fn load_schedule(snapshot: &SourceSnapshot) -> Result<Json> {
         .map(|row| {
             let mut row = row.clone();
             for key in ["description", "evidence_reference"] {
-                if let Some(text) = row.at(key).as_pystr().and_then(PyStr::to_utf8) {
-                    row.set(key, js(&crate::redact::credentials(&text)));
-                }
+                let text = string(row.at(key));
+                row.set(key, js(&crate::redact::credentials(&text)));
             }
             row
         })
@@ -799,6 +798,17 @@ mod tests {
             concat!("https://files:Wombat77", "plum@docs.example/m1")
         );
         crate::redact::begin();
+        // Half an emoji (`\ud83d` in JSON) has no UTF-8 form, so the text
+        // holding it could not pass the redactor: the file is refused.
+        let cut = raw.replace("PIN: 4821", "PIN: 4821 \\ud83d");
+        let cut = load_schedule(&SourceSnapshot::new(
+            std::path::Path::new("equity.json"),
+            cut.into_bytes(),
+        ));
+        assert_eq!(
+            cut.unwrap_err(),
+            "Equity description contains a control or formatting character."
+        );
         let document = load_schedule(&SourceSnapshot::new(
             std::path::Path::new("equity.json"),
             raw.into_bytes(),

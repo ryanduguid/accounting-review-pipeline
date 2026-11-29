@@ -291,7 +291,8 @@ fn value_scans_stay_linear_on_hostile_lines() {
         "pass:\u{2009}a pass\u{3000}: a ",
         "PIN is a PIN \u{2212} a ",
         "pass: a) ",
-        "password=\\n",
+        "password=\\\n",
+        "password: |\n",
         "Authorization: Bearer\n",
     ] {
         let (small, large) = (scan_cost(unit, 16 << 10), scan_cost(unit, 128 << 10));
@@ -300,4 +301,28 @@ fn value_scans_stay_linear_on_hostile_lines() {
             "{unit:?}: {small} then {large}"
         );
     }
+}
+
+/// A value followed by a long run of closing brackets is trimmed in one pass:
+/// a rescan of the value for each bracket cut takes minutes at 4 MiB, and one
+/// pass a fraction of a second in a release build.
+#[test]
+fn trimming_a_run_of_closing_brackets_stays_linear() {
+    let text = format!("password: Hun{}{}", "ter22abc", ")".repeat(4 << 20));
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(credentials(&text)).unwrap());
+    let replaced = wait
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("trimming 4 MiB of closing brackets took over a minute");
+    let kept = replaced.trim_end_matches(')');
+    assert_eq!(kept, "password: [REDACTED credential 1]");
+    assert_eq!(replaced.len() - kept.len(), 4 << 20);
+}
+
+/// A quoted value after a `pass` inside a digit-free unquoted value is still
+/// read: the memo of digit-free values skips unquoted values only.
+#[test]
+fn a_quoted_value_inside_a_digit_free_value_is_read() {
+    let replaced = credentials(concat!("pass: a pass: \"b x=Hun", "ter22\""));
+    assert!(!replaced.contains("ter22"), "{replaced}");
 }

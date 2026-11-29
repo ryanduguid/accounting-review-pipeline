@@ -39,6 +39,14 @@ impl PyStr {
         self.0.iter().map(|&cp| char::from_u32(cp)).collect()
     }
 
+    /// The text, or a refusal naming `what` when it holds a lone surrogate
+    /// (half of an emoji cut at a UTF-16 boundary): such text has no UTF-8
+    /// form, so it could not pass the credential redactor.
+    pub fn redactable(&self, what: &str) -> Result<String, String> {
+        self.to_utf8()
+            .ok_or_else(|| format!("{what} contains a control or formatting character."))
+    }
+
     pub fn is(&self, text: &str) -> bool {
         self.0.iter().copied().eq(text.chars().map(|ch| ch as u32))
     }

@@ -204,7 +204,7 @@ fn opening(source: &SourceSnapshot, identity: &Json, start: Date) -> Result<(Vec
                 LoadError::Invalid => diagnostic.unwrap(),
                 LoadError::DuplicateKey(key) => format!(
                     "JSON member {} appears more than once.",
-                    pytext::repr_code_points(&key.0)
+                    pytext::repr_os(&crate::redact::credentials(&key.os_text()))
                 ),
                 LoadError::Crash(reason) => reason,
             }

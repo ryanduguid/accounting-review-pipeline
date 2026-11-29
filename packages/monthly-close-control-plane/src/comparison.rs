@@ -7,7 +7,7 @@ use crate::{
     Result, isodate,
     loader::{self, SourceSnapshot},
     pyjson::{self, Json, LoadError, PyStr},
-    pytext,
+    pypath, pytext,
     viewer::{self, VerifiedPack},
 };
 use std::{
@@ -202,8 +202,9 @@ fn responses(
         let message = match error {
             LoadError::Invalid => diagnostic.unwrap(),
             LoadError::DuplicateKey(key) => format!(
-                "close-review-pack.json: member {} appears more than once",
-                pytext::repr_code_points(&key.0)
+                "{}: member {} appears more than once",
+                pypath::text(&source.path),
+                pytext::repr_os(&crate::redact::credentials(&key.os_text()))
             ),
             LoadError::Crash(reason) => reason,
         };
@@ -256,24 +257,27 @@ fn responses(
         result.push(Json::Object(
             fields
                 .iter()
-                .map(|(name, value)| (name.clone(), redacted_response(name, value)))
-                .collect(),
+                .map(|(name, value)| Ok((name.clone(), redacted_response(name, value)?)))
+                .collect::<Result<_>>()?,
         ));
     }
     result.sort_by_key(|row| row.at("query_id").as_pystr().unwrap().clone());
     Ok((result, Some(source.sha256)))
 }
-/// A response's free text with its credential-shaped values replaced.
-fn redacted_response(name: &PyStr, value: &Json) -> Json {
-    let text = ["explanation", "evidence_reference", "reviewer"]
+/// A response's free text with its credential-shaped values replaced; text
+/// without a UTF-8 form is refused.
+fn redacted_response(name: &PyStr, value: &Json) -> Result<Json> {
+    if !["explanation", "evidence_reference", "reviewer"]
         .iter()
         .any(|key| name.is(key))
-        .then(|| value.as_pystr().and_then(PyStr::to_utf8))
-        .flatten();
-    text.map_or_else(
-        || value.clone(),
-        |text| Json::str(&crate::redact::credentials(&text)),
-    )
+    {
+        return Ok(value.clone());
+    }
+    let text = value
+        .as_pystr()
+        .expect("checked response field")
+        .redactable(&format!("Response {}", name.os_text()))?;
+    Ok(Json::str(&crate::redact::credentials(&text)))
 }
 pub fn compare_packs(config: &CompareConfig) -> Result<Json> {
     compare_with(
@@ -512,7 +516,7 @@ mod tests {
         let token = concat!("Zq7Lm2Xv9Rt4Kp8Wn3", "Hs6Jd1Fb5Gc0Ya");
         let value = Json::str(&format!("Bearer {token}"));
         let text = |name: &str| {
-            let read = redacted_response(&PyStr::from(name), &value);
+            let read = redacted_response(&PyStr::from(name), &value).unwrap();
             read.as_pystr().and_then(PyStr::to_utf8).unwrap()
         };
         crate::redact::begin();
@@ -520,5 +524,12 @@ mod tests {
             assert_eq!(text(name), "Bearer [REDACTED credential 1]", "{name}");
         }
         assert_eq!(text("query_id"), format!("Bearer {token}"));
+        // Half an emoji beside a credential has no UTF-8 form: refused.
+        let mut beside = PyStr::from(format!("token={token} ").as_str());
+        beside.0.push(0xD83D);
+        assert_eq!(
+            redacted_response(&PyStr::from("reviewer"), &Json::Str(beside)).unwrap_err(),
+            "Response reviewer contains a control or formatting character."
+        );
     }
 }
