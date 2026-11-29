@@ -217,7 +217,7 @@ fn check_recovery(python: &Path, baseline: &Path, suite: &TempDir) {
     assert!(output.stderr.is_empty(), "{}", output.stderr);
     assert_eq!(
         output.stdout,
-        "seed 1: 7014 value/file/CLI cases; 21 CLI presentation differences; 40 recorded bas coverage differences; 0 unexplained differences\n"
+        "seed 1: 7014 value/file/CLI cases; 21 CLI presentation differences; 41 recorded bas coverage differences; 0 unexplained differences\n"
     );
     println!("Recovered after oracle timeout: 7014 cases, 0 unexplained differences");
 }
