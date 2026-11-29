@@ -211,7 +211,13 @@ pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionM
     if text.is_empty() {
         return Ok((file, SessionMap::default()));
     }
-    let doc = pyjson::loads_plain(&text).map_err(|_| "session map is not valid JSON".to_owned())?;
+    Ok((file, parse_session_map(&text)?))
+}
+
+/// Accepts only the hook's own encoding of a map with no repeated placeholder or
+/// identifier, so a rewrite cut short cannot load as a different map.
+fn parse_session_map(text: &str) -> Result<SessionMap> {
+    let doc = pyjson::loads_plain(text).map_err(|_| "session map is not valid JSON".to_owned())?;
     if !matches!(doc.get("schema_version"), Some(Json::Int(n)) if n == &num_bigint::BigInt::from(1)) {
         return Err("session map schema_version must be 1".into());
     }
@@ -239,7 +245,7 @@ pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionM
     if encode(&map) != text {
         return Err("session map is not in the form the hook writes; delete it and re-read the sources".into());
     }
-    Ok((file, map))
+    Ok(map)
 }
 
 fn encode(map: &SessionMap) -> String {
