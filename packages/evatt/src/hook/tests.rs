@@ -782,6 +782,7 @@ const CLEAR: &[&str] = &[
     // No check and no label, so nothing says it is an identifier.
     "batch 12345678",
     "invoice 123456789",
+    "ref 1111111111 paid",
     // Residues: groups split by a field delimiter, 2 spaces or a comma out of
     // comma form; an unusual grouping outside a cell; a TFN inside a longer
     // number printed in groups; digits glued to a placeholder.
