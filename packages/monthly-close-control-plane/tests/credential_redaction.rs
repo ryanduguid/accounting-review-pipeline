@@ -125,7 +125,8 @@ fn texts(output: &Output, directories: &[&Path]) -> Vec<(String, String)> {
     found
 }
 
-/// Fails on any secret, or any 12-character prefix of one, in any output.
+/// Fails on any 12 characters in a row of any secret, in any output's text or
+/// file path.
 fn assert_no_secret(label: &str, output: &Output, directories: &[&Path]) {
     assert!(
         matches!(output.status.code(), Some(0 | 2)),
@@ -133,10 +134,13 @@ fn assert_no_secret(label: &str, output: &Output, directories: &[&Path]) {
     );
     for (source, text) in texts(output, directories) {
         for (index, secret) in SECRETS.iter().enumerate() {
-            assert!(
-                !text.contains(&secret[..12]),
-                "{label}: {source} holds planted credential {index}"
-            );
+            for start in 0..=secret.len() - 12 {
+                let part = &secret[start..start + 12];
+                assert!(
+                    !text.contains(part) && !source.contains(part),
+                    "{label}: {source} holds part of planted credential {index}"
+                );
+            }
         }
     }
 }
@@ -358,7 +362,7 @@ fn view_refuses_a_redaction_count_that_is_not_positive() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let file = pack.join("close-review-pack.json");
     let json = fs::read_to_string(&file).unwrap();
-    for bad in ["0", "\"3\""] {
+    for bad in ["0", "-1", "1.5", "\"3\""] {
         let start = json.find("\"redacted_credentials\": ").unwrap() + 24;
         let end = start + json[start..].find(|c: char| !c.is_ascii_digit()).unwrap();
         fs::write(&file, format!("{}{bad}{}", &json[..start], &json[end..])).unwrap();
