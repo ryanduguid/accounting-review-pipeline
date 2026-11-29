@@ -276,6 +276,14 @@ mod tests {
                 ),
                 "?sv=2026&[REDACTED credential]&se=1",
             ),
+        ] {
+            assert_eq!(redacted(text), (expected.to_owned(), 1), "{text}");
+        }
+    }
+
+    #[test]
+    fn keyed_secrets_url_passwords_and_provider_tokens_are_replaced() {
+        for (text, expected) in [
             (
                 concat!("Bearer: Zq7Lm2Xv", "9Rt4Kp8Wn3"),
                 "Bearer: [REDACTED credential]",
