@@ -695,6 +695,13 @@ fn parse_one_item(entry: &Json, index: usize, path: &str) -> Result<SelfReviewIt
         .map(|v| {
             let file = non_empty_str(v, &format!("items[{index}].requires_artefact"), path)?;
             crate::report::validate_evidence_file(&file)
+                .and_then(|()| {
+                    if file.contains('/') {
+                        Err("must name a file at the top of the pack directory.".into())
+                    } else {
+                        Ok(())
+                    }
+                })
                 .map_err(|e| format!("{path}: items[{index}].requires_artefact {e}"))?;
             Ok::<_, String>(file)
         })

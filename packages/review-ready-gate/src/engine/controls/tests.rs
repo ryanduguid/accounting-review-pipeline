@@ -146,6 +146,7 @@ fn self_review_loader_rejects_malformed_items_and_schedules() {
         r#""items": [{"name": "x", "answer": "yes", "covers": ["1A"]}]"#,
         r#""items": [{"name": "x", "answer": true, "covers": []}]"#,
         r#""items": [{"name": "x", "answer": true, "covers": ["1A"], "requires_artefact": "../bad.csv"}]"#,
+        r#""items": [{"name": "x", "answer": true, "covers": ["1A"], "requires_artefact": "sub/file.csv"}]"#,
         r#""schedules": ["unknown_schedule"]"#,
         r#""schedules": "not-a-list""#,
     ];
@@ -309,6 +310,15 @@ fn pack_evidence_controls_flag_unreferenced_damaged_and_schedule_required_files(
     )
     .unwrap();
     fs::write(dir.join("stray.txt"), b"unreferenced file").unwrap();
+    let matrix = fs::read_to_string(dir.join("tie_out_matrix.csv"))
+        .unwrap()
+        .replacen(",trial_balance.csv,", ",ledger_export.csv,", 1);
+    fs::write(dir.join("tie_out_matrix.csv"), matrix).unwrap();
+    fs::write(
+        dir.join("ledger_export.csv"),
+        b"cited by the tie-out matrix",
+    )
+    .unwrap();
     let note = dir.join("ack.json");
     fs::write(
         &note,
@@ -328,6 +338,7 @@ fn pack_evidence_controls_flag_unreferenced_damaged_and_schedule_required_files(
     assert!(has("DAMAGED_ARTEFACT", "zero_sheets.xlsx"));
     assert!(has("UNREFERENCED_EVIDENCE", "stray.txt"));
     assert!(!has("UNREFERENCED_EVIDENCE", "ack.json"));
+    assert!(!has("UNREFERENCED_EVIDENCE", "ledger_export.csv"));
 
     fs::write(dir.join("fixed_asset_register.csv"), b"id,name\n1,Ute\n").unwrap();
     fs::write(dir.join("loan_schedule.csv"), b"id,bal\n1,100.00\n").unwrap();
@@ -369,7 +380,12 @@ fn evidence_links_round_trip_through_render_and_detect_csv_or_md_tampering() {
 
     let verified = viewer::verify_pack(&output).unwrap();
     assert!(verified.summary.contains("| Evidence |"));
-    assert!(verified.summary.contains("| extra note.txt (file) |"));
+    let sha = &pack.findings.last().unwrap().evidence[0].sha256;
+    assert!(
+        verified
+            .summary
+            .contains(&format!("| extra note.txt (file, sha256 {sha}) |"))
+    );
     let csv = fs::read_to_string(output.join("findings.csv")).unwrap();
     assert!(csv.contains("evidence_file") && csv.contains("extra note.txt"));
     assert_eq!(report::evidence_markdown(&[]), "-");
@@ -387,11 +403,27 @@ fn evidence_links_round_trip_through_render_and_detect_csv_or_md_tampering() {
             .contains("evidence_file disagrees")
     );
 
+    let bad_sha = tmp.join("bad-sha");
+    report::write_review_pack(&pack, &bad_sha).unwrap();
+    let edited = fs::read_to_string(bad_sha.join("readiness-pack.json"))
+        .unwrap()
+        .replace(sha.as_str(), &"0".repeat(64));
+    fs::write(bad_sha.join("readiness-pack.json"), edited).unwrap();
+    assert!(
+        viewer::verify_pack(&bad_sha)
+            .err()
+            .unwrap()
+            .contains("evidence disagrees")
+    );
+
     let bad_md = tmp.join("bad-md");
     report::write_review_pack(&pack, &bad_md).unwrap();
     let edited = fs::read_to_string(bad_md.join("readiness-summary.md"))
         .unwrap()
-        .replace("| extra note.txt (file) |", "| other.txt (file) |");
+        .replace(
+            "| extra note.txt (file, sha256 ",
+            "| other.txt (file, sha256 ",
+        );
     fs::write(bad_md.join("readiness-summary.md"), edited).unwrap();
     assert!(
         viewer::verify_pack(&bad_md)
@@ -476,5 +508,26 @@ fn an_unreadable_pack_file_stops_the_review_instead_of_passing_unchecked() {
                 .err()
                 .unwrap()
                 .contains("pack evidence file could not be read")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unlistable_pack_directory_stops_the_review() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "bas-ready", "unlistable");
+    // Write and search but no read: the slots open by name, the listing fails.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o300)).unwrap();
+    let listable = fs::read_dir(&dir).is_ok();
+    let result = engine::review_pack("bas", &dir, None, tolerance(), &[]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(result.is_err(), !listable);
+    assert!(
+        listable
+            || result
+                .err()
+                .unwrap()
+                .contains("pack directory could not be listed")
     );
 }

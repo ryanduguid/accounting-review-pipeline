@@ -445,14 +445,19 @@ pub(super) fn apply_pack_evidence_controls(
         acknowledgement_path,
         pack_dir,
     );
-    let mut names: Vec<String> = fs::read_dir(pack_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|ft| ft.is_file()))
-        .map(|entry| pypath::decode_os(&entry.file_name()))
-        .collect();
+    let listing_error = |e: std::io::Error| {
+        format!(
+            "pack directory could not be listed: {} ({e}).",
+            pypath::text(pack_dir)
+        )
+    };
+    let mut names = Vec::new();
+    for entry in fs::read_dir(pack_dir).map_err(listing_error)? {
+        let entry = entry.map_err(listing_error)?;
+        if entry.file_type().is_ok_and(|ft| ft.is_file()) {
+            names.push(pypath::decode_os(&entry.file_name()));
+        }
+    }
     names.sort();
     for name in names {
         inspect_pack_file(pack_dir, &name, !referenced.contains(&name), findings)?;

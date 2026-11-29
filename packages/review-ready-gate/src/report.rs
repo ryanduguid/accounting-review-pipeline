@@ -122,7 +122,12 @@ pub fn evidence_markdown(links: &[EvidenceLink]) -> String {
     }
     links
         .iter()
-        .map(|link| md_cell(&format!("{} ({})", link.file, link.locator)))
+        .map(|link| {
+            md_cell(&format!(
+                "{} ({}, sha256 {})",
+                link.file, link.locator, link.sha256
+            ))
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
