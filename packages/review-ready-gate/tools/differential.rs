@@ -477,13 +477,15 @@ fn document_values(c: &mut Corpus) {
         );
     }
 }
+/// No `year_end` pack is compared: a `year_end` self-review lists
+/// `bank_accounts`, which the baseline refuses, and one without them is
+/// `BLOCKED` here and `READY` there.
 fn packs(c: &mut Corpus, root: &Path) {
     for (name, profile) in [
         ("bas-ready", "bas"),
         ("bas-not-ready", "bas"),
         ("bas-blocked", "bas"),
         ("month-end-ready", "month_end"),
-        ("year-end-ready", "year_end"),
     ] {
         for tolerance in [
             "0.01",
@@ -508,8 +510,8 @@ fn packs(c: &mut Corpus, root: &Path) {
         }
     }
 }
-/// A month-end pack that supplies its one optional file. Every `bas` and
-/// `year_end` pack lists a control the baseline lacks, so this is the case
+/// A month-end pack that supplies its one optional file. Every `bas` pack
+/// lists a control the baseline lacks, so this is the case
 /// that still compares the native 'every control ran' output with the
 /// baseline's, byte for byte.
 fn complete_pack(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
@@ -590,7 +592,6 @@ fn runtime_cli(c: &mut Corpus, root: &Path, scratch: &Path) {
         ("bas", "bas-not-ready"),
         ("bas", "bas-blocked"),
         ("month_end", "month-end-ready"),
-        ("year_end", "year-end-ready"),
     ]
     .iter()
     .enumerate()
@@ -1429,13 +1430,11 @@ fn without_absent_control(native: &str, slot: &str) -> Result<Option<String>> {
 }
 /// The optional slots a case's profile has here and lacks in the baseline, in
 /// slot order, so that the native result lists more controls not run:
-/// `fs_mapping` in `year_end`, and `bank_rec` and `paygw_control_gl` in `bas`.
+/// `bank_rec` and `paygw_control_gl` in `bas`.
 /// The `note-pack-` and `document-pack-` cases review the `bas` examples.
 fn slots_the_baseline_lacks(name: &str) -> &'static [&'static str] {
     let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| name.starts_with(prefix));
-    if starts(&["pack-year-end-ready-", "cli-runtime-year-end-ready-"]) {
-        &["fs_mapping"]
-    } else if starts(&[
+    if starts(&[
         "pack-bas-",
         "cli-runtime-bas-",
         "note-pack-",
@@ -1561,7 +1560,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
         }
     }
     println!(
-        "seed {seed}: {actual_count} value/file/CLI cases; {presentation} CLI presentation differences; {recorded} recorded bas and year_end coverage differences; {mismatches} unexplained differences"
+        "seed {seed}: {actual_count} value/file/CLI cases; {presentation} CLI presentation differences; {recorded} recorded bas coverage differences; {mismatches} unexplained differences"
     );
     if mismatches != 0 {
         return Err("differential failed".into());

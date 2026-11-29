@@ -165,12 +165,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Windows legs set the PR gate. Only main saves, so pull requests cannot
-      # replace the shared entries. shortcut: the key hashes the runner image's
-      # toolchains, so an image Rust update misses until the next main push saves.
+      # Both operating systems restore; the action keys each entry by runner OS and
+      # architecture. Only main saves, so pull requests cannot replace the shared
+      # entries. shortcut: the key hashes the runner image's toolchains, so an image
+      # Rust update misses until the next main push saves.
       # Add a scheduled main run to refresh the cache if those misses slow pull requests.
       - name: restore the dependency build cache
-        if: runner.os == 'Windows'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ${{ matrix.package_dir }}
