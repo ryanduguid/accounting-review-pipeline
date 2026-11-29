@@ -365,8 +365,11 @@ mod tests {
         symlink(&target, &link).unwrap();
         drop(fixture);
         assert!(target.is_dir());
-        fs::remove_file(link).unwrap();
+        fs::remove_file(&link).unwrap();
         fs::remove_dir(target).unwrap();
+        // A fixture left as created is removed on drop.
+        drop(Fixture::new());
+        assert!(!link.exists());
     }
 
     #[cfg(windows)]

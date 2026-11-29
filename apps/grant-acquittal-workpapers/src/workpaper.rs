@@ -1416,7 +1416,7 @@ pub fn write(result: &Json, output_raw: &str, cwd: &Path) -> Result<()> {
     let tables = validated_tables(result)?;
     let report = markdown_report(result)?;
     let parent = output.parent().unwrap_or(cwd);
-    mkdir_parents(&parent).map_err(|(error, at)| {
+    mkdir_parents(parent).map_err(|(error, at)| {
         let shown = at
             .strip_prefix(cwd)
             .map(oserror::path_text)
@@ -1424,7 +1424,7 @@ pub fn write(result: &Json, output_raw: &str, cwd: &Path) -> Result<()> {
         Failure::Error(os_error(&error, &shown, None))
     })?;
     let temporary =
-        temporary_directory(&parent).map_err(|e| Failure::Error(os_error(&e, &oserror::path_text(&parent), None)))?;
+        temporary_directory(parent).map_err(|e| Failure::Error(os_error(&e, &oserror::path_text(parent), None)))?;
     let outcome = (|| -> Result<()> {
         let staged = temporary.join("complete");
         std::fs::create_dir(&staged).map_err(|e| Failure::Error(os_error(&e, &oserror::path_text(&staged), None)))?;

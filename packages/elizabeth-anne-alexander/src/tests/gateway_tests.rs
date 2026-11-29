@@ -1459,7 +1459,10 @@ fn test_decimal_padding_reports_context_overflow_without_panicking() {
     assert_eq!(overflow, Failure::Crash("[<class 'decimal.InvalidOperation'>]".into()));
     assert_eq!(String::from(overflow), "[<class 'decimal.InvalidOperation'>]");
     // Over 1 GiB of fixed-point digits is CPython's MemoryError.
-    assert_eq!(decimal_string(&d("1E-2000000000")), Err(Failure::Crash("MemoryError".into())));
+    assert_eq!(
+        decimal_string(&d("1E-2000000000")),
+        Err(Failure::Crash("MemoryError".into()))
+    );
     for (input, expected) in [
         ("1E+25", "10000000000000000000000000.00"),
         ("-0.0", "-0.00"),

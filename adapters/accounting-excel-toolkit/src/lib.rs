@@ -233,6 +233,9 @@ mod tests {
 
     #[test]
     fn a_line_on_a_closed_stream_reports_the_error() {
-        assert_eq!(line(&mut Closed, format_args!("text")), Err("stream closed".into()));
+        assert_eq!(
+            line(&mut Closed, format_args!("text")),
+            Err("stream closed".into())
+        );
     }
 }

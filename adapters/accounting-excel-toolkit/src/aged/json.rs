@@ -1091,7 +1091,10 @@ mod tests {
         assert_eq!(repr(&Json::Float(f64::INFINITY)), "inf");
         assert_eq!(repr(&Json::Float(f64::NEG_INFINITY)), "-inf");
         assert_eq!(repr(&Json::str("text")), "'text'");
-        assert_eq!(repr(&loads(r#"{"a": [1], "b": {}}"#).unwrap()), "{'a': [1], 'b': {}}");
+        assert_eq!(
+            repr(&loads(r#"{"a": [1], "b": {}}"#).unwrap()),
+            "{'a': [1], 'b': {}}"
+        );
         assert_eq!(float_repr(0.0), "0.0");
     }
 
