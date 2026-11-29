@@ -405,20 +405,27 @@ const ESCAPE_PAD: char = '\u{1}';
 
 /// An amount: 1 to 3 digits then comma groups of exactly 3, with any decimals
 /// (`5,928,990`, `1,450.00`), or digits, a point and more digits (`450.00`).
-/// Group 1 is its leading digits.
-static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?<![\d.])(?:(\d{1,3})(?:,\d{3})+(?:\.\d+)?|(\d+)\.\d+)(?!\d|\.\d)").expect("valid amount regex")
-});
+/// Group 1 or 2 is its leading digits.
+static AMOUNT: LazyLock<Regex> =
+    LazyLock::new(|| bounded(r"(?<![\d.])(?:(\d{1,3})(?:,\d{3})+(?:\.\d+)?|((?>\d+))\.\d+)(?!\d|\.\d)"));
+
+/// `expression` compiled with the backtracking limit every detector pattern has,
+/// as one search can cross a whole tool result.
+fn bounded(expression: &str) -> Regex {
+    fancy_regex::RegexBuilder::new(expression)
+        .backtrack_limit(patterns::BACKTRACK_LIMIT)
+        .build()
+        .expect("valid sweep regex")
+}
 
 /// Digits ending in an identifier's usual grouping, then a separator: the head of
 /// a TFN or ACN (3 3), an ABN (2 3 3) or a Medicare number (4 5) whose last group
 /// an amount's leading digits complete, as in `123 456 782,450.00`.
 static IDENTIFIER_HEAD: LazyLock<Regex> = LazyLock::new(|| {
     let gap = r"[\t \-\u{a0}\u{2000}-\u{200a}\u{202f}\u{2010}-\u{2015}\u{2212}]";
-    Regex::new(&format!(
+    bounded(&format!(
         r"(?<!\d)(\d{{3}}{gap}\d{{3}}|\d{{2}}{gap}\d{{3}}{gap}\d{{3}}|\d{{4}}{gap}\d{{5}}){gap}$"
     ))
-    .expect("valid identifier head regex")
 });
 
 /// `text` with each JSON escape for a character that is not a letter or a digit

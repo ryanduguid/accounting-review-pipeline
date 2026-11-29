@@ -1062,6 +1062,14 @@ fn random_rows_restore_exactly_and_never_cut_an_amount() {
     }
 }
 
+/// One search for an amount crosses a whole result with none in it, as in a large
+/// export of whole numbers; it must finish, not exhaust a backtracking limit.
+#[test]
+fn the_sweep_reads_a_megabyte_of_whole_numbers() {
+    let csv = "123456789,".repeat(110_000);
+    assert!(redact::identifiers_in_numbers(&csv).unwrap().is_empty());
+}
+
 #[test]
 fn post_tool_creates_a_new_map_folder_before_asking_git() {
     let tmp = ignored_repo();
