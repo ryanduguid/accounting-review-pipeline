@@ -4,15 +4,16 @@
 
 use super::*;
 
-/// `text` with `{N}` read as marker N and `\n`, `\r`, `\t` and `\u{200b}` as
-/// escapes.
+/// `text` with `{N}` read as marker N and `\n`, `\r`, `\t`, `\u{200b}` and
+/// `\u{a0}` as escapes.
 fn expand(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text
         .replace("\\n", "\n")
         .replace("\\r", "\r")
         .replace("\\t", "\t")
-        .replace("\\u{200b}", "\u{200b}");
+        .replace("\\u{200b}", "\u{200b}")
+        .replace("\\u{a0}", "\u{a0}");
     while let Some(open) = rest.find('{') {
         let close = rest[open..].find('}').map(|end| open + end);
         let number = close.map(|close| &rest[open + 1..close]);
@@ -57,7 +58,7 @@ fn every_probe_case_gives_its_expected_text() {
         check(&expand(text), expected);
         cases += 1;
     }
-    assert!(cases >= 190, "{cases} cases");
+    assert!(cases >= 290, "{cases} cases");
 }
 
 #[test]
@@ -69,7 +70,7 @@ fn each_credential_shape_is_replaced_and_counted() {
         ),
         (
             "authorization: bearer  abcdefghijklmnop",
-            "authorization: bearer  {1}",
+            "authorization: {1}",
         ),
         (concat!("key=AK", "IAQ7XRDW3MFB2LZK5T."), "key={1}."),
         (concat!("AS", "IAQ7XRDW3MFB2LZK5T"), "{1}"),
@@ -165,6 +166,33 @@ fn each_distinct_value_keeps_its_own_number() {
     check(&format!("{first} {second} {first}"), "{1} {2} {1}");
     // A new run numbers from 1 again.
     check(second, "{1}");
+}
+
+#[test]
+fn identifiers_are_kept_only_whole() {
+    let hex = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let guid = "8d1a8f4e-1b2c-4d3e-9f40-123456789abc";
+    for text in [
+        guid.to_owned(),
+        format!("{{{}}}", guid.to_uppercase()),
+        hex.to_owned(),
+        format!("TXN_{hex}"),
+        format!("acct:{guid}"),
+        "110".to_owned(),
+    ] {
+        assert!(identifier(&text), "{text}");
+    }
+    for text in [
+        String::new(),
+        "{}".to_owned(),
+        concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya").to_owned(),
+        format!("TRANSACTION_{hex}"),
+        format!("TX1_{hex}"),
+        format!("{guid}-x"),
+        format!("{hex} 1"),
+    ] {
+        assert!(!identifier(&text), "{text}");
+    }
 }
 
 #[test]

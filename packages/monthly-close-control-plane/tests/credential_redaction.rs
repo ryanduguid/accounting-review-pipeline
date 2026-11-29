@@ -67,6 +67,11 @@ fn example(name: &str) -> PathBuf {
 /// Copies an example export to `target`, appending a planted credential to each
 /// named column of every row in turn. Returns how many values were planted.
 fn plant(name: &str, target: &Path, columns: &[&str]) -> usize {
+    plant_with(name, target, columns, &planted)
+}
+
+/// [`plant`] with `nth(N)` as the Nth planted value, from 1.
+fn plant_with(name: &str, target: &Path, columns: &[&str], nth: &dyn Fn(usize) -> String) -> usize {
     let text = fs::read_to_string(example(name)).unwrap();
     let reader = DictReader::new(&text).unwrap();
     let headers = reader.fieldnames.clone().unwrap();
@@ -81,7 +86,7 @@ fn plant(name: &str, target: &Path, columns: &[&str]) -> usize {
                 let value = value.unwrap_or_default();
                 if columns.contains(&header.as_str()) {
                     planted += 1;
-                    format!("{value} {}", self::planted(planted))
+                    format!("{value} {}", nth(planted))
                 } else {
                     value
                 }
@@ -414,9 +419,16 @@ fn a_credential_in_an_amount_cell_is_redacted_from_the_refusal() {
     assert!(!stderr.contains(&SECRETS[0][..12]), "{stderr}");
 }
 
-/// 2 journal ids of 32 hexadecimal digits, which are redacted. Each is split in
-/// the source.
+/// 2 random-looking journal ids, which are redacted. Each is split in the
+/// source.
 const JOURNAL_IDS: [&str; 2] = [
+    concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya"),
+    concat!("Rk9vT2mQ8xLp4ZsW", "7nBc1YdF6hJg3uKe0a"),
+];
+
+/// 2 ids of 32 hexadecimal digits, as some ledgers give accounts and
+/// journals. Each is split in the source.
+const HEX_IDS: [&str; 2] = [
     concat!("9f86d081884c7d659a2f", "eaa0c55ad015"),
     concat!("1a86d081884c7d659a2f", "eaa0c55ad016"),
 ];
@@ -544,4 +556,394 @@ fn reconcile_matches_on_distinct_redacted_transaction_ids() {
     let output = run_with("reconcile", &args, &clearing);
     assert_no_secret("reconcile", &output, &[&out]);
     assert_distinct("reconcile", &written(&output, &[&out]));
+}
+
+/// The unbalanced listing with journal ids `first` and `second`.
+fn listing_with(temp: &TempDir, first: &str, second: &str) -> PathBuf {
+    let listing = unbalanced_journals(temp);
+    let text = fs::read_to_string(&listing).unwrap();
+    let text = text.replace(JOURNAL_IDS[0], first);
+    fs::write(&listing, text.replace(JOURNAL_IDS[1], second)).unwrap();
+    listing
+}
+
+const JET: &str = "--transactions {file} --currency AUD --period-end 2026-07-31";
+
+fn prepost_args() -> String {
+    format!(
+        "--drafts {{file}} --posted {} --currency AUD --period-start 2026-07-01 \
+         --period-end 2026-07-31",
+        path(&example("journal_entries.csv"))
+    )
+}
+
+/// Hexadecimal journal ids stay as written and keep the 2 journals apart.
+#[test]
+fn hexadecimal_journal_ids_are_kept_and_tested_apart() {
+    let temp = TempDir::new();
+    let listing = listing_with(&temp, HEX_IDS[0], HEX_IDS[1]);
+    let text = written(&run_with("jet", JET, &listing), &[]);
+    assert_eq!(text.matches("Debits less credits is").count(), 2, "{text}");
+    assert!(HEX_IDS.iter().all(|id| text.contains(id)), "{text}");
+    assert!(!text.contains(MARKER), "{text}");
+    let output = run_with("prepost", &prepost_args(), &listing);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(written(&output, &[]).contains("BLOCKED"), "{output:?}");
+}
+
+/// Marker text typed into an identifier is refused, naming the row and
+/// column, so it can never merge with a redacted identifier.
+#[test]
+fn a_marker_typed_into_an_identifier_is_refused() {
+    let temp = TempDir::new();
+    let listing = listing_with(&temp, HEX_IDS[0], "[REDACTED credential 1]");
+    for (command, args) in [("jet", JET.to_owned()), ("prepost", prepost_args())] {
+        let output = run_with(command, &args, &listing);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let refusal = "row 4 TransactionID holds a redaction marker";
+        assert!(stderr.contains(refusal), "{command}: {stderr}");
+    }
+}
+
+/// Marker text in free text is shown as quoted, never as a marker.
+#[test]
+fn a_marker_typed_into_free_text_is_quoted() {
+    let temp = TempDir::new();
+    let current = temp.join("current.csv");
+    let text = fs::read_to_string(example("current_trial_balance.csv")).unwrap();
+    let forged = ",[REDACTED credential 1] Trade Debtors,";
+    fs::write(&current, text.replace(",Trade Debtors,", forged)).unwrap();
+    let pack = temp.join("pack");
+    let output = review(&current, &pack);
+    let text = written(&output, &[&pack]);
+    assert!(
+        text.contains("[quoted REDACTED credential 1] Trade Debtors"),
+        "{text}"
+    );
+    assert!(!text.contains(MARKER), "{text}");
+}
+
+/// The example trial balance `name` with Trade Debtors (110) and Trade
+/// Creditors (200) given the ids `ids`, written to `target`.
+fn with_account_ids(name: &str, target: &Path, ids: [&str; 2]) {
+    let text = fs::read_to_string(example(name)).unwrap();
+    let text = text
+        .replace(
+            ",110,Trade Debtors,",
+            &format!(",{},Trade Debtors,", ids[0]),
+        )
+        .replace(
+            ",200,Trade Creditors,",
+            &format!(",{},Trade Creditors,", ids[1]),
+        );
+    fs::write(target, text).unwrap();
+}
+
+/// A review pack whose 2 accounts have the ids `ids`, with the current trial
+/// balance's rows in reverse order when `reversed`; returns the pack and its
+/// current trial balance.
+fn pack_with_ids(temp: &TempDir, label: &str, ids: [&str; 2], reversed: bool) -> [PathBuf; 2] {
+    let current = temp.join(format!("{label}-current.csv"));
+    let prior = temp.join(format!("{label}-prior.csv"));
+    with_account_ids("current_trial_balance.csv", &current, ids);
+    with_account_ids("prior_trial_balance.csv", &prior, ids);
+    if reversed {
+        let text = fs::read_to_string(&current).unwrap();
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines[1..].reverse();
+        fs::write(&current, lines.join("\n") + "\n").unwrap();
+    }
+    let pack = temp.join(format!("{label}-pack"));
+    let output = run(&[
+        "review",
+        "--current",
+        path(&current),
+        "--prior",
+        path(&prior),
+        "--output",
+        path(&pack),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    [pack, current]
+}
+
+fn drivers_args(pack: &Path, output: &Path) -> String {
+    format!(
+        "--pack-dir {} --transactions {{file}} --currency AUD --output {}",
+        path(pack),
+        path(output)
+    )
+}
+
+/// `drivers` on a later run joins accounts with hexadecimal ids correctly:
+/// the transactions belong to Trade Creditors, so Trade Debtors stays
+/// unexplained.
+#[test]
+fn drivers_joins_hexadecimal_account_ids_across_runs() {
+    let temp = TempDir::new();
+    let [pack, _] = pack_with_ids(&temp, "hex", HEX_IDS, false);
+    let variance = fs::read_to_string(example("variance_transactions.csv")).unwrap();
+    let transactions = temp.join("transactions.csv");
+    let creditors = variance.replace(",110,AUD,", &format!(",{},AUD,", HEX_IDS[1]));
+    fs::write(&transactions, creditors).unwrap();
+    let drivers = temp.join("drivers");
+    let output = run_with("drivers", &drivers_args(&pack, &drivers), &transactions);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let json = fs::read_to_string(drivers.join("variance-drivers.json")).unwrap();
+    let document = pyjson::loads(&json).unwrap();
+    let accounts = document.at("accounts").as_array().unwrap();
+    for (name, id, total, unexplained) in [
+        ("Trade Debtors", HEX_IDS[0], "0.00", "12000.00"),
+        ("Trade Creditors", HEX_IDS[1], "12000.00", "-21000.00"),
+    ] {
+        let row = accounts
+            .iter()
+            .find(|row| row.at("account_name").is_str(name))
+            .unwrap();
+        assert!(row.at("account_id").is_str(id), "{name}: {json}");
+        assert!(row.at("transactions_total").is_str(total), "{name}: {json}");
+        assert!(row.at("unexplained").is_str(unexplained), "{name}: {json}");
+    }
+}
+
+/// A pack whose account id was redacted cannot be joined with a later run:
+/// `drivers` and `compare` refuse it.
+#[test]
+fn drivers_and_compare_refuse_a_pack_keyed_on_a_redacted_account() {
+    let temp = TempDir::new();
+    let [pack, current] = pack_with_ids(&temp, "token", JOURNAL_IDS, false);
+    let transactions = example("variance_transactions.csv");
+    let drivers = drivers_args(&pack, &temp.join("drivers"));
+    let compare = format!(
+        "--previous-pack {0} --current-pack {0} --previous-tb {{file}} --current-tb {{file}}",
+        path(&pack)
+    );
+    for (command, args, file) in [
+        ("drivers", drivers, &transactions),
+        ("compare", compare, &current),
+    ] {
+        let output = run_with(command, &args, file);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let refusal = "keys on a redacted tenant or account_id";
+        assert!(stderr.contains(refusal), "{command}: {stderr}");
+    }
+}
+
+/// `compare` keys findings on the account id: with hexadecimal ids kept, the
+/// order of a trial balance's rows cannot move a finding to another account.
+#[test]
+fn compare_matches_hexadecimal_account_ids_whatever_the_row_order() {
+    let temp = TempDir::new();
+    let [first, first_tb] = pack_with_ids(&temp, "first", HEX_IDS, false);
+    let [second, second_tb] = pack_with_ids(&temp, "second", HEX_IDS, true);
+    for pack in [&first, &second] {
+        let json = fs::read_to_string(pack.join("close-review-pack.json")).unwrap();
+        assert!(HEX_IDS.iter().all(|id| json.contains(id)), "{json}");
+        assert!(!json.contains(MARKER), "{json}");
+    }
+    let output = run(&[
+        "compare",
+        "--previous-pack",
+        path(&first),
+        "--current-pack",
+        path(&second),
+        "--previous-tb",
+        path(&first_tb),
+        "--current-tb",
+        path(&second_tb),
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!stdout.contains("changed"), "{stdout}");
+}
+
+/// 10 credentials, each split in the source, and the text that carries each
+/// into an export: key names, encodings, a header, a URL, a connection
+/// string, a JWT, a PEM block and a provider token.
+const TEN: [(&str, &str, &str); 10] = [
+    ("PGPASSWORD=", concat!("Hunt", "er22abcXyz9"), ""),
+    (
+        "Authorization: Basic ",
+        concat!("dXNlcjpodW50", "ZXIyMmFiY1h5ejk="),
+        "",
+    ),
+    (
+        "secretAccessKey=",
+        concat!("wJalrXUtnFEMI/K7MD", "ENG/bPxRfiCYEXAMPLEKEY"),
+        "",
+    ),
+    (
+        "callback=%2Fx%3Fa%3D1%26password%3D",
+        concat!("Tr0ub4dor", "Quokka77"),
+        "%26b%3D2",
+    ),
+    ("password%253D", concat!("Zebra77", "Quokka88x"), ""),
+    (
+        "postgres://ledger:",
+        concat!("S3cretPass", "word42"),
+        "@db.example/x",
+    ),
+    (
+        "id_token ",
+        concat!(
+            "ey",
+            "JhbGciOiJSUzI1NiJ9.ey",
+            "JzdWIiOiJsZWRnZXIifQ.ZG96amdOcnlQNEozalZtTkhsMHc1Tl9Y"
+        ),
+        "",
+    ),
+    (
+        concat!("-----BEGIN PRI", "VATE KEY----- "),
+        concat!("MIIEvQIBADANBgkqhkiG9w0B", "AQEFAASCBKcwggSjAgEAAoIBAQC7"),
+        concat!(" -----END PRI", "VATE KEY-----"),
+    ),
+    (
+        "",
+        concat!("ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"),
+        "",
+    ),
+    (
+        "Server=db;Database=ledger;Password=",
+        concat!("Hunt;er", "22abcQ"),
+        ";Encrypt=true",
+    ),
+];
+
+fn ten(index: usize) -> String {
+    let (before, secret, after) = TEN[index % TEN.len()];
+    format!("{before}{secret}{after}")
+}
+
+/// Standard base64 of `bytes`, with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |word, (at, &b)| word | u32::from(b) << (16 - 8 * at));
+        for at in 0..4 {
+            out.push(if at <= chunk.len() {
+                ALPHABET[(word >> (18 - 6 * at) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// Fails when any output holds a planted credential as written, in base64,
+/// percent-encoded, or as any 12 characters of it in a row.
+fn assert_none_of_ten(label: &str, output: &Output, directories: &[&Path]) {
+    assert!(
+        matches!(output.status.code(), Some(0 | 2)),
+        "{label} refused the planted export: {output:?}"
+    );
+    let mut raw = vec![output.stdout.clone(), output.stderr.clone()];
+    let mut pending: Vec<PathBuf> = directories.iter().map(|d| d.to_path_buf()).collect();
+    while let Some(path) = pending.pop() {
+        raw.push(path.to_string_lossy().into_owned().into_bytes());
+        if path.is_dir() {
+            pending.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else {
+            raw.push(fs::read(&path).unwrap());
+        }
+    }
+    assert!(
+        raw.iter().any(|bytes| !bytes.is_empty()),
+        "{label} wrote nothing"
+    );
+    let holds =
+        |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
+    for (index, (_, secret, _)) in TEN.iter().enumerate() {
+        let percent: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
+        let mut forms = vec![
+            base64(secret.as_bytes()),
+            percent.clone(),
+            percent.to_lowercase(),
+        ];
+        forms.extend((0..=secret.len() - 12).map(|start| secret[start..start + 12].to_owned()));
+        for bytes in &raw {
+            for form in &forms {
+                assert!(
+                    !holds(bytes, form.as_bytes()),
+                    "{label}: an output holds planted credential {index} as {form}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn base64_matches_the_standard_alphabet() {
+    assert_eq!(base64(b"ledger:x"), "bGVkZ2VyOng=");
+    assert_eq!(base64(b"ab"), "YWI=");
+    assert_eq!(base64(b"abc"), "YWJj");
+}
+
+/// A clearing-account listing whose 10 rows carry the 10 credentials.
+fn clearing_with_ten(temp: &TempDir) -> PathBuf {
+    let clearing = temp.join("clearing.csv");
+    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
+    let mut csv = format!("{header}\r\n");
+    for index in 0..TEN.len() {
+        let (id, planted) = (format!("june{index}"), ten(index));
+        let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
+        let mut record = fields.to_vec();
+        record.extend([planted.as_str(), planted.as_str(), "10", "0"]);
+        csv += &pycsv::write_record(&record);
+    }
+    fs::write(&clearing, csv).unwrap();
+    clearing
+}
+
+/// Every command that writes files, run on exports carrying all 10
+/// credentials, writes none of them.
+#[test]
+fn no_output_file_holds_any_of_ten_planted_credentials() {
+    let temp = TempDir::new();
+    let (current, prior) = (temp.join("current.csv"), temp.join("prior.csv"));
+    plant_with(
+        "current_trial_balance.csv",
+        &current,
+        &["AccountName"],
+        &ten,
+    );
+    let offset = |index| ten(index + 7);
+    plant_with("prior_trial_balance.csv", &prior, &["AccountName"], &offset);
+    let transactions = temp.join("transactions.csv");
+    let columns = ["Reference", "Description"];
+    plant_with("variance_transactions.csv", &transactions, &columns, &ten);
+    let clearing = clearing_with_ten(&temp);
+    for command in ["review", "workbench"] {
+        let pack = temp.join(command);
+        let output = run(&[
+            command,
+            "--current",
+            path(&current),
+            "--prior",
+            path(&prior),
+            "--output",
+            path(&pack),
+        ]);
+        assert_none_of_ten(command, &output, &[&pack]);
+    }
+    let pack = temp.join("review");
+    assert_none_of_ten("view", &run(&["view", "--pack-dir", path(&pack)]), &[]);
+    let drivers = temp.join("drivers");
+    let output = run_with("drivers", &drivers_args(&pack, &drivers), &transactions);
+    assert_none_of_ten("drivers", &output, &[&drivers]);
+    let out = temp.join("reconcile");
+    let args = format!(
+        "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
+         --period-start 2026-06-01 --period-end 2026-06-30 --opening-balance 0 \
+         --closing-balance 100 --output {}",
+        path(&out)
+    );
+    let output = run_with("reconcile", &args, &clearing);
+    assert_none_of_ten("reconcile", &output, &[&out]);
 }

@@ -191,6 +191,19 @@ pub(crate) fn input_text(
             pypath::text(path)
         ));
     }
+    // Identifiers and tenants join rows within and across runs, and a marker's
+    // number holds for one run only.
+    if field.ends_with("ID") || field == "Tenant" {
+        if text.contains(redact::MARKER) {
+            return Err(format!(
+                "{}: row {row} {field} holds a redaction marker; marker numbers restart in each run, so it cannot be matched.",
+                pypath::text(path)
+            ));
+        }
+        if redact::identifier(text) {
+            return Ok(text.to_owned());
+        }
+    }
     Ok(redact::credentials(text))
 }
 

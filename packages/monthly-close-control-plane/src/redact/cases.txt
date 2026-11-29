@@ -38,11 +38,11 @@ passwo|rd%3Dhunt|er22ab|c => passwo|rd%3D{1}
 passwo|rd:hunter|22abc => passwo|rd:{1}
 Passwo|rd:hunter|22abc => Passwo|rd:{1}
 token:abcd12|34efgh => token:{1}
-# bearer / basic
+# bearer / basic (an Authorization header is replaced whole, scheme included)
 Bearer abcdef|ghijkl|mno
 Bearer "Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1" => Bearer "{1}"
-Author|izatio|n: Bas|ic dXNlcj|podW50|ZXIyMm|FiYw==
-Author|izatio|n: Token abcd12|34efgh|5678
+Author|izatio|n: Bas|ic dXNlcj|podW50|ZXIyMm|FiYw== => Author|izatio|n: {1}
+Author|izatio|n: Token abcd12|34efgh|5678 => Author|izatio|n: {1}
 BEARER Zq7Lm2|Xv9Rt4|Kp8Wn3 => BEARER {1}
 bearer=Zq7Lm2|Xv9Rt4|Kp8Wn3
 # url passwords
@@ -148,7 +148,7 @@ ACCESS|_TOKEN=abcd12|34 => ACCESS|_TOKEN={1}
 X-Amz-Signat|ure=abcd12|34abcd|1234 => X-Amz-Signat|ure={1}
 Signat|ure=abcd12|34abcd|1234 => Signat|ure={1}
 Accoun|tKey=abcd12|34abcd==;Endpoi|ntSuff|ix=core.windows.net => Accoun|tKey={1};Endpoi|ntSuff|ix=core.windows.net
-Shared|Access|Signat|ure=sv%3D2026%26sig%3Dabcd|1234ab|cd => Shared|Access|Signat|ure={1}
+Shared|Access|Signat|ure=sv%3D2026%26sig%3Dabcd|1234ab|cd => Shared|Access|Signat|ure={1}%26sig%3D{2}
 passwo|rd%3Ahunt|er22ab|c => passwo|rd%3A{1}
 # trailing dot handling
 Passwo|rd: hunter|22. => Passwo|rd: {1}.
@@ -209,3 +209,115 @@ Passwo|rd:\nhunte|r22abc => Passwo|rd:\n{1}
 Bearer\nZq7Lm|2Xv9Rt|4Kp8Wn|3Hs6Jd|1 => Bearer\n{1}
 Zq7Lm2|Xv9Rt4|Kp8W\nn3Hs6|Jd1Fb5|Gc0Ya
 Passwo|rd:\thunte|r22abc => Passwo|rd:\t{1}
+# round 3: key names by their meaning-bearing word, anywhere in the name
+PGPASS|WORD=hunter|22abc => PGPASS|WORD={1}
+DBPass|word=Tr0ub4|dor99x => DBPass|word={1}
+SMTPPa|ssword=Zebra7|7quokka => SMTPPa|ssword={1}
+DBPASS|WORD=hunter|22abc => DBPASS|WORD={1}
+dbpass|word=hunter|22abc => dbpass|word={1}
+userpa|ssword: hunter|22abc => userpa|ssword: {1}
+APITok|en=abcd12|34efgh => APITok|en={1}
+APISec|ret=abcd12|34efgh => APISec|ret={1}
+authto|ken: abcd12|34efgh => authto|ken: {1}
+access|token=abcd12|34efgh => access|token={1}
+client|secret=abcd12|34efgh => client|secret={1}
+secret|Access|Key=wJalrX|UtnFEM|I/K7MDENG/bPxRfi|CYEXAM|PLEKEY => secret|Access|Key={1}
+Secret|Access|Key=wJalrX|UtnFEM|I/K7MDENG/bPxRfi|CYEXAM|PLEKEY => Secret|Access|Key={1}
+awsSec|retKey=abcd12|34efgh => awsSec|retKey={1}
+AWSSEC|RETKEY=abcd12|34efgh => AWSSEC|RETKEY={1}
+client|Privat|eKey=abcd12|34efgh => client|Privat|eKey={1}
+creden|tials=abcd12|34efgh => creden|tials={1}
+client_creden|tial: abcd12|34efgh => client_creden|tial: {1}
+Auth: abcd12|34efgh => Auth: {1}
+auth_code=123456 => auth_code={1}
+x-auth-tok|en: abcd12|34efgh => x-auth-tok|en: {1}
+Sessio|nToken=abcd12|34efgh => Sessio|nToken={1}
+passwo|rds=hunter|22abc => passwo|rds={1}
+secrets: hunter|22abc => secrets: {1}
+API-KEY=abcd12|34efgh => API-KEY={1}
+secret_question_answer=fluffy|kitten => secret_question_answer={1}
+oauth=abcd12|34efgh => oauth={1}
+Ocp-Apim-Subscription-Key: abcd12|34efgh
+# round 3: Authorization headers with any scheme
+Author|izatio|n: Bearer short1|2 => Author|izatio|n: {1}
+Proxy-|Author|izatio|n: Basic dXNlcj|podW50|ZXIyMm|FiYw== => Proxy-|Author|izatio|n: {1}
+author|ization=Basic dXNlcj|podW50|ZXIyMm|FiYw== => author|ization={1}
+"Author|izatio|n": "Basic dXNlcj|podW50|ZXIyMm|FiYw==" => "Author|izatio|n": "{1}"
+Author|izatio|n: Digest userna|me="ledger", respon|se="6629fa|e49393|a05397|450978|507c4e|f1" => Author|izatio|n: {1}, respon|se="{2}"
+Author|izatio|n:Basic dXNlcj|podW50|ZXIyMm|FiYw== => Author|izatio|n:{1}
+Author|izatio|n: Basic dXNlcj|podW50|ZXIyMm|FiYw==\r\nHost: api.example => Author|izatio|n: {1}\r\nHost: api.example
+# round 3: percent-encoded and double-encoded separators and names
+%26pas|sword%3Dhunter|22abc => %26pas|sword%3D{1}
+passwo|rd%253Dhunter|22abc => passwo|rd%253D{1}
+passwo|rd%25253Dhunter|22abc => passwo|rd%25253D{1}
+?q=1%26tok|en%3Dabcd12|34efgh%26x%3D1 => ?q=1%26tok|en%3D{1}%26x%3D1
+%70assword=hunter|22abc => %70assword={1}
+pass%77ord%3Ahunter|22abc => pass%77ord%3A{1}
+redirect=%2Flogin%3Fuser%3Dledger%26password%3Dhunter|22abc => redirect=%2Flogin%3Fuser%3Dledger%26password%3D{1}
+https:/|/example.com.au/invoices/2026/july%20rent%20statement
+# round 3: connection strings
+Server=db.example;Database=ledger;User Id=sa;Passwo|rd=Hunt|er22abc;Encrypt=true => Server=db.example;Database=ledger;User Id=sa;Passwo|rd={1};Encrypt=true
+Host=db;Username=ledger;Pwd=Hunt|er22;Port=5432 => Host=db;Username=ledger;Pwd={1};Port=5432
+DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=abcd12|34abcd==;EndpointSuffix=core.windows.net => DefaultEndpointsProtocol=https;AccountName=acct;AccountKey={1};EndpointSuffix=core.windows.net
+Endpoint=sb://ns.example/;SharedAccessKeyName=Root;SharedAccessKey=abcd12|34abcd= => Endpoint=sb://ns.example/;SharedAccessKeyName=Root;SharedAccessKey={1}
+Data Source=db;Initial Catalog=ledger;Integrated Security=True
+mysql:/|/root:hunter|22abc@localhost:3306/ledger => mysql:/|/root:{1}@localhost:3306/ledger
+redis:/|/:hunter|22abc@cache:6379 => redis:/|/:{1}@cache:6379
+ftp:/|/upload:pass|word123@ftp.example/in => ftp:/|/upload:{1}@ftp.example/in
+https:/|/admin:S3cr|etPass@host.example/path => https:/|/admin:{1}@host.example/path
+https:/|/ledger@host.example/path
+# round 3: cloud signature parameters
+https:/|/b.example/f.pdf?X-Amz-Credential=AKIAQ7|XRDW3M|FB2LZK|5T%2F20261129%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Signature=9f86d0|81884c|7d659a|2feaa0|c55ad0|15 => https:/|/b.example/f.pdf?X-Amz-Credential={1}&X-Amz-Signature={2}
+?sv=2026-01-01&ss=b&sig=Zq7Lm|2Xv9Rt%2BKp8|Wn3Hs6%3D => ?sv=2026-01-01&ss=b&sig={1}
+GoogleAccessId=svc@proj.example&Expires=1&Signature=abc%2Fdef|ghij12|34 => GoogleAccessId=svc@proj.example&Expires=1&Signature={1}
+X-Goog-Signature=9f86d0|81884c|7d659a|2feaa0|c55ad0|15&x=1 => X-Goog-Signature={1}&x=1
+&se=2026-12-01&sp=r&sig=abcd12|34abcd => &se=2026-12-01&sp=r&sig={1}
+# round 3: JWTs
+eyJhbG|ciOiJS|UzI1Ni|IsInR5|cCI6Ik|pXVCJ9.eyJzdW|IiOiIx|MjM0NT|Y3ODkw|In0.dozjgN|ryP4J3|jVmNHl|0w5N_X|gL0n3I|9PlFUP|0THsR8U => {1}
+id_tok|en=eyJhbG|ciOiJS|UzI1Ni|J9.eyJzdW|IiOiIx|In0.c2ln => id_tok|en={1}
+{"jwt": "eyJhbG|ciOiJS|UzI1Ni|IsInR5|cCI6Ik|pXVCJ9.eyJzdW|IiOiIx|MjM0NT|Y3ODkw|In0.dozjgN|ryP4J3|jVmNHl|0w5N_X"} => {"jwt": "{1}"}
+# round 3: PEM private keys across lines
+-----BEGIN PRI|VATE KEY-----\nMIIEow|IBAAKC|AQEA0Z|3VS5JJ|cds3xf|n/ygWe|p4PAtG|oSo\nhnaH|Ab\n-----END PRI|VATE KEY----- => -----BEGIN PRI|VATE KEY-----\n{1}\n-----END PRI|VATE KEY-----
+-----BEGIN RSA PRI|VATE KEY-----\r\nMIIEow|IBAAKC\r\nab12\r\n-----END RSA PRI|VATE KEY-----\r\nnext => -----BEGIN RSA PRI|VATE KEY-----\r\n{1}\r\n-----END RSA PRI|VATE KEY-----\r\nnext
+-----BEGIN OPENSSH PRI|VATE KEY-----\nb3Blbn|NzaC1r\nshort => -----BEGIN OPENSSH PRI|VATE KEY-----\n{1}
+-----BEGIN CERT|IFICATE-----\nMIIBsz|CCAVmg\n-----END CERT|IFICATE-----
+-----BEGIN PRI|VATE KEY-----\n\n-----END PRI|VATE KEY-----
+-----BEGIN
+# round 3: marker text already in the input is quoted, never a marker
+[REDACTED credential 1] => [quoted REDACTED credential 1]
+See [REDACTED credential 2] and token=abcd12|34efgh => See [quoted REDACTED credential 2] and token={1}
+# round 3: GUIDs alone are kept; a long token joined to one is not
+Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1|Fb5Gc0|Ya_8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc => {1}
+Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1|Fb5Gc0|Ya-8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc => {1}
+Invoic|e_8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc_v2
+# round 3: no-break space and white space around separators
+Passwo|rd\u{a0}: hunter|22abc => Passwo|rd\u{a0}: {1}
+Passwo|rd:\u{a0}hunter|22abc => Passwo|rd:\u{a0}{1}
+# round 3: prose and accounting text kept
+Token deposits held 1,250.00
+Token deposits: 1,250.00
+Authorised by: J Smith
+Authorised_by: J Smith
+Auth code 123456
+Passwords reset for 3 users: done
+Secretary: Jane Citizen
+Tokenisation fee: 12.00
+Signature on file: yes
+Signatory: J Smith
+Design: new logo
+Consignment: 12 pallets
+Authority: ATO
+Author: J Smith
+Keys: 4 sets
+C:\Users\Client\Documents\Exports\FY2026-27\July\TB.csv
+\\fileserver\finance\2026\July\bank.csv
+INV-2026-000123
+Contact ID 8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+# round 3: prose after a key name is replaced by design
+password: changed on request by the client => password: {1}
+Secret: Santa gift for staff party => Secret: {1}
+# round 3: forms not recognised (README)
+--password hunter|22abc
+<password>hunter|22abc</password>
+Bearer short1|234
+https:/|/user:pa/ss@host/db

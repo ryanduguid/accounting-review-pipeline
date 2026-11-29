@@ -17,8 +17,12 @@
 //! is also tested whole. GUIDs, invoice numbers,
 //! BSBs, ABNs, account numbers and hyphenated references stay as written.
 //!
+//! Key names are matched after percent-decoding, by the words in
+//! [`SECRET_WORDS`].
+//!
 //! Each distinct value gets its own numbered marker, `[REDACTED credential 1]`
-//! onwards, so 2 different identifiers never merge into one.
+//! onwards, so 2 different identifiers never merge into one. Marker text that
+//! the input already holds is marked as quoted, so it never equals one.
 
 use std::{
     cell::{Cell, RefCell},
@@ -63,25 +67,27 @@ fn marker(secret: &str) -> String {
     })
 }
 
-/// Key names whose value is a secret, compared without case and with `-` read
-/// as `_`. A longer name matches when it ends in one after `_`, `-` or a
-/// lower-to-upper case change: `db_password`, `x-api-key`, `clientSecret`.
-const SECRET_KEYS: [&str; 15] = [
+/// Words that make a key name a secret's, compared without case, `_` or `-`,
+/// with or without a plural `s`. A name matches when it ends in one
+/// (`PGPASSWORD`, `secretAccessKey`) or holds one as a part between `_`, `-`
+/// and camel-case changes (`DBPassword`, `aws_secret_key_id`).
+const SECRET_WORDS: [&str; 16] = [
     "password",
     "passwd",
     "pwd",
     "passphrase",
     "secret",
     "token",
-    "sig",
-    "signature",
     "apikey",
-    "api_key",
-    "access_key",
-    "secret_key",
-    "private_key",
+    "accesskey",
+    "secretkey",
+    "privatekey",
     "accountkey",
-    "sharedaccesskey",
+    "credential",
+    "auth",
+    "authorization",
+    "signature",
+    "sig",
 ];
 
 /// Prefixes that providers put on their tokens.
@@ -104,10 +110,73 @@ const PREFIXES: [&str; 16] = [
     "AIza",
 ];
 
+/// What marker text already in the input becomes, so it never equals a marker
+/// this run issues.
+const QUOTED: &str = "[quoted REDACTED credential ";
+
 /// `text` with each URL password, keyed secret and credential-shaped word
-/// replaced by its marker.
+/// replaced by its marker, and marker text it already held marked as quoted.
 pub fn credentials(text: &str) -> String {
-    words(&keyed(&url_passwords(text)))
+    words(&keyed(&url_passwords(&pem_keys(
+        &text.replace(MARKER, QUOTED),
+    ))))
+}
+
+/// Replaces the body of each PEM private-key block, across lines, up to its
+/// `-----END` line or the text's end.
+fn pem_keys(text: &str) -> String {
+    const BEGIN: &str = "-----BEGIN ";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(begin) = rest.find(BEGIN) {
+        let after = begin + BEGIN.len();
+        let header = rest[after..].find("-----").map(|at| after + at + 5);
+        let Some(body) = header.filter(|&end| rest[after..end].contains("PRIVATE KEY")) else {
+            out.push_str(&rest[..after]);
+            rest = &rest[after..];
+            continue;
+        };
+        let end = rest[body..]
+            .find("-----END")
+            .map_or(rest.len(), |at| body + at);
+        let block = &rest[body..end];
+        let key = block.trim();
+        let start = body + block.len() - block.trim_start().len();
+        out.push_str(&rest[..start]);
+        if !key.is_empty() {
+            out.push_str(&marker(key));
+        }
+        rest = &rest[start + key.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether `text` is an accounting system's identifier, kept as written in an
+/// identifier column: a GUID, perhaps in braces, or hexadecimal digits, alone
+/// or after a prefix of up to 8 letters and `_`, `-`, `.` or `:`.
+pub fn identifier(text: &str) -> bool {
+    let bare = text
+        .strip_prefix('{')
+        .and_then(|inner| inner.strip_suffix('}'))
+        .unwrap_or(text);
+    let id = |text: &str| {
+        guid(text) || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    id(bare)
+        || bare
+            .split_once(['_', '-', '.', ':'])
+            .is_some_and(|(prefix, rest)| {
+                prefix.len() <= 8 && prefix.bytes().all(|b| b.is_ascii_alphabetic()) && id(rest)
+            })
+}
+
+fn guid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups
+            .iter()
+            .all(|group| group.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn is_word(c: char) -> bool {
@@ -119,38 +188,67 @@ fn is_key(b: u8) -> bool {
 }
 
 fn secret_key(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase().replace('-', "_");
+    let secret = |part: &str| {
+        let lower = part.replace(['_', '-'], "").to_ascii_lowercase();
+        let singular = lower.strip_suffix('s').unwrap_or(&lower);
+        SECRET_WORDS
+            .iter()
+            .any(|word| lower.ends_with(word) || singular.ends_with(word))
+    };
+    let whole = |part: &str| {
+        let lower = part.to_ascii_lowercase();
+        let singular = lower.strip_suffix('s').unwrap_or(&lower);
+        SECRET_WORDS.contains(&lower.as_str()) || SECRET_WORDS.contains(&singular)
+    };
     let bytes = name.as_bytes();
-    SECRET_KEYS.iter().any(|key| {
-        lower.replace('_', "") == key.replace('_', "")
-            || lower.strip_suffix(key).is_some_and(|head| {
-                let at = head.len();
-                head.ends_with('_')
-                    || (at > 0
-                        && bytes[at].is_ascii_uppercase()
-                        && !bytes[at - 1].is_ascii_uppercase())
-            })
-    })
+    let mut start = 0;
+    for at in 1..=bytes.len() {
+        let cut = at == bytes.len()
+            || matches!(bytes[at], b'_' | b'-')
+            || matches!(bytes[at - 1], b'_' | b'-')
+            || (bytes[at].is_ascii_uppercase()
+                && (!bytes[at - 1].is_ascii_uppercase()
+                    || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase)));
+        if cut {
+            if whole(&name[start..at]) {
+                return true;
+            }
+            start = at;
+        }
+    }
+    secret(name)
+}
+
+/// Whether a key name is an `Authorization` header's, whose value starts with
+/// a scheme such as `Basic`.
+fn authorization(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with("authorization")
+}
+
+/// The first byte after spaces, tabs and no-break spaces from `at`, and with
+/// `lines` after line breaks too.
+fn skip_spaces(bytes: &[u8], mut at: usize, lines: bool) -> usize {
+    loop {
+        match bytes.get(at..) {
+            Some([b' ' | b'\t', ..]) => at += 1,
+            Some([b'\n' | b'\r', ..]) if lines => at += 1,
+            Some([0xC2, 0xA0, ..]) => at += 2,
+            _ => return at,
+        }
+    }
 }
 
 /// Where a value starts after a key name: an optional closing quote, spaces,
-/// `=` or `:` (or `%3D`, `%3A`), then any white space.
+/// `=` or `:`, then any white space.
 fn separator(bytes: &[u8], mut at: usize) -> Option<usize> {
     if matches!(bytes.get(at), Some(b'"' | b'\'')) {
         at += 1;
     }
-    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
-        at += 1;
+    at = skip_spaces(bytes, at, false);
+    if !matches!(bytes.get(at), Some(b'=' | b':')) {
+        return None;
     }
-    match bytes.get(at..) {
-        Some([b'=' | b':', ..]) => at += 1,
-        Some([b'%', b'3', b'd' | b'D' | b'a' | b'A', ..]) => at += 3,
-        _ => return None,
-    }
-    while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-        at += 1;
-    }
-    Some(at)
+    Some(skip_spaces(bytes, at + 1, true))
 }
 
 /// Whether a `name=` pair, or with `colon` a `name:` pair, starts at `at`.
@@ -166,10 +264,11 @@ fn pair_at(bytes: &[u8], mut at: usize, colon: bool) -> bool {
 }
 
 /// The value starting at `start`: inside its quotes, or else up to the line's
-/// end or a `;`, `,`, `&` or space run that ends the text or starts another
-/// pair: `name=`, or `name:` after a `;`, `,` or `&`, so a passphrase with a
-/// colon after a space stays whole. A sentence's closing full stop is left out.
-fn value_end(bytes: &[u8], start: usize) -> (usize, usize) {
+/// end or a `;`, `,`, `&` or space run after `scan` that ends the text or
+/// starts another pair: `name=`, or `name:` after a `;`, `,` or `&`, so a
+/// passphrase with a colon after a space stays whole. A sentence's closing
+/// full stop is left out.
+fn value_end(bytes: &[u8], start: usize, scan: usize) -> (usize, usize) {
     if let Some(&quote @ (b'"' | b'\'')) = bytes.get(start) {
         let mut at = start + 1;
         while let Some(&b) = bytes.get(at) {
@@ -184,7 +283,7 @@ fn value_end(bytes: &[u8], start: usize) -> (usize, usize) {
         return (start + 1, end);
     }
     let delimiter = |b: &u8| matches!(b, b' ' | b'\t' | b';' | b',' | b'&');
-    let mut at = start;
+    let mut at = scan;
     let mut end = loop {
         match bytes.get(at) {
             None | Some(b'\n' | b'\r') => break at,
@@ -212,9 +311,44 @@ fn value_end(bytes: &[u8], start: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// Replaces the value after each secret's key name.
+/// `text` with its `%XX` escapes decoded, again until none is left or 3
+/// times, and where in `text` each decoded byte starts, with `text`'s length
+/// last.
+fn percent_decoded(text: &str) -> (Vec<u8>, Vec<usize>) {
+    let mut bytes = text.as_bytes().to_vec();
+    let mut starts: Vec<usize> = (0..=bytes.len()).collect();
+    for _ in 0..3 {
+        let mut decoded = Vec::with_capacity(bytes.len());
+        let mut moved = Vec::with_capacity(starts.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            moved.push(starts[at]);
+            let escape = bytes.get(at + 1..at + 3).filter(|_| bytes[at] == b'%');
+            match escape.and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok())
+            {
+                Some(byte) => {
+                    decoded.push(byte);
+                    at += 3;
+                }
+                None => {
+                    decoded.push(bytes[at]);
+                    at += 1;
+                }
+            }
+        }
+        if decoded.len() == bytes.len() {
+            break;
+        }
+        moved.push(text.len());
+        (bytes, starts) = (decoded, moved);
+    }
+    (bytes, starts)
+}
+
+/// Replaces the value after each secret's key name, matched in the text with
+/// its percent escapes decoded.
 fn keyed(text: &str) -> String {
-    let bytes = text.as_bytes();
+    let (bytes, starts) = percent_decoded(text);
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     let mut at = 0;
@@ -227,19 +361,31 @@ fn keyed(text: &str) -> String {
         while at < bytes.len() && is_key(bytes[at]) {
             at += 1;
         }
-        if !secret_key(&text[start..at]) {
+        let name = String::from_utf8_lossy(&bytes[start..at]);
+        if !secret_key(&name) {
             continue;
         }
-        let Some(value) = separator(bytes, at) else {
+        let Some(value) = separator(&bytes, at) else {
             continue;
         };
-        let (from, to) = value_end(bytes, value);
-        if text[from..to].trim().len() < 4 {
+        // An `Authorization` value's scheme word is part of the value.
+        let scheme = bytes[value..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphabetic())
+            .count();
+        let scan = if authorization(&name) && bytes.get(value + scheme) == Some(&b' ') {
+            skip_spaces(&bytes, value + scheme, false)
+        } else {
+            value
+        };
+        let (from, to) = value_end(&bytes, value, scan);
+        if bytes[from..to].trim_ascii().len() < 4 {
             continue;
         }
-        out.push_str(&text[copied..from]);
-        out.push_str(&marker(&text[from..to]));
-        copied = to;
+        let (from_text, to_text) = (starts[from], starts[to]);
+        out.push_str(&text[copied..from_text]);
+        out.push_str(&marker(&text[from_text..to_text]));
+        copied = to_text;
         at = to;
     }
     out.push_str(&text[copied..]);
@@ -300,7 +446,14 @@ fn words(text: &str) -> String {
         };
         for piece in core[..whole].split_inclusive(['/', '=', '.']) {
             let body = piece.trim_end_matches(['/', '=', '.']);
-            if shaped(body) || decoded_shaped(body) {
+            // Escapes would add case and digit changes, so such a piece is
+            // tested decoded.
+            let hit = if body.contains('%') {
+                decoded_shaped(body)
+            } else {
+                shaped(body)
+            };
+            if hit {
                 out.push_str(&marker(body));
                 out.push_str(&piece[body.len()..]);
             } else {
@@ -332,49 +485,18 @@ fn jwt(word: &str) -> bool {
     word.contains("eyJ") && word.matches('.').count() >= 2 && word.len() >= 24
 }
 
-/// Whether a piece holding `%XX` escapes decodes to a credential-shaped piece.
+/// Whether a piece decodes to a credential-shaped piece.
 fn decoded_shaped(word: &str) -> bool {
-    if !word.contains('%') {
-        return false;
-    }
-    let bytes = word.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let escape = bytes
-            .get(index + 1..index + 3)
-            .filter(|_| bytes[index] == b'%');
-        match escape.and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()) {
-            Some(byte) => {
-                decoded.push(byte);
-                index += 3;
-            }
-            None => {
-                decoded.push(bytes[index]);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded)
-        .split(|c: char| !is_word(c) || "%/=.".contains(c))
+    String::from_utf8_lossy(&percent_decoded(word).0)
+        .split(|c: char| !is_word(c) || "/=.".contains(c))
         .any(shaped)
 }
 
-/// Whether hyphen-separated groups hold a GUID such as
-/// `8d1a8f4e-1b2c-4d3e-9f40-123456789abc`, perhaps with a prefix or suffix.
+/// Whether a word is a GUID such as `8d1a8f4e-1b2c-4d3e-9f40-123456789abc`,
+/// perhaps with a prefix and a suffix of at most 16 characters each, so a long
+/// token joined to a GUID is still tested.
 fn holds_guid(word: &str) -> bool {
-    let groups: Vec<&[u8]> = word.as_bytes().split(|&b| b == b'-').collect();
-    let hex = |group: &[u8]| group.iter().all(u8::is_ascii_hexdigit);
-    groups.windows(5).any(|window| {
-        let (first, last) = (window[0], window[4]);
-        first.len() >= 8
-            && hex(&first[first.len() - 8..])
-            && window[1..4]
-                .iter()
-                .all(|group| group.len() == 4 && hex(group))
-            && last.len() >= 12
-            && hex(&last[..12])
-    })
+    (0..=16).any(|at| word.len() <= at + 52 && word.get(at..at + 36).is_some_and(guid))
 }
 
 /// 32 or more hexadecimal digits that mix digits and letters, in one run or

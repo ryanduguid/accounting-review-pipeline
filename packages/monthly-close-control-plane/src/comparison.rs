@@ -301,6 +301,8 @@ pub fn compare_with(
         current_pack,
         capture(&config.current_tb, "Comparison trial balance")?,
     )?;
+    crate::drivers::unredacted_keys(&previous.document)?;
+    crate::drivers::unredacted_keys(&current.document)?;
     if previous.tenant != current.tenant {
         return Err("Compared packs must belong to the same tenant.".into());
     }
