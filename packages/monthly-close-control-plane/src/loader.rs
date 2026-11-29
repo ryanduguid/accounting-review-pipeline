@@ -214,11 +214,14 @@ pub(crate) fn json_input_text(
     path: &Path,
     empty: bool,
 ) -> Result<String> {
-    let text = value
-        .as_pystr()
-        .expect("validated text member")
-        .redactable(&format!("{}: row {row} {field}", pypath::text(path)))?;
-    input_text(Some(&text), field, row, path, empty)
+    let points = value.as_pystr().expect("validated text member");
+    if points.0.iter().any(|&cp| (0xd800..=0xdfff).contains(&cp)) {
+        return Err(format!(
+            "{}: row {row} {field} contains a control or formatting character.",
+            pypath::text(path)
+        ));
+    }
+    input_text(points.to_utf8().as_deref(), field, row, path, empty)
 }
 
 pub(crate) struct CsvRows<'a> {

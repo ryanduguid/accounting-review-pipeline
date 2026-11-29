@@ -3981,6 +3981,23 @@ fn expected_reconciliation_html(value: &Json) -> Result<Json> {
     )))
 }
 
+/// The Python reference names the review pack in the refusal of a coding
+/// evidence or response file that repeats a member; the native refusal names
+/// the file at fault.
+fn with_faulty_file_named(request: &Json, expected: &Json) -> Option<Json> {
+    let error = expected.get("error")?.as_pystr()?.to_utf8()?;
+    let file = ["classify", "compare"]
+        .into_iter()
+        .zip(["coding.json", "responses.json"])
+        .find_map(|(op, file)| request.at("op").is_str(op).then_some(file))?;
+    let named = error.replacen(
+        "JSON: close-review-pack.json: member ",
+        &format!("JSON: {file}: member "),
+        1,
+    );
+    (named != error).then(|| Json::object([("error", Json::str(&named))]))
+}
+
 fn with_licence_notices(request: &Json, expected: &Json) -> Result<Option<Json>> {
     const CLI_NOTICE: &str = concat!(
         "\nCopyright 2026 Ryan Duguid. No warranty.\n",
@@ -4051,7 +4068,8 @@ fn run_batch(corpus: &Corpus, python: &Path, root: &Path, executable: &Path) -> 
     for (index, ((name, actual), expected)) in names.iter().zip(&actual).zip(&expected).enumerate()
     {
         let value = probe::decode(expected)?;
-        let amended = with_licence_notices(&corpus.0[index], &value)?;
+        let amended = with_licence_notices(&corpus.0[index], &value)?
+            .or_else(|| with_faulty_file_named(&corpus.0[index], &value));
         if probe::encode(&probe::decode(actual)?)
             != probe::encode(amended.as_ref().unwrap_or(&value))
         {

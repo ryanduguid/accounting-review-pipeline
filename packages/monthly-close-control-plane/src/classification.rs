@@ -145,7 +145,7 @@ pub fn classify_with(
             LoadError::Invalid => diagnostic.unwrap(),
             LoadError::DuplicateKey(key) => format!(
                 "{}: member {} appears more than once",
-                pypath::text(&assertions.path),
+                pypath::text(Path::new(assertions.path.file_name().unwrap_or_default())),
                 pytext::repr_os(&crate::redact::credentials(&key.os_text()))
             ),
             LoadError::Crash(reason) => reason,

@@ -39,12 +39,11 @@ impl PyStr {
         self.0.iter().map(|&cp| char::from_u32(cp)).collect()
     }
 
-    /// The text, or a refusal naming `what` when it holds a lone surrogate
-    /// (half of an emoji cut at a UTF-16 boundary): such text has no UTF-8
-    /// form, so it could not pass the credential redactor.
-    pub fn redactable(&self, what: &str) -> Result<String, String> {
-        self.to_utf8()
-            .ok_or_else(|| format!("{what} contains a control or formatting character."))
+    /// The text with credential-shaped values replaced. Text holding a lone
+    /// surrogate (half of an emoji cut at a UTF-16 boundary) has no UTF-8
+    /// form, so it is redacted in its carried form and read back.
+    pub fn redacted(&self) -> PyStr {
+        PyStr::from_os_text(&crate::redact::credentials(&self.os_text()))
     }
 
     pub fn is(&self, text: &str) -> bool {
