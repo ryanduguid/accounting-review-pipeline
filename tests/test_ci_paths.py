@@ -37,6 +37,15 @@ def configured_ci_paths(workflow: str) -> list[str]:
     return [line.strip() for line in match.group(2).splitlines() if line.strip()]
 
 
+def configured_components() -> tuple[str, list[str]]:
+    """ci.yml's CI_COMPONENTS block and its Rust matrix's component directories."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    block = re.search(r"(?m)^(\s+)CI_COMPONENTS: \|\n((?:\1  .*\n)+)", text)
+    matrix = re.search(r"(?m)^\s+package_dir: \[(.*)\]$", text)
+    assert block is not None and matrix is not None, "ci.yml lost its component selection"
+    return block.group(2), [name.strip() for name in matrix.group(1).split(",")]
+
+
 class NativeAuditTests(unittest.TestCase):
     def run_audit(self, locks: list[str], *, failed_lock: str = "", broken_git: bool = False):
         """Run the workflow's real shell step against a disposable tracked tree."""
@@ -294,6 +303,80 @@ class SelectionTests(unittest.TestCase):
                 for path in paths:
                     self.assertTrue(select_paths.matches([path], patterns), path)
                 self.assertFalse(select_paths.matches(["docs/note.md"], patterns))
+
+
+EAA = "packages/elizabeth-anne-alexander"
+EVATT = "packages/evatt"
+XERO = "packages/xero-trial-balance-export"
+GATE = "packages/review-ready-gate"
+CLOSE = "packages/monthly-close-control-plane"
+EXCEL = "adapters/accounting-excel-toolkit"
+GRANT = "apps/grant-acquittal-workpapers"
+POWER_BI = "apps/australian-accounting-power-bi"
+EVERY = [EAA, EVATT, XERO, GATE, CLOSE, EXCEL, GRANT, POWER_BI]
+
+
+class ComponentSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        text, self.matrix = configured_components()
+        self.graph = select_paths.parse_components(text)
+
+    def test_matrix_and_selection_name_the_same_components(self) -> None:
+        self.assertEqual(list(self.graph), self.matrix)
+        self.assertEqual(self.matrix, EVERY)
+
+    def test_changed_paths_select_components_and_dependents(self) -> None:
+        # The workflow's own CI_COMPONENTS: a stale local copy would hide a lost dependent.
+        for paths, expected in (
+            (["packages/evatt/src/lib.rs"], [EVATT]),
+            (["packages/evatt/README.md"], [EVATT]),
+            (["packages/review-ready-gate/src/engine.rs"], [GATE, CLOSE, POWER_BI]),
+            (["packages/monthly-close-control-plane/src/mcp.rs"], [CLOSE, POWER_BI]),
+            (["apps/australian-accounting-power-bi/src/main.rs"], [POWER_BI]),
+            (["apps/grant-acquittal-workpapers/a.rs", "packages/evatt/b.rs"], [EVATT, GRANT]),
+            (["packages/evatt/a.rs", "uv.lock"], EVERY),
+            ([".github/workflows/ci.yml"], EVERY),
+            ([".github/ci/select_paths.py"], EVERY),
+            (["tests/support/child_profile.rs"], EVERY),
+            (["tests/joined-conformance/Cargo.lock"], EVERY),
+            (["contracts/xero-trial-balance-v1/schema.json"], EVERY),
+            (["fuzz/Cargo.toml"], EVERY),
+            (["README.md"], EVERY),
+            (["packages/evatt-copy/src/lib.rs"], EVERY),
+            ([], EVERY),
+        ):
+            with self.subTest(paths=paths):
+                self.assertEqual(select_paths.select_components(paths, self.graph), expected)
+
+    def test_unknown_dependent_fails(self) -> None:
+        with self.assertRaises(ValueError):
+            select_paths.parse_components("packages/evatt: packages/missing\n")
+
+    def test_cli_selects_every_component_without_a_known_base(self) -> None:
+        environment = {**os.environ, "CI_BASE": "", "CI_COMPONENTS": "packages/evatt:\napps/x:\n"}
+        result = subprocess.run([sys.executable, str(ROOT / ".github/ci/select_paths.py")],
+                                env=environment, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'components=["packages/evatt", "apps/x"]\n')
+
+    def test_known_base_selects_from_the_diff(self) -> None:
+        with (
+            patch.dict(
+                select_paths.os.environ,
+                {"CI_BASE": "known", "CI_COMPONENTS": "packages/evatt:\n\napps/x: packages/evatt\n"},
+            ),
+            patch.object(
+                select_paths.subprocess,
+                "run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], 0, stdout="apps/x/a.rs\0"),
+                ],
+            ),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            select_paths.main()
+        self.assertEqual(output.getvalue(), 'components=["packages/evatt", "apps/x"]\n')
 
 
 if __name__ == "__main__":
