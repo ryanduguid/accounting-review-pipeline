@@ -291,10 +291,8 @@ fn only_profiles_with_a_bank_rec_slot_accept_bank_accounts_and_bad_status_is_ref
     assert!(crate::loader::load_bank_rec(&snap).is_err());
 }
 
-#[test]
-fn pack_evidence_controls_flag_unreferenced_damaged_and_schedule_required_files() {
-    let tmp = TempDir::new();
-    let dir = copy_pack(&tmp, "year-end-ready", "ev-ctrl");
+fn damaged_year_end_pack(tmp: &TempDir) -> std::path::PathBuf {
+    let dir = copy_pack(tmp, "year-end-ready", "ev-ctrl");
     let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace(
@@ -319,6 +317,13 @@ fn pack_evidence_controls_flag_unreferenced_damaged_and_schedule_required_files(
         b"cited by the tie-out matrix",
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn pack_evidence_controls_flag_unreferenced_damaged_and_schedule_required_files() {
+    let tmp = TempDir::new();
+    let dir = damaged_year_end_pack(&tmp);
     let note = dir.join("ack.json");
     fs::write(
         &note,
@@ -390,46 +395,34 @@ fn evidence_links_round_trip_through_render_and_detect_csv_or_md_tampering() {
     assert!(csv.contains("evidence_file") && csv.contains("extra note.txt"));
     assert_eq!(report::evidence_markdown(&[]), "-");
 
-    let bad_csv = tmp.join("bad-csv");
-    report::write_review_pack(&pack, &bad_csv).unwrap();
-    let edited = fs::read_to_string(bad_csv.join("findings.csv"))
-        .unwrap()
-        .replace(",extra note.txt\r\n", ",other.txt\r\n");
-    fs::write(bad_csv.join("findings.csv"), edited).unwrap();
-    assert!(
-        viewer::verify_pack(&bad_csv)
-            .err()
+    let tamper = |name: &str, file: &str, from: &str, to: &str| {
+        let out = tmp.join(name);
+        report::write_review_pack(&pack, &out).unwrap();
+        let edited = fs::read_to_string(out.join(file))
             .unwrap()
-            .contains("evidence_file disagrees")
-    );
-
-    let bad_sha = tmp.join("bad-sha");
-    report::write_review_pack(&pack, &bad_sha).unwrap();
-    let edited = fs::read_to_string(bad_sha.join("readiness-pack.json"))
-        .unwrap()
-        .replace(sha.as_str(), &"0".repeat(64));
-    fs::write(bad_sha.join("readiness-pack.json"), edited).unwrap();
+            .replace(from, to);
+        fs::write(out.join(file), edited).unwrap();
+        viewer::verify_pack(&out).err().unwrap()
+    };
+    let zeros = "0".repeat(64);
     assert!(
-        viewer::verify_pack(&bad_sha)
-            .err()
-            .unwrap()
-            .contains("evidence disagrees")
+        tamper(
+            "bad-csv",
+            "findings.csv",
+            ",extra note.txt\r\n",
+            ",other.txt\r\n"
+        )
+        .contains("evidence_file disagrees")
     );
-
-    let bad_md = tmp.join("bad-md");
-    report::write_review_pack(&pack, &bad_md).unwrap();
-    let edited = fs::read_to_string(bad_md.join("readiness-summary.md"))
-        .unwrap()
-        .replace(
+    assert!(tamper("bad-sha", "readiness-pack.json", sha, &zeros).contains("evidence disagrees"));
+    assert!(
+        tamper(
+            "bad-md",
+            "readiness-summary.md",
             "| extra note.txt (file, sha256 ",
             "| other.txt (file, sha256 ",
-        );
-    fs::write(bad_md.join("readiness-summary.md"), edited).unwrap();
-    assert!(
-        viewer::verify_pack(&bad_md)
-            .err()
-            .unwrap()
-            .contains("evidence disagrees")
+        )
+        .contains("evidence disagrees")
     );
 }
 
