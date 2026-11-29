@@ -231,3 +231,5 @@ and `src/tests/ignore.rs` covers it instead.
 $oracleScript = 'C:\path\to\grant_workpaper.py'
 python -I tests\differential\differential.py --script $oracleScript --binary target\debug\grant-workpaper.exe --cases 1500 --seed 20261012
 ```
+
+<!-- CI selection probe: not for merge. -->
