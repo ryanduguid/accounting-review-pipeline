@@ -1119,3 +1119,51 @@ fn classify_joins_hexadecimal_ids_as_plain_ones() {
         outcome(&classified(&temp, "check", HEX_IDS[0], Some(HEX_IDS[1])));
     assert_eq!((status.as_str(), items.len(), unmatched), ("PASS", 24, 0));
 }
+
+/// The `--equity-currency-evidence` text is shown in the pack and summary, so
+/// it passes through the redactor too.
+#[test]
+fn equity_currency_evidence_is_redacted() {
+    let temp = TempDir::new();
+    let (current, prior) = (
+        example("current_trial_balance.csv"),
+        example("prior_trial_balance.csv"),
+    );
+    let digest = |path: &Path| sha256(&fs::read(path).unwrap());
+    let schedule = temp.join("equity.json");
+    fs::write(
+        &schedule,
+        format!(
+            r#"{{"schema_version":1,"tenant":"Varrock Ventures Pty Ltd","opening_date":"2026-06-30",
+            "closing_date":"2026-07-31","currency":"AUD","basis":"ledger_equity",
+            "prior_source_sha256":"{}","current_source_sha256":"{}",
+            "equity_account_ids":["900"],"complete":true,"movements":[]}}"#,
+            digest(&prior),
+            digest(&current)
+        ),
+    )
+    .unwrap();
+    let pack = temp.join("pack");
+    let evidence = format!("FX memo, portal {}", planted(0));
+    let output = run(&[
+        "review",
+        "--current",
+        path(&current),
+        "--prior",
+        path(&prior),
+        "--equity-schedule",
+        path(&schedule),
+        "--equity-currency",
+        "AUD",
+        "--equity-currency-evidence",
+        &evidence,
+        "--output",
+        path(&pack),
+    ]);
+    assert_no_secret("review", &output, &[&pack]);
+    let summary = fs::read_to_string(pack.join("close-summary.md")).unwrap();
+    assert!(
+        summary.contains("FX memo, portal Bearer [REDACTED credential"),
+        "{summary}"
+    );
+}

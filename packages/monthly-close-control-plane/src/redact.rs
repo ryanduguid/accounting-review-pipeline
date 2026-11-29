@@ -20,7 +20,12 @@
 //! BSBs, ABNs, account numbers and hyphenated references stay as written.
 //!
 //! Key names are matched after percent-decoding, by the words in
-//! [`SECRET_WORDS`].
+//! [`SECRET_WORDS`]. Quotes and `://` may be backslash-escaped, any Unicode
+//! space may stand for a space, and a value may follow on the next line after
+//! `\`, a YAML `|` or `>`, or `Authorization: Bearer` or `Basic`.
+//!
+//! Each scan moves forward, and a value after `pass` that an earlier scan
+//! found digit-free is not scanned again, so the cost is linear in the text.
 //!
 //! Each distinct value gets its own numbered marker, `[REDACTED credential 1]`
 //! onwards, so 2 different identifiers never merge into one. Marker text that
@@ -38,6 +43,20 @@ thread_local! {
     static REDACTED: Cell<usize> = const { Cell::new(0) };
     static NUMBERS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
 }
+
+#[cfg(test)]
+thread_local! {
+    static SCANNED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts the bytes a value scan reads, so a test can hold the cost linear.
+#[cfg(test)]
+fn scanned(bytes: usize) {
+    SCANNED.with(|count| count.set(count.get() + bytes));
+}
+
+#[cfg(not(test))]
+const fn scanned(_: usize) {}
 
 /// Replacements made on this thread since the last call; resets the count. A
 /// value read twice is counted twice.
@@ -275,6 +294,31 @@ fn phrase_start(bytes: &[u8], mut start: usize) -> usize {
     start
 }
 
+/// Dashes that link a key name to its value: hyphen-minus, the Unicode
+/// hyphens and dashes from U+2010 to U+2015, the minus sign and their small
+/// and full-width forms.
+const DASHES: [&str; 10] = [
+    "-", "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2015}", "\u{2212}",
+    "\u{FE63}", "\u{FF0D}",
+];
+
+/// The length of the space other than a space or tab that `bytes` starts
+/// with, such as a no-break, thin or ideographic space, or 0. Line and
+/// paragraph separators are not spaces.
+fn wide_space(bytes: &[u8]) -> usize {
+    let len = match bytes.first().copied() {
+        Some(0xC2..=0xDF) => 2,
+        Some(0xE0..=0xEF) => 3,
+        _ => return 0,
+    };
+    bytes
+        .get(..len)
+        .and_then(|head| std::str::from_utf8(head).ok())
+        .and_then(|text| text.chars().next())
+        .filter(|&c| c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}'))
+        .map_or(0, char::len_utf8)
+}
+
 /// Where a value starts after a key name and spaces, then `is`, `was` or a
 /// dash and spaces, or spaces alone: how a person writes `PIN is 4821`.
 fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
@@ -282,14 +326,19 @@ fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
     if start == at {
         return None;
     }
-    let word = bytes[start..]
-        .iter()
-        .take_while(|b| !b.is_ascii_whitespace())
-        .count();
+    let mut word = 0;
+    while bytes
+        .get(start + word)
+        .is_some_and(|b| !b.is_ascii_whitespace() && wide_space(&bytes[start + word..]) == 0)
+    {
+        word += 1;
+    }
+    scanned(word);
     let after = skip_spaces(bytes, start + word, false);
     let linked = after > start + word
-        && ["is", "was", "-", "\u{2013}", "\u{2014}"]
+        && ["is", "was"]
             .iter()
+            .chain(&DASHES)
             .any(|link| bytes[start..start + word].eq_ignore_ascii_case(link.as_bytes()));
     let value = if linked { after } else { start };
     bytes
@@ -302,12 +351,12 @@ fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
 /// `;`, `&`, `<` or `>`, without a closing bracket or punctuation.
 fn word_end(bytes: &[u8], start: usize) -> (usize, usize) {
     let mut end = start;
-    while bytes
-        .get(end)
-        .is_some_and(|b| !b.is_ascii_whitespace() && !b"\"'\\,;&<>".contains(b))
-    {
+    while bytes.get(end).is_some_and(|b| {
+        !b.is_ascii_whitespace() && !b"\"'\\,;&<>".contains(b) && wide_space(&bytes[end..]) == 0
+    }) {
         end += 1;
     }
+    scanned(end - start);
     while end > start && b".,;:)]}".contains(&bytes[end - 1]) {
         end -= 1;
     }
@@ -327,30 +376,50 @@ fn authorization(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with("authorization")
 }
 
-/// The first byte after spaces, tabs and no-break spaces from `at`, and with
+/// The first byte after spaces, tabs and wider spaces from `at`, and with
 /// `lines` after line breaks too.
 fn skip_spaces(bytes: &[u8], mut at: usize, lines: bool) -> usize {
     loop {
         match bytes.get(at..) {
             Some([b' ' | b'\t', ..]) => at += 1,
             Some([b'\n' | b'\r', ..]) if lines => at += 1,
-            Some([0xC2, 0xA0, ..]) => at += 2,
+            Some(rest) if wide_space(rest) > 0 => at += wide_space(rest),
             _ => return at,
         }
     }
 }
 
-/// Where a value starts after a key name: an optional closing quote, spaces,
-/// `=` or `:`, then any white space.
+/// Where a value starts after a key name: an optional closing quote, perhaps
+/// escaped with a backslash, spaces, `=` or `:`, then any white space. A value
+/// continued on the next line, after `\` or a YAML block scalar's `|` or `>`
+/// with its chomping and indentation marks, starts there.
 fn separator(bytes: &[u8], mut at: usize) -> Option<usize> {
-    if matches!(bytes.get(at), Some(b'"' | b'\'')) {
+    if bytes.get(at) == Some(&b'\\') && matches!(bytes.get(at + 1), Some(b'"' | b'\'')) {
+        at += 2;
+    } else if matches!(bytes.get(at), Some(b'"' | b'\'')) {
         at += 1;
     }
     at = skip_spaces(bytes, at, false);
     if !matches!(bytes.get(at), Some(b'=' | b':')) {
         return None;
     }
-    Some(skip_spaces(bytes, at + 1, true))
+    let value = skip_spaces(bytes, at + 1, true);
+    let mark = match bytes.get(value) {
+        Some(b'\\') => 1,
+        Some(b'|' | b'>') => {
+            1 + bytes[value + 1..]
+                .iter()
+                .take(2)
+                .take_while(|b| matches!(b, b'-' | b'+' | b'1'..=b'9'))
+                .count()
+        }
+        _ => 0,
+    };
+    let after = skip_spaces(bytes, value + mark, false);
+    if mark > 0 && matches!(bytes.get(after), Some(b'\n' | b'\r')) {
+        return Some(skip_spaces(bytes, after, true));
+    }
+    Some(value)
 }
 
 /// Whether a `name=` pair, or with `colon` a `name:` pair, starts at `at`.
@@ -371,18 +440,8 @@ fn pair_at(bytes: &[u8], mut at: usize, colon: bool) -> bool {
 /// passphrase with a colon after a space stays whole. A sentence's closing
 /// full stop, and a closing bracket the value does not open, are left out.
 fn value_end(bytes: &[u8], start: usize, scan: usize) -> (usize, usize) {
-    if let Some(&quote @ (b'"' | b'\'')) = bytes.get(start) {
-        let mut at = start + 1;
-        while let Some(&b) = bytes.get(at) {
-            match b {
-                b'\\' => at += 2,
-                b'\n' | b'\r' => break,
-                _ if b == quote => break,
-                _ => at += 1,
-            }
-        }
-        let end = at.min(bytes.len());
-        return (start + 1, end);
+    if let Some(quoted) = quoted_value(bytes, start) {
+        return quoted;
     }
     let delimiter = |b: &u8| matches!(b, b' ' | b'\t' | b';' | b',' | b'&');
     let mut at = scan;
@@ -407,20 +466,64 @@ fn value_end(bytes: &[u8], start: usize, scan: usize) -> (usize, usize) {
             Some(_) => at += 1,
         }
     };
-    // A closing bracket is the text's when the value does not open it.
-    let unopened = |end: usize| {
-        let open = match bytes[end - 1] {
-            b')' => b'(',
-            b']' => b'[',
-            b'}' => b'{',
-            other => return other == b'.',
+    scanned(end - scan);
+    // A closing bracket is the text's when the value does not open it. Only
+    // `.` and closing brackets are cut, so what the value opens stays fixed.
+    let opens = (*b"([{").map(|open| bytes[start..end].contains(&open));
+    scanned(3 * (end - start));
+    while end > start {
+        let cut = match bytes[end - 1] {
+            b')' => !opens[0],
+            b']' => !opens[1],
+            b'}' => !opens[2],
+            other => other == b'.',
         };
-        !bytes[start..end].contains(&open)
-    };
-    while end > start && unopened(end) {
+        if !cut {
+            break;
+        }
         end -= 1;
     }
     (start, end)
+}
+
+/// The value inside the quotes that open at `start`, to its closing quote or
+/// the line's end. A value quoted with backslash-escaped quotes, as in JSON
+/// held in a JSON string, ends at its escaped closing quote.
+fn quoted_value(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    if let Some(quote) = escaped_quote(bytes, start) {
+        let mut at = start + 2;
+        while bytes.get(at).is_some_and(|&b| {
+            !matches!(b, b'\n' | b'\r') && escaped_quote(bytes, at) != Some(quote)
+        }) {
+            at += 1;
+        }
+        scanned(at - start);
+        return Some((start + 2, at));
+    }
+    let quote = bytes
+        .get(start)
+        .copied()
+        .filter(|b| matches!(b, b'"' | b'\''))?;
+    let mut at = start + 1;
+    while let Some(&b) = bytes.get(at) {
+        match b {
+            b'\\' => at += 2,
+            b'\n' | b'\r' => break,
+            _ if b == quote => break,
+            _ => at += 1,
+        }
+    }
+    let end = at.min(bytes.len());
+    scanned(end - start);
+    Some((start + 1, end))
+}
+
+/// The quote at `at` when a backslash escapes it there.
+fn escaped_quote(bytes: &[u8], at: usize) -> Option<u8> {
+    match bytes.get(at..at + 2) {
+        Some([b'\\', quote @ (b'"' | b'\'')]) => Some(*quote),
+        _ => None,
+    }
 }
 
 /// `text` with its `%XX` escapes decoded, again until none is left or 3
@@ -457,22 +560,56 @@ fn percent_decoded(text: &str) -> (Vec<u8>, Vec<usize>) {
     (bytes, starts)
 }
 
-/// Where the value after the key name `name`, which ends at `at`, starts and
-/// ends, if it is one to replace.
-fn secret_value(bytes: &[u8], at: usize, name: &str) -> Option<(usize, usize)> {
-    let (from, to, typed) = if let Some(value) = separator(bytes, at) {
-        // An `Authorization` value's scheme word is part of the value.
-        let scheme = bytes[value..]
+/// Where an `Authorization` header's value starting at `value` starts and is
+/// scanned from: its scheme word is part of the value, and a token on the
+/// line after `Bearer` or `Basic` is the value, the scheme kept.
+fn header_scan(bytes: &[u8], value: usize) -> (usize, usize) {
+    let scheme = bytes[value..]
+        .iter()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .count();
+    let after = skip_spaces(bytes, value + scheme, false);
+    let split = matches!(bytes.get(after), Some(b'\n' | b'\r'))
+        && ["bearer", "basic"]
             .iter()
-            .take_while(|b| b.is_ascii_alphabetic())
-            .count();
-        let scan = if authorization(name) && bytes.get(value + scheme) == Some(&b' ') {
-            skip_spaces(bytes, value + scheme, false)
+            .any(|word| bytes[value..value + scheme].eq_ignore_ascii_case(word.as_bytes()));
+    let next = skip_spaces(bytes, after, true);
+    if split && next < bytes.len() {
+        (next, next)
+    } else {
+        (value, after)
+    }
+}
+
+/// Where the value after the key name `name`, which ends at `at`, starts and
+/// ends, if it is one to replace. `digit_free` holds the last unquoted value
+/// after `pass` found to hold no digit: an unquoted value scan that starts
+/// inside it ends where it ends, so a value after another `pass` there holds
+/// no digit either and is decided without a scan. That keeps the cost linear
+/// on a line such as `pass: a pass: a …`.
+fn secret_value(
+    bytes: &[u8],
+    at: usize,
+    name: &str,
+    digit_free: &mut std::ops::Range<usize>,
+) -> Option<(usize, usize)> {
+    let (from, to, typed) = if let Some(value) = separator(bytes, at) {
+        let typed = last_part(name, "pass");
+        let quoted =
+            matches!(bytes.get(value), Some(b'"' | b'\'')) || escaped_quote(bytes, value).is_some();
+        if typed && !quoted && digit_free.contains(&value) {
+            return None;
+        }
+        let (start, scan) = if authorization(name) {
+            header_scan(bytes, value)
         } else {
-            value
+            (value, value)
         };
-        let (from, to) = value_end(bytes, value, scan);
-        (from, to, last_part(name, "pass"))
+        let (from, to) = value_end(bytes, start, scan);
+        if typed && !quoted && !bytes[from..to].iter().any(u8::is_ascii_digit) {
+            *digit_free = from..to;
+        }
+        (from, to, typed)
     } else {
         let value = loose_separator(bytes, at).filter(|&value| !pair_at(bytes, value, true))?;
         let (from, to) = match bytes[value] {
@@ -484,6 +621,7 @@ fn secret_value(bytes: &[u8], at: usize, name: &str) -> Option<(usize, usize)> {
     // After `pass`, or a name and a space, `is`, `was` or a dash, a value is
     // one only when typed as one: letters and digits, or a PIN's digits.
     let value = bytes[from..to].trim_ascii();
+    scanned(value.len());
     let digits = value.iter().filter(|b| b.is_ascii_digit()).count();
     let mixed = digits > 0 && value.iter().any(u8::is_ascii_alphabetic);
     let pin = digits == value.len() && (last_part(name, "pin") || ends_passcode(name));
@@ -497,6 +635,7 @@ fn keyed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     let mut at = 0;
+    let mut digit_free = 0..0;
     while at < bytes.len() {
         // A marker's words are not a key name.
         if let Some(marker) = [MARKER, QUOTED]
@@ -519,7 +658,7 @@ fn keyed(text: &str) -> String {
         if !secret_key(&name) && !ends_secret(&phrase) {
             continue;
         }
-        let Some((from, to)) = secret_value(&bytes, at, &name) else {
+        let Some((from, to)) = secret_value(&bytes, at, &name, &mut digit_free) else {
             continue;
         };
         let (from_text, to_text) = (starts[from], starts[to]);
@@ -532,12 +671,29 @@ fn keyed(text: &str) -> String {
     out
 }
 
-/// Replaces the password between `scheme://user:` and `@`.
+/// Where the first `://`, or `:\/\/` as JSON may escape it, in `text` ends.
+fn after_scheme(text: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(colon) = text[from..].find(':').map(|at| from + at) {
+        let tail = &text[colon..];
+        if let Some(mark) = ["://", ":\\/\\/"]
+            .iter()
+            .find(|mark| tail.starts_with(**mark))
+        {
+            return Some(colon + mark.len());
+        }
+        from = colon + 1;
+    }
+    None
+}
+
+/// Replaces the password between `scheme://user:` (or `scheme:\/\/user:`)
+/// and `@`.
 fn url_passwords(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("://") {
-        let (head, tail) = rest.split_at(start + 3);
+    while let Some(end) = after_scheme(rest) {
+        let (head, tail) = rest.split_at(end);
         out.push_str(head);
         let authority = tail
             .find(|c: char| "/?#".contains(c) || c.is_whitespace())

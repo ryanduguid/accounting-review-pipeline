@@ -155,7 +155,7 @@ pub fn load_schedule(snapshot: &SourceSnapshot) -> Result<Json> {
     let document = pyjson::loads_detailed(raw).map_err(|(error, diagnostic)| match error {
         LoadError::DuplicateKey(key) => format!(
             "Invalid equity schedule: Duplicate equity JSON field: {}.",
-            key.os_text()
+            crate::redact::credentials(&key.os_text())
         ),
         LoadError::Invalid => format!(
             "Invalid equity schedule: {}",
@@ -377,7 +377,9 @@ pub fn reconcile(
         ("currency", js(inputs.currency.unwrap_or(""))),
         (
             "currency_evidence",
-            js(inputs.currency_evidence.unwrap_or("")),
+            js(&crate::redact::credentials(
+                inputs.currency_evidence.unwrap_or(""),
+            )),
         ),
         ("schedule_sha256", Json::str(&snapshot.sha256)),
         ("complete", document.at("complete").clone()),
@@ -810,5 +812,20 @@ mod tests {
         let reference = "https://files:[REDACTED credential 2]@docs.example/m1";
         assert!(row.at("evidence_reference").is_str(reference));
         assert!(row.at("movement_id").is_str("m1") && row.at("credit").is_str("10.00"));
+    }
+
+    #[test]
+    fn a_duplicated_field_name_is_redacted_from_the_refusal() {
+        let member = concat!("token=Wombat77", "plum");
+        let raw = format!(r#"{{"{member}":1,"{member}":2}}"#);
+        crate::redact::begin();
+        let error = load_schedule(&SourceSnapshot::new(
+            std::path::Path::new("equity.json"),
+            raw.into_bytes(),
+        ));
+        assert_eq!(
+            error.unwrap_err(),
+            "Invalid equity schedule: Duplicate equity JSON field: token=[REDACTED credential 1]."
+        );
     }
 }

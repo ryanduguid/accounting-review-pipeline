@@ -615,7 +615,7 @@ pub fn load_reviewer_acknowledgement(
             LoadError::Invalid => format!("{path}: review note is not valid JSON."),
             LoadError::DuplicateKey(key) => format!(
                 "{path}: review note could not be read (JSON member {} appears more than once.).",
-                pytext::repr_code_points(&key.0)
+                pytext::repr_os(&redact::credentials(&key.os_text()))
             ),
             LoadError::Crash(reason)
                 if reason.contains("recursion") || reason.contains("nested") =>
@@ -807,14 +807,25 @@ mod tests {
     #[test]
     fn an_acknowledgement_comment_is_redacted() {
         let note = snapshot(concat!(
-            r#"{"reviewer_initials":"RD","reviewed_on":"2026-03-31","#,
+            r#"{"reviewer_initials":"pw Ab1c","reviewed_on":"2026-03-31","#,
             r#""comment":"Portal PW: Wombat77"#,
             r#"plum"}"#
         ));
         crate::redact::begin();
         let read = load_reviewer_acknowledgement(Some(&note)).unwrap().unwrap();
-        assert_eq!(read.comment, "Portal PW: [REDACTED credential 1]");
-        assert_eq!(read.reviewer_initials, "RD");
+        assert_eq!(read.reviewer_initials, "pw [REDACTED credential 1]");
+        assert_eq!(read.comment, "Portal PW: [REDACTED credential 2]");
+    }
+
+    #[test]
+    fn a_duplicated_member_name_is_redacted_from_the_refusal() {
+        let member = concat!("token=Wombat77", "plum");
+        let note = snapshot(&format!(r#"{{"{member}":1,"{member}":2}}"#));
+        crate::redact::begin();
+        assert_eq!(
+            load_reviewer_acknowledgement(Some(&note)).unwrap_err(),
+            "input.csv: review note could not be read (JSON member 'token=[REDACTED credential 1]' appears more than once.)."
+        );
     }
 
     #[test]

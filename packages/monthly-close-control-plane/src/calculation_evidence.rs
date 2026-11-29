@@ -167,7 +167,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
                 LoadError::Invalid => format!("{path}: evidence is not valid JSON."),
                 LoadError::DuplicateKey(key) => format!(
                     "{path}: evidence could not be read (JSON member {} appears more than once.).",
-                    pytext::repr_code_points(&key.0)
+                    pytext::repr_os(&crate::redact::credentials(&key.os_text()))
                 ),
                 LoadError::Crash(reason)
                     if reason.contains("recursion") || reason.contains("nested") =>
@@ -430,5 +430,20 @@ mod tests {
         assert!(boundary.contains("not valid JSON"));
         let oversized = load(&SourceSnapshot::new(path, vec![0xff; MAX_BYTES + 1])).unwrap_err();
         assert!(oversized.contains("evidence file exceeds 2097152 bytes"));
+    }
+
+    #[test]
+    fn a_duplicated_member_name_is_redacted_from_the_refusal() {
+        let member = concat!("token=Wombat77", "plum");
+        let raw = format!(r#"{{"{member}":1,"{member}":2}}"#);
+        crate::redact::begin();
+        let error = load(&SourceSnapshot::new(
+            Path::new("evidence.json"),
+            raw.into_bytes(),
+        ));
+        assert_eq!(
+            error.unwrap_err(),
+            "evidence.json: evidence could not be read (JSON member 'token=[REDACTED credential 1]' appears more than once.)."
+        );
     }
 }

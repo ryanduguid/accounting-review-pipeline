@@ -381,3 +381,30 @@ Chopin Abc123 recital
 Token deposits held 2026
 Auth code: 123456
 Pre-auth hold: 250.00
+# round 5: a header's token on the next line, continued values, escapes, Unicode spaces and dashes
+Authorization: Bearer\nZq7Lm2|Xv9Rt4|Kp8Wn3 => Authorization: Bearer\n{1}
+authorization: basic \r\nZGVtbzpk|ZW1v => authorization: basic \r\n{1}
+Authorization: Bearer => Authorization: {1}
+Authorization: Approved\nNext line kept => Authorization: {1}\nNext line kept
+passwo|rd=\nHunter|22abc => passwo|rd=\n{1}
+passwo|rd: \ \nHunter|22abc => passwo|rd: \ \n{1}
+passwo|rd: >-\n  Hunter|22abc => passwo|rd: >-\n  {1}
+passwo|rd: >\nHunter|22abc => passwo|rd: >\n{1}
+passwo|rd: > Hunter|22abc => passwo|rd: {1}
+{\"passwo|rd\": \"Hunter|22abc\", \"user\": \"admin\"} => {\"passwo|rd\": \"{1}\", \"user\": \"admin\"}
+{\'passwo|rd\':\'Hunter|22abc\'} => {\'passwo|rd\':\'{1}\'}
+https:\/\/ledger:hunter|22abc@db.example\/x => https:\/\/ledger:{1}@db.example\/x
+Passwo|rd\u{2009}: Hunter|22abc => Passwo|rd\u{2009}: {1}
+Passwo|rd\u{202f}= Hunter|22abc => Passwo|rd\u{202f}= {1}
+Passwo|rd\u{3000}:\u{3000}Hunter|22abc => Passwo|rd\u{3000}:\u{3000}{1}
+PIN\u{3000}is\u{3000}48|21 => PIN\u{3000}is\u{3000}{1}
+PIN\u{2009}48|21 => PIN\u{2009}{1}
+PIN \u{2010} 48|21 => PIN \u{2010} {1}
+PIN \u{2212} 48|21 => PIN \u{2212} {1}
+PIN \u{2015} 48|21 => PIN \u{2015} {1}
+passwo|rd \u{ff0d} Hunter|22abc => passwo|rd \u{ff0d} {1}
+# round 5: stated limits and identifiers kept
+https%3A|%2F%2Fuser%3Ahunter|22abc%40host
+TFN 123 45|6 782
+Payee TFN: 1234|56782
+PIN\u{2028}48|21

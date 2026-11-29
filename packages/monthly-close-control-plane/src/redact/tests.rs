@@ -4,16 +4,19 @@
 
 use super::*;
 
-/// `text` with `{N}` read as marker N and `\n`, `\r`, `\t`, `\u{200b}` and
-/// `\u{a0}` as escapes.
+/// `text` with `{N}` read as marker N and `\n`, `\r`, `\t` and `\u{X}` as
+/// escapes.
 fn expand(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text
         .replace("\\n", "\n")
         .replace("\\r", "\r")
-        .replace("\\t", "\t")
-        .replace("\\u{200b}", "\u{200b}")
-        .replace("\\u{a0}", "\u{a0}");
+        .replace("\\t", "\t");
+    while let Some(at) = rest.find("\\u{") {
+        let close = at + rest[at..].find('}').unwrap();
+        let code = u32::from_str_radix(&rest[at + 3..close], 16).unwrap();
+        rest.replace_range(at..=close, &char::from_u32(code).unwrap().to_string());
+    }
     while let Some(open) = rest.find('{') {
         let close = rest[open..].find('}').map(|end| open + end);
         let number = close.map(|close| &rest[open + 1..close]);
@@ -100,6 +103,11 @@ fn each_credential_shape_is_replaced_and_counted() {
                 "Wn3Hs6Jd1Fb5Gc0Ya%3D&se=1"
             ),
             "?sv=2026&sig={1}&se=1",
+        ),
+        // The cases table drops `|`, so a YAML literal block is tested here.
+        (
+            concat!("password: |+2\n    Hunt", "er22abc"),
+            "password: |+2\n    {1}",
         ),
     ] {
         check(text, expected);
@@ -264,5 +272,32 @@ fn accounting_identifiers_and_prose_are_kept() {
     .chain(["A".repeat(80), "7".repeat(40)])
     {
         check(&text, &text);
+    }
+}
+
+/// Bytes the value scans read for `unit` repeated to fill `size` bytes.
+fn scan_cost(unit: &str, size: usize) -> usize {
+    SCANNED.with(|count| count.set(0));
+    credentials(&unit.repeat(size / unit.len()));
+    SCANNED.with(Cell::get)
+}
+
+#[test]
+fn value_scans_stay_linear_on_hostile_lines() {
+    for unit in [
+        "pass: a ",
+        "pass: \"a pass: 'a pass: \\\"a ",
+        "pass: a:b pass: a,b ",
+        "pass:\u{2009}a pass\u{3000}: a ",
+        "PIN is a PIN \u{2212} a ",
+        "pass: a) ",
+        "password=\\n",
+        "Authorization: Bearer\n",
+    ] {
+        let (small, large) = (scan_cost(unit, 16 << 10), scan_cost(unit, 128 << 10));
+        assert!(
+            large <= 10 * small.max(1 << 10),
+            "{unit:?}: {small} then {large}"
+        );
     }
 }

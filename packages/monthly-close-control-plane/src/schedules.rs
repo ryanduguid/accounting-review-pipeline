@@ -32,12 +32,38 @@ pub(crate) fn text(value: &Json, label: &str) -> Result<PyStr> {
     {
         return Err(error());
     }
-    // Identifiers stay as written, as in an export's identifier columns.
-    let identifier = |text: &str| crate::redact::joins(label) && crate::redact::identifier(text);
-    Ok(raw.to_utf8().filter(|text| !identifier(text)).map_or_else(
-        || raw.clone(),
-        |text| PyStr::from(crate::redact::credentials(&text).as_str()),
-    ))
+    Ok(raw.clone())
+}
+
+/// `value` with each string passed through the redactor, so nothing a
+/// schedule review echoes or reports holds a credential. An identifier in a
+/// member that joins rows (`field`, its name) stays as written, as in an
+/// export's identifier columns, and so does text without a UTF-8 form.
+fn redacted(value: Json, field: &str) -> Json {
+    match value {
+        Json::Str(raw) => Json::Str(match raw.to_utf8() {
+            Some(text) if !(crate::redact::joins(field) && crate::redact::identifier(&text)) => {
+                PyStr::from(crate::redact::credentials(&text).as_str())
+            }
+            _ => raw,
+        }),
+        Json::Array(items) => Json::Array(
+            items
+                .into_iter()
+                .map(|item| redacted(item, field))
+                .collect(),
+        ),
+        Json::Object(members) => Json::Object(
+            members
+                .into_iter()
+                .map(|(key, value)| {
+                    let name = key.os_text();
+                    (key, redacted(value, &name))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 fn id(row: &Json, key: &str) -> PyStr {
     row.at(key).as_pystr().unwrap().clone()
@@ -152,11 +178,17 @@ pub fn review_snapshot(snapshot: &SourceSnapshot, kind: &str) -> Result<Json> {
         let raw = snapshot.text("schedule")?;
         pyjson::loads_detailed(raw).map_err(|(error, diagnostic)| match error {
             LoadError::Invalid => diagnostic.unwrap(),
-            LoadError::DuplicateKey(key) => format!("Duplicate JSON field: {}.", key.os_text()),
+            LoadError::DuplicateKey(key) => format!(
+                "Duplicate JSON field: {}.",
+                crate::redact::credentials(&key.os_text())
+            ),
             LoadError::Crash(reason) => reason,
         })
     };
-    let data = parse().map_err(|e| format!("Invalid schedule JSON: {e}."))?;
+    let data = redacted(
+        parse().map_err(|e| format!("Invalid schedule JSON: {e}."))?,
+        "",
+    );
     if !KINDS.contains(&kind) {
         return Err("Unknown schedule kind.".into());
     }
@@ -867,18 +899,39 @@ mod tests {
     fn schedule_text_is_redacted() {
         let token = concat!("Zq7Lm2Xv9Rt4Kp8Wn3", "Hs6Jd1Fb5Gc0Ya");
         crate::redact::begin();
-        let read = text(&Json::str(&format!("Bearer {token}")), "item").unwrap();
-        assert_eq!(read.to_utf8().unwrap(), "Bearer [REDACTED credential 1]");
+        let read = redacted(Json::str(&format!("Bearer {token}")), "item");
+        assert!(read.is_str("Bearer [REDACTED credential 1]"));
         // A lone surrogate has no UTF-8 form and is kept as read.
-        let surrogate = PyStr(vec![0x44, 0xD800]);
-        assert_eq!(text(&Json::Str(surrogate.clone()), "item"), Ok(surrogate));
+        let surrogate = Json::Str(PyStr(vec![0x44, 0xD800]));
+        assert_eq!(
+            redacted(surrogate.clone(), "item").as_pystr(),
+            surrogate.as_pystr()
+        );
         // A hexadecimal identifier stays as written in an id member only.
         let hex = Json::str(concat!("9f86d081884c7d659a2f", "eaa0c55ad015"));
-        assert_eq!(
-            text(&hex, "items.item_id"),
-            Ok(hex.as_pystr().unwrap().clone())
+        assert_eq!(redacted(hex.clone(), "item_id").as_pystr(), hex.as_pystr());
+        assert!(redacted(hex, "reference").is_str("[REDACTED credential 2]"));
+        // A whole schedule is redacted as it is read, so its review echoes no
+        // credential.
+        let raw = include_str!("../examples/schedules/rollforward.json").replacen(
+            "Fabricated August cleaning",
+            &format!("Fabricated August cleaning, portal Bearer {token}"),
+            1,
         );
-        let read = text(&hex, "reference").unwrap();
-        assert_eq!(read.to_utf8().unwrap(), "[REDACTED credential 2]");
+        let source = SourceSnapshot::new(Path::new("schedule.json"), raw.into_bytes());
+        let review = pyjson::dumps(&review_snapshot(&source, "rollforward").unwrap(), false);
+        assert!(!review.contains(token) && review.contains("portal Bearer [REDACTED credential"));
+    }
+
+    #[test]
+    fn a_duplicated_field_name_is_redacted_from_the_refusal() {
+        let member = concat!("token=Wombat77", "plum");
+        let raw = format!(r#"{{"{member}":1,"{member}":2}}"#);
+        crate::redact::begin();
+        let source = SourceSnapshot::new(Path::new("schedule.json"), raw.into_bytes());
+        assert_eq!(
+            review_snapshot(&source, "expenses").unwrap_err(),
+            "Invalid schedule JSON: Duplicate JSON field: token=[REDACTED credential 1].."
+        );
     }
 }
