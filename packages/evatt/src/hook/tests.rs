@@ -362,51 +362,50 @@ fn unix_session_map_is_0600_and_refuses_group_or_world_readable_files() {
     assert!(open_session_map(&session, false).unwrap_err().contains("0600"));
 }
 
+type SaveHook = Box<dyn FnOnce(&Path)>;
+
+thread_local! {
+    /// Runs inside post-tool between loading and saving the session map.
+    pub(super) static BEFORE_SAVE: std::cell::RefCell<Option<SaveHook>> = const { std::cell::RefCell::new(None) };
+}
+
+fn post_tool(session: &Path, input: &str) -> String {
+    let mut out = Vec::new();
+    let code = run_hook_io(
+        "post-tool",
+        session,
+        None,
+        None,
+        input.as_bytes(),
+        &mut out,
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0);
+    String::from_utf8(out).unwrap()
+}
+
+/// Replays the worst interleaving the lock allows: the second call runs inside the
+/// first call's load-to-save window whenever the lock would admit it there.
 #[test]
-fn parallel_post_tool_calls_never_share_a_placeholder_or_lose_an_entry() {
+fn concurrent_post_tool_calls_never_share_a_placeholder_or_lose_an_entry() {
     let tmp = ignored_repo();
     let session = tmp.path().join("parallel-session.json");
-    let tfns = [
-        "123456707",
-        "123456715",
-        "123456723",
-        "123456731",
-        "123456758",
-        "123456766",
-        "123456774",
-        "123456782",
-    ];
-    let masked: Vec<(String, String)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = tfns
-            .iter()
-            .map(|tfn| {
-                let session = &session;
-                scope.spawn(move || {
-                    let mut out = Vec::new();
-                    let input = format!("TFN {tfn}");
-                    let code = run_hook_io(
-                        "post-tool",
-                        session,
-                        None,
-                        None,
-                        input.as_bytes(),
-                        &mut out,
-                        &mut Vec::new(),
-                    );
-                    assert_eq!(code, 0);
-                    ((*tfn).to_owned(), String::from_utf8(out).unwrap())
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
+    let inner = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = std::rc::Rc::clone(&inner);
+    BEFORE_SAVE.set(Some(Box::new(move |path: &Path| {
+        let admitted = fs::File::open(path).unwrap().try_lock().is_ok();
+        *slot.borrow_mut() = admitted.then(|| post_tool(path, "TFN 123456715"));
+    })));
+    let first = post_tool(&session, "TFN 123456707");
+    let second = inner.take().unwrap_or_else(|| post_tool(&session, "TFN 123456715"));
+    assert_ne!(first, second);
     let (_lock, map) = open_session_map(&session, false).unwrap();
-    assert_eq!(map.entries.len(), tfns.len());
-    for (tfn, output) in masked {
+    assert_eq!(map.entries.len(), 2);
+    for (output, tfn) in [(first, "123456707"), (second, "123456715")] {
         let placeholder = output.strip_prefix("TFN ").unwrap();
         assert_eq!(
             restore_tool_arguments(placeholder, &map).unwrap(),
-            RestoreOutcome::Restored(tfn)
+            RestoreOutcome::Restored(tfn.to_owned())
         );
     }
 }

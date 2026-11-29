@@ -338,6 +338,10 @@ fn dispatch_hook(
             let (mut file, mut map) = open_session_map(session_path, true)?;
             let known = map.entries.len();
             let masked = mask_tool_result(&input, &mut map)?;
+            #[cfg(test)]
+            if let Some(hook) = tests::BEFORE_SAVE.take() {
+                hook(session_path);
+            }
             if map.entries.len() > known {
                 write_session_map(&mut file, &map, session_path)?;
             }
