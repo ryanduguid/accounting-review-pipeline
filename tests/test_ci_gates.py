@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIGEST = "f10beb3a9a7c61412dd444ced5664662f9444764591d01a670319c51bc5d9323"
 
 OLD_GATE = "pipeline-gates"
-NEEDS = "    needs: [dependency-audit, rust, python-coverage, windows-workspace, upload-coverage]\n"
-REMOVALS = "dependency-audit, rust, python-coverage, windows-workspace, upload-coverage, pipeline-gates"
+NEEDS = "    needs: [dependency-audit, changes, rust, python-coverage, windows-workspace, upload-coverage]\n"
+REMOVALS = "dependency-audit, changes, rust, python-coverage, windows-workspace, upload-coverage, pipeline-gates"
 # The repository no longer has a reusable workflow, so the callable lineage
 # tests use this fixture in place of the retired ci-package.yml.
 CALLABLE = """name: package
@@ -496,8 +496,9 @@ class PipelineGatePredecessorTests(unittest.TestCase):
         self.assertIn("windows-workspace", result.stderr)
 
     def test_existing_destination_accepts_declared_source_removals(self):
+        # devcontainer.yml keeps a changes job of its own, so only the others are removed.
         result = self.run_fixture("replacement", OLD_GATE,
-            REMOVALS,
+            REMOVALS.replace("changes, ", ""),
             destination="devcontainer.yml")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
