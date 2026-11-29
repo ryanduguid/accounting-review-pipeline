@@ -345,6 +345,8 @@ Token: abcd12|34efgh => Token: {1}
 bank feed token is Zq7Lm2|Xv => bank feed token is {1}
 Pass word: Hunter|22abc => Pass word: {1}
 Pin: 12|34 (temp) => Pin: {1}
+{passwo|rd: Hunter|22abc} => {passwo|rd: {1}}
+auth token=abcd12|34efgh => auth token={1}
 passwo|rd — Hunter|22abc => passwo|rd — {1}
 API key: Qk4vTz81|mBx2 => API key: {1}
 Secret key: Dingo88|lime => Secret key: {1}
