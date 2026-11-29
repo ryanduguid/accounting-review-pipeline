@@ -161,6 +161,62 @@ fn fixture_field_updates_preserve_siblings_when_appending_and_replacing() -> Res
 }
 
 #[test]
+fn a_repeated_member_refusal_names_the_file_the_command_line_gave() {
+    let refusal = |prefix: &str, file: &str| {
+        Json::str(&format!(
+            "{prefix} JSON: {file}: member 'x' appears more than once\n"
+        ))
+    };
+    let cli = |args: &[&str]| {
+        Json::object([
+            ("op", Json::str("cli")),
+            (
+                "args",
+                Json::Array(args.iter().map(|arg| Json::str(arg)).collect()),
+            ),
+        ])
+    };
+    let failed = |stderr: Json| {
+        Json::object([(
+            "ok",
+            Json::object([("code", Json::int(1)), ("stderr", stderr)]),
+        )])
+    };
+    let response = "close-control compare: verification failed: Invalid response";
+    let coding = "close-control classify: Invalid coding evidence";
+    for (args, prefix, file) in [
+        (
+            ["compare", "--responses", "$TMP/responses.json"],
+            response,
+            "responses.json",
+        ),
+        (
+            ["classify", "--coding-evidence", "$TMP/coding_evidence"],
+            coding,
+            "coding_evidence",
+        ),
+    ] {
+        let expected = failed(refusal(prefix, "close-review-pack.json"));
+        assert_eq!(
+            with_faulty_file_named(&cli(&args), &expected).map(|named| probe::encode(&named)),
+            Some(probe::encode(&failed(refusal(prefix, file))))
+        );
+    }
+    let unrelated = failed(Json::str("close-control compare: other refusal\n"));
+    let compare = cli(&["compare", "--responses", "$TMP/responses.json"]);
+    assert!(with_faulty_file_named(&compare, &unrelated).is_none());
+    let pack_refusal = failed(refusal(response, "close-review-pack.json"));
+    assert!(with_faulty_file_named(&cli(&["compare"]), &pack_refusal).is_none());
+    let direct = Json::object([("op", Json::str("compare"))]);
+    let error = |file: &str| Json::object([("error", refusal("Invalid response", file))]);
+    assert_eq!(
+        with_faulty_file_named(&direct, &error("close-review-pack.json"))
+            .map(|named| probe::encode(&named)),
+        Some(probe::encode(&error("responses.json")))
+    );
+}
+
+#[test]
 fn differential_refuses_wrong_argument_counts_and_missing_frozen_source() -> Result<()> {
     for count in [0, 1, 4] {
         let args = vec![std::ffi::OsString::from("unused"); count];
