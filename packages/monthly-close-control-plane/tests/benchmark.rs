@@ -18,6 +18,7 @@ use std::{collections::BTreeSet, fs};
 use temp::TempDir;
 
 const README: &str = include_str!("../README.md");
+const ROOT_README: &str = include_str!("../../../README.md");
 const TENANT: &str = "Fabricated Varrock";
 
 /// Amounts are in cents.
@@ -673,16 +674,15 @@ const HEADER: [&str; 2] = [
     "| --- | --- | --- | --- |",
 ];
 
-/// The benchmark table: the header, one row per benchmarked control in `models::Control`
-/// order, then the totals. The clean close counts towards false alarms too.
-fn results() -> Vec<String> {
+/// Planted, detected, blind spots, missed and false alarms for each benchmarked
+/// control in `models::Control` order. The clean close counts towards false alarms too.
+fn counts() -> Vec<(&'static str, [usize; 5])> {
     let outcomes: Vec<(&Case, BTreeSet<(&str, String)>)> = CASES
         .iter()
         .map(|case| (case, raised(&planted(case))))
         .collect();
     let clean_raised = controls(&raised(&clean()));
-    let mut table: Vec<String> = HEADER.iter().map(|line| (*line).to_owned()).collect();
-    let mut totals = [0; 5];
+    let mut rows = Vec::new();
     for control in Control::ALL {
         let name = control.as_str();
         let cases: Vec<_> = outcomes
@@ -713,13 +713,46 @@ fn results() -> Vec<String> {
             })
             .count()
             + usize::from(clean_raised.contains(name));
+        rows.push((name, counts));
+    }
+    rows
+}
+
+fn totals() -> [usize; 5] {
+    counts().iter().fold([0; 5], |mut totals, (_, counts)| {
         for (total, count) in totals.iter_mut().zip(counts) {
             *total += count;
         }
+        totals
+    })
+}
+
+/// The benchmark table: the header, one row per benchmarked control, then the totals.
+fn results() -> Vec<String> {
+    let mut table: Vec<String> = HEADER.iter().map(|line| (*line).to_owned()).collect();
+    for (name, counts) in counts() {
         table.push(row(&format!("`{name}`"), counts));
     }
-    table.push(row("Total", totals));
+    table.push(row("Total", totals()));
     table
+}
+
+/// The repository README's summary table, from the same totals.
+fn summary() -> Vec<String> {
+    let [planted, detected, blind, missed, false_alarms] = totals();
+    vec![
+        "| Seeded cases | Count | Raised | Missed |".into(),
+        "| --- | --- | --- | --- |".into(),
+        format!(
+            "| Planted inside a control's contract | {planted} | {detected} | {} |",
+            planted - detected
+        ),
+        format!(
+            "| Blind spots a control documents it cannot detect | {blind} | {} | {missed} |",
+            blind - missed
+        ),
+        format!("| False alarms, including on the clean close | | {false_alarms} | |"),
+    ]
 }
 
 fn row(label: &str, [planted, detected, blind, missed, false_alarms]: [usize; 5]) -> String {
@@ -773,6 +806,26 @@ fn readme_benchmark_table_matches_the_cases() {
         documented_results(),
         results(),
         "README Detection benchmark table differs from tests/benchmark.rs"
+    );
+}
+
+/// `cargo test --test benchmark -- --nocapture` prints the summary the repository
+/// README quotes; this fails when the quote differs.
+#[test]
+fn root_readme_quotes_the_benchmark_summary() {
+    let expected = summary();
+    println!("{}", expected.join("\n"));
+    let quoted: Vec<&str> = ROOT_README
+        .split_once("<!-- close-control benchmark summary -->\n")
+        .map(|(_, rest)| {
+            rest.lines()
+                .take_while(|line| line.starts_with('|'))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        quoted, expected,
+        "copy the summary this test prints into the repository README"
     );
 }
 
