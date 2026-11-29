@@ -727,4 +727,17 @@ mod rendering_contract_tests {
             comment
         );
     }
+
+    #[test]
+    fn unusable_output_and_work_tree_paths_are_refused() {
+        let error = require_output_outside_repository(Path::new("out\0put")).unwrap_err();
+        assert!(error.contains("cannot resolve output path"), "{error}");
+        let error = enclosing_configured_tree(
+            Path::new("pack"),
+            Some(OsStr::new("tree\0name")),
+            pypath::file_id,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "cannot resolve GIT_WORK_TREE");
+    }
 }

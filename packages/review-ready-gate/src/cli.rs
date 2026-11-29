@@ -322,8 +322,8 @@ fn source_safe(
             .and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
             .map_err(|e| format!("review-ready: input error: cannot inspect {flag}: {e}"))?;
         for child in children {
-            let path = pypath::resolve(&child.path(), false)
-                .map_err(|_| "cannot resolve input child".to_owned())?;
+            // A listed entry's path is non-empty and cannot hold a NUL, the only ways `resolve` fails.
+            let path = pypath::resolve(&child.path(), false).expect("a listed entry resolves");
             if pypath::same_path(&path, &control)
                 || destinations.iter().any(|p| pypath::same_path(p, &path))
             {
@@ -887,5 +887,29 @@ mod tests {
             before,
             report::PACK_NAMES.map(|n| fs::read(output.join(n)).unwrap())
         );
+    }
+
+    #[test]
+    fn source_checks_refuse_unusable_output_and_unlistable_inputs() {
+        let temp = TempDir::new();
+        let error =
+            source_safe("--input", &temp.join("src"), Path::new("out\0put"), &[]).unwrap_err();
+        assert_eq!(error, "cannot resolve publication control");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = temp.join("locked");
+            fs::create_dir(&locked).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+            let error = source_safe("--input", &locked, &temp.join("out"), &[]);
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            // A superuser can still list the folder.
+            if let Err(error) = error {
+                assert!(
+                    error.starts_with("review-ready: input error: cannot inspect --input: "),
+                    "{error}"
+                );
+            }
+        }
     }
 }
