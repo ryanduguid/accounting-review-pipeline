@@ -128,7 +128,7 @@ pub fn parse_money(value: Option<&str>, field: &str, row: usize, path: &Path) ->
         format!(
             "{}: row {row} has invalid {field}: {}.",
             pypath::text(path),
-            pytext::repr(raw)
+            redact::credentials(&pytext::repr(raw))
         )
     };
     if !accounting_number(raw) {

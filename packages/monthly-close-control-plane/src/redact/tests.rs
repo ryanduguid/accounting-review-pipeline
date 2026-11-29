@@ -1,0 +1,219 @@
+// Copyright 2026 Ryan Duguid
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+
+use super::*;
+
+/// `text` with `{N}` read as marker N and `\n`, `\r`, `\t` and `\u{200b}` as
+/// escapes.
+fn expand(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text
+        .replace("\\n", "\n")
+        .replace("\\r", "\r")
+        .replace("\\t", "\t")
+        .replace("\\u{200b}", "\u{200b}");
+    while let Some(open) = rest.find('{') {
+        let close = rest[open..].find('}').map(|end| open + end);
+        let number = close.map(|close| &rest[open + 1..close]);
+        match number.filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            Some(number) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&format!("{MARKER}{number}]"));
+                rest = rest[close.unwrap() + 1..].to_owned();
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = rest[open + 1..].to_owned();
+            }
+        }
+    }
+    out + &rest
+}
+
+/// The text a run makes of `text`, and its count, numbering from 1.
+fn redacted(text: &str) -> (String, usize) {
+    begin();
+    let out = credentials(text);
+    (out, take())
+}
+
+fn check(text: &str, expected: &str) {
+    let expected = expand(expected);
+    let count = expected.matches(MARKER).count();
+    assert_eq!(redacted(text), (expected, count), "{text}");
+}
+
+/// The review's probe inputs and more, one per line: `input` when it is kept as
+/// written, else `input => expected`. Each `|` is removed first; it splits
+/// credential-shaped runs so no line of the table holds a whole one.
+#[test]
+fn every_probe_case_gives_its_expected_text() {
+    let table = include_str!("cases.txt");
+    let mut cases = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let line = line.replace('|', "");
+        let (text, expected) = line.split_once(" => ").unwrap_or((&line, &line));
+        check(&expand(text), expected);
+        cases += 1;
+    }
+    assert!(cases >= 190, "{cases} cases");
+}
+
+#[test]
+fn each_credential_shape_is_replaced_and_counted() {
+    for (text, expected) in [
+        (
+            concat!("Feed token Bearer Zq7Lm2Xv", "9Rt4Kp8W pasted"),
+            "Feed token Bearer {1} pasted",
+        ),
+        (
+            "authorization: bearer  abcdefghijklmnop",
+            "authorization: bearer  {1}",
+        ),
+        (concat!("key=AK", "IAQ7XRDW3MFB2LZK5T."), "key={1}."),
+        (concat!("AS", "IAQ7XRDW3MFB2LZK5T"), "{1}"),
+        (
+            concat!("jwt ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJ4In0.c2ln"),
+            "jwt {1}",
+        ),
+        (
+            concat!("jwt=ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJ4In0.c2ln"),
+            "jwt={1}",
+        ),
+        (
+            concat!("hash 9f86d081884c7d65", "9a2feaa0c55ad015 end"),
+            "hash {1} end",
+        ),
+        (
+            concat!("Rk9_vT2-mQ8xLp4ZsW7n", "Bc1YdF6hJg3uKe0aPq5oVi8XtN2r"),
+            "{1}",
+        ),
+        (
+            concat!("ref k3j9x2m8p4q7r1", "t6v0w5y8z2a4b6c8d0"),
+            "ref {1}",
+        ),
+        (
+            concat!(
+                "?sv=2026&sig=Zq7Lm2Xv9Rt4%2BKp8",
+                "Wn3Hs6Jd1Fb5Gc0Ya%3D&se=1"
+            ),
+            "?sv=2026&sig={1}&se=1",
+        ),
+    ] {
+        check(text, expected);
+    }
+}
+
+#[test]
+fn keyed_secrets_url_passwords_and_provider_tokens_are_replaced() {
+    for (text, expected) in [
+        (concat!("Bearer: Zq7Lm2Xv", "9Rt4Kp8Wn3"), "Bearer: {1}"),
+        (
+            concat!("https://ledger:hunt", "er2@db.example/x"),
+            "https://ledger:{1}@db.example/x",
+        ),
+        (
+            concat!("Server=db;User ID=ledger;Pass", "word=secret123;"),
+            "Server=db;User ID=ledger;Password={1};",
+        ),
+        (concat!("Pass", "word: hunter22 noted"), "Password: {1}"),
+        (
+            concat!("client", "Secret=abcd", "1234efgh"),
+            "clientSecret={1}",
+        ),
+        (
+            concat!(r#"{"pass"#, r#"word":"hun\"ter22abc", "n": 1}"#),
+            r#"{"password":"{1}", "n": 1}"#,
+        ),
+        (
+            concat!("pass", "word=\"hunter22abc\nnext"),
+            "password=\"{1}\nnext",
+        ),
+        (
+            concat!("Pass", "word: hunter22abc\r\nnext line"),
+            "Password: {1}\r\nnext line",
+        ),
+        (
+            concat!("xo", "xb-123456789012-123456789012-abcdefghijklmnop"),
+            "{1}",
+        ),
+        (
+            concat!("GgrcArwV-vZkaOKEbknd", "aaFbaCNYTvKQnOQLVxMe"),
+            "{1}",
+        ),
+        (
+            concat!("9f86d081-884c7d65-9a2f", "eaa0-c55ad015-a3bf4f1b"),
+            "{1}",
+        ),
+    ] {
+        check(text, expected);
+    }
+}
+
+#[test]
+fn a_fully_percent_encoded_credential_is_replaced() {
+    let secret = concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya");
+    let encoded: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
+    check(&format!("token {encoded} end"), "token {1} end");
+}
+
+#[test]
+fn each_distinct_value_keeps_its_own_number() {
+    let first = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let second = concat!("1a86d081884c7d659a2f", "eaa0c55ad016");
+    check(&format!("{first} {second} {first}"), "{1} {2} {1}");
+    // A new run numbers from 1 again.
+    check(second, "{1}");
+}
+
+#[test]
+fn a_marker_is_recognised_only_whole() {
+    assert!(is_marker("[REDACTED credential 12]"));
+    for text in [
+        "[REDACTED credential ]",
+        "[REDACTED credential 1",
+        "[REDACTED credential x]",
+        "REDACTED credential 1]",
+    ] {
+        assert!(!is_marker(text), "{text}");
+    }
+}
+
+#[test]
+fn accounting_identifiers_and_prose_are_kept() {
+    for text in [
+        "INV-000123",
+        // Split so the client-identifier scan sees no BSB beside its label.
+        concat!("BS", "B 062-000 account 1234 5678"),
+        "ABN 51 824 753 556",
+        "8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+        "8D1A8F4E-1B2C-4D3E-9F40-123456789ABC",
+        "https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+        "TXN_8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+        "Stmt-2026-07-Acct-182512-Page-3-of-7",
+        "C:/Users/Client/Documents/Exports/FY2026-27/July/TrialBalance_v2_FINAL.csv",
+        "Fabricated invoice to Lumbridge Traders, paid 2026-07-04.",
+        "Bearer bonds held",
+        "Bearer: short",
+        "Password reset requested by client",
+        "Gift token: 12",
+        "https://ledger@example.com/statements?account=1234",
+        "postgres://db.example/ledger",
+        "InterstateFreightSurchargeForJulyBatch",
+        "Paid by bearer cheque short",
+        "https://example.com.au/invoices/2026/july-rent-statement",
+        "https://example.com.au/invoices/2026/july%20rent%20statement%20final",
+        "AKIAshort",
+        "eyJ.only.dots",
+        "Interstate-freight-surcharge-for-July-2026",
+        "deadbeef",
+        "",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(["A".repeat(80), "7".repeat(40)])
+    {
+        check(&text, &text);
+    }
+}

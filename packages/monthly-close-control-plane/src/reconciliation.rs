@@ -127,12 +127,13 @@ fn item(
     }
     let identifier = field(&result, "TransactionID");
     let bytes = identifier.as_bytes();
-    if bytes.is_empty()
-        || bytes.len() > 80
-        || !bytes[0].is_ascii_alphanumeric()
-        || bytes
-            .iter()
-            .any(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'.' | b':' | b'-'))
+    if !crate::redact::is_marker(&identifier)
+        && (bytes.is_empty()
+            || bytes.len() > 80
+            || !bytes[0].is_ascii_alphanumeric()
+            || bytes
+                .iter()
+                .any(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'.' | b':' | b'-')))
     {
         return Err(format!(
             "{}: row {row} has an invalid TransactionID.",

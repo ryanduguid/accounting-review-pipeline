@@ -253,10 +253,27 @@ fn responses(
             );
         }
         seen.insert(key.clone());
-        result.push(row.clone());
+        result.push(Json::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), redacted_response(name, value)))
+                .collect(),
+        ));
     }
     result.sort_by_key(|row| row.at("query_id").as_pystr().unwrap().clone());
     Ok((result, Some(source.sha256)))
+}
+/// A response's free text with its credential-shaped values replaced.
+fn redacted_response(name: &PyStr, value: &Json) -> Json {
+    let text = ["explanation", "evidence_reference", "reviewer"]
+        .iter()
+        .any(|key| name.is(key))
+        .then(|| value.as_pystr().and_then(PyStr::to_utf8))
+        .flatten();
+    text.map_or_else(
+        || value.clone(),
+        |text| Json::str(&crate::redact::credentials(&text)),
+    )
 }
 pub fn compare_packs(config: &CompareConfig) -> Result<Json> {
     compare_with(
@@ -486,5 +503,20 @@ mod tests {
             scope_changes(&previous, &pack("2026-09-30", "2026-10-31", "b")),
             vec!["gst_mapping"]
         );
+    }
+
+    #[test]
+    fn response_free_text_is_redacted_and_its_keys_kept() {
+        let token = concat!("Zq7Lm2Xv9Rt4Kp8Wn3", "Hs6Jd1Fb5Gc0Ya");
+        let value = Json::str(&format!("Bearer {token}"));
+        let text = |name: &str| {
+            let read = redacted_response(&PyStr::from(name), &value);
+            read.as_pystr().and_then(PyStr::to_utf8).unwrap()
+        };
+        crate::redact::begin();
+        for name in ["explanation", "evidence_reference", "reviewer"] {
+            assert_eq!(text(name), "Bearer [REDACTED credential 1]", "{name}");
+        }
+        assert_eq!(text("query_id"), format!("Bearer {token}"));
     }
 }

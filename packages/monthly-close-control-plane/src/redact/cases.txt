@@ -1,0 +1,211 @@
+# keyed values: spacing, quoting, case, punctuation
+passwo|rd = hunter|22abc => passwo|rd = {1}
+passwo|rd =hunter|22abc => passwo|rd ={1}
+passwo|rd= hunter|22abc => passwo|rd= {1}
+PASSWO|RD=Hunter|22abc => PASSWO|RD={1}
+PassWo|rd: Hunter|22abc => PassWo|rd: {1}
+Passwo|rd : hunter|22abc => Passwo|rd : {1}
+passwo|rd="hunter|22abc" => passwo|rd="{1}"
+passwo|rd='hunter|22abc' => passwo|rd='{1}'
+"passwo|rd": "hunter|22abc" => "passwo|rd": "{1}"
+"passwo|rd":"hunter|22abc" => "passwo|rd":"{1}"
+{"client|_secre|t":"hunter|22abcD|EF"} => {"client|_secre|t":"{1}"}
+Passwo|rd: 'hunter|22abc' => Passwo|rd: '{1}'
+Passwo|rd: P@ssw0rd!2026 => Passwo|rd: {1}
+Passwo|rd=P@ssw0rd!2026; => Passwo|rd={1};
+Pwd=My$ecret#1; => Pwd={1};
+passwo|rd=Tr0ub4|dor&3xtra => passwo|rd={1}
+Passwo|rd: correct horse battery staple => Passwo|rd: {1}
+passwo|rd is hunter|22abc
+pass: hunter|22abc
+passph|rase: hunter|22abc => passph|rase: {1}
+api-key: abcd12|34efgh => api-key: {1}
+x-api-key: abcd12|34efgh => x-api-key: {1}
+apiKey=abcd12|34efgh => apiKey={1}
+api_key=abcd12|34efgh => api_key={1}
+API_KEY: abcd12|34efgh => API_KEY: {1}
+client-secret=abcd12|34efgh => client-secret={1}
+secret|_key=abcd12|34efgh => secret|_key={1}
+aws_se|cret_a|ccess_|key=wJalrX|UtnFEM|IKK7MD|ENGbPx|RfiCYE|XAMPLE|KEYab => aws_se|cret_a|ccess_|key={1}
+access|_key=abcd12|34efgh => access|_key={1}
+auth_t|oken=abcd12|34efgh => auth_t|oken={1}
+db_pas|sword=abcd12|34efgh => db_pas|sword={1}
+DB_PAS|SWORD=abcd12|34efgh => DB_PAS|SWORD={1}
+user:pass creds admin:hunter|22abc
+&passwo|rd=hunter|22abc&x=1 => &passwo|rd={1}&x=1
+?token=abcd12|34efgh => ?token={1}
+passwo|rd%3Dhunt|er22ab|c => passwo|rd%3D{1}
+passwo|rd:hunter|22abc => passwo|rd:{1}
+Passwo|rd:hunter|22abc => Passwo|rd:{1}
+token:abcd12|34efgh => token:{1}
+# bearer / basic
+Bearer abcdef|ghijkl|mno
+Bearer "Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1" => Bearer "{1}"
+Author|izatio|n: Bas|ic dXNlcj|podW50|ZXIyMm|FiYw==
+Author|izatio|n: Token abcd12|34efgh|5678
+BEARER Zq7Lm2|Xv9Rt4|Kp8Wn3 => BEARER {1}
+bearer=Zq7Lm2|Xv9Rt4|Kp8Wn3
+# url passwords
+https:/|/ledger:hunter2@db.example/x => https:/|/ledger:{1}@db.example/x
+postgr|es:/|/user:pa/ss@host/db
+postgr|es:/|/user:pa#ss@host/db
+postgr|es:/|/user:p@ss:word@host/db => postgr|es:/|/user:{1}@host/db
+https:/|/user:pass@host and https:/|/b:c@d => https:/|/user:{1}@host and https:/|/b:{2}@d
+user:hunter|22abc@db.example
+//user:hunter|22abc@db.example/x
+https:/|/example.com:8080/path?email=a@b.com
+see https:/|/example.com: email bob@example.com
+https:/|/example.com/a?x=1 then mail jo:blogs@example.com
+mongo|db+srv:/|/ledger:Hunter|22abc@cluste|r0.example.net/db => mongo|db+srv:/|/ledger:{1}@cluste|r0.example.net/db
+# unicode look-alikes and separators
+Passwo|rd： hunter|22abc
+Pаssword: hunter|22abc
+Bearer Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1 => Bearer {1}
+Zq7Lm2|Xv9Rt4|Kp8W\u{200b}n3Hs6J|d1Fb5G|c0Ya
+Zq7Lm2|Xv9Rt4|Kp8W,n3Hs6J|d1Fb5G|c0Ya
+Zq7Lm2|Xv9Rt4|Kp8W n3Hs6J|d1Fb5G|c0Ya
+# provider prefixes
+sk_liv|e_abcd|efghij|kl => {1}
+sk_tes|t_4eC3|9HqLyj|WDarjt|T1zdp7|dc => {1}
+sk-proj-abcdef|ghij12|345678|90
+sk-ant-api03-abcdef|ghij12|34
+ghp_ab|cdefgh|ijklmn|op => {1}
+ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => {1}
+(ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789) => ({1})
+key:ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => key:{1}
+token/ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => token/{1}
+AIzaSy|A12345|67890a|bcdefg|hijklm|nopqrs|tuvw => {1}
+xoxb-12345-67890
+shpat_|012345|6789ab|cdef01|234567|89abcd|ef => {1}
+whsec_|abcdef|ghijkl|mnopqr|stuvwx|yzABCD|EF
+npm_ab|cdefgh|ijklmn|opqrst|uvwxyz|ABCDEF|GHIJ
+SG.abcdef|ghijkl|mnopqr|stuv.abcdef|ghijkl|mnopqr|stuvwx|yzABCD|EFGHIJ|KLMNOP|Q
+-----BEGIN PRI|VATE KEY----- MIIEvQ|IBADAN|Bgkqhk|iG9w0B|AQEFAA|SCBKcw|ggSjAg|EAAoIB|AQC7 -----END PRI|VATE KEY----- => -----BEGIN PRI|VATE KEY----- {1} -----END PRI|VATE KEY-----
+wJalrX|UtnFEM|I/K7MDENG/bPxRfi|CYEXAM|PLEKEY => {1}
+abcdef|ghijkl|mnopqr|stuvwx|yzabcd|efghij
+ABCDEF|GHIJKL|MNOPQR|STUVWX|YZ2345|67ABCD|EFGH
+012345|678901|234567|890123|456789|012345|6789
+# hex
+9f86d0|81884c|7d659a|2feaa0|c55ad0|1
+9F86D0|81884C|7D659A|2FEAA0|C55AD0|15 => {1}
+0x9f86|d08188|4c7d65|9a2fea|a0c55a|d0159f|86d081 => {1}
+9f86d0|81884c|7d65-9a2fea|a0c55a|d015 => {1}
+9f86d0|81 884c7d|65 9a2fea|a0 c55ad0|15
+abcdef|abcdef|abcdef|abcdef|abcdef|ab
+# accounting data that should stay
+ABN 518247|53556
+ABN: 51 824 753 556
+BS|B 062-000 Acct 123456|78
+062000 123456|78
+INV-2026-000123/A
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+{8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc}
+TXN_8d|1a8f4e-1b2c-4d3e-9f40-123456|789abc
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc.
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc/1
+https:/|/go.xero.com/Accoun|tsRece|ivable/View.aspx?Invoic|eID=8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+https:/|/go.xero.com/organi|sation|login/default.aspx?shortc|ode=!abc12&redire|cturl=/Bank/ViewTr|ansact|ion.aspx?bankTr|ansact|ionID=8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+1,234,567.89
+-1234567.89
+$1,234.50
+(1,234.50)
+WPACAU|2SXXXN|202607|040000|000000|01234
+NPP 202607|04WPAC|AU2S12|345678|90ABCD|EF12
+ch_3Mq|LiJLkd|IwHu7i|x0snN0|B15
+pi_3Mt|wBwLkd|IwHu7i|x28a3t|qPa_se|cret_Y|rKJUKr|ibcBjc|G8HVhf|ZluoGH => {1}
+Token: INV-000123 => Token: {1}
+Secret: Santa gift for staff => Secret: {1}
+Gift token: 150.00 voucher => Gift token: {1}
+Parking token: 2026-07-04 => Parking token: {1}
+Refres|h_toke|n: 12345 => Refres|h_toke|n: {1}
+sig=1234 => sig={1}
+Passwo|rd reset: comple|ted by client
+2026-07-04T10:15:30.123456+10:00
+Payment-refere|nce-2026-07-04-Invoice-INV000|1234-Lumbri|dge
+PO1234|567890|123456|789012|345678|9012
+AU1234|567890|123456|789012|345678|9012
+1A2B3C|4D5E6F|7A8B9C|0D1E2F|3A4B5C|6D => {1}
+Lot2Un|it14Ki|ngGeor|geSqua|reBris|baneQL|D4000 => {1}
+QLD400|0NSW20|00VIC3|000SA5|000WA6|000TAS|7000 => {1}
+Emp001-Jul26-Wk1-Ord38h-OT2h-Allow15-Super1|2pc
+jane.citizen+invoic|es2026@example-accoun|ting.com.au
+C:/Users/Client/Docume|nts/Exports/FY2026-27/July/TrialB|alance|_v2_FI|NAL.csv
+Macqua|rie-CMA-182512-000123|456-Stmt-31Jul2|026-Pg3of7
+# provider prefix not at word start, realistic entropy
+GITLAB=glpat-Xy7Kp2|LmQ9Rt|4Vw8Zb|3N => GITLAB={1}
+auth=xoxb-123456|78901-abcdef|ghijkl => auth={1}
+https:/|/hooks.example/servic|es/ghp_Ab1
+x/sk_liv|e_4eC3|9HqLyj|WDarj => x/{1}
+# keyed, CSV-decoded JSON pasted in a memo
+{"access|_token": "ya29.a0AfH6|SMBx", "expire|s_in": 3599} => {"access|_token": "{1}", "expire|s_in": 3599}
+token = "abcd12|34efgh" => token = "{1}"
+api_key: "abcd12|34efgh" => api_key: "{1}"
+Passwo|rd:hunter|22abc!x => Passwo|rd:{1}
+secret=abc
+Passwo|rd: abc
+client|_secre|t=abcd,next => client|_secre|t={1}
+ACCESS|_TOKEN=abcd12|34 => ACCESS|_TOKEN={1}
+X-Amz-Signat|ure=abcd12|34abcd|1234 => X-Amz-Signat|ure={1}
+Signat|ure=abcd12|34abcd|1234 => Signat|ure={1}
+Accoun|tKey=abcd12|34abcd==;Endpoi|ntSuff|ix=core.windows.net => Accoun|tKey={1};Endpoi|ntSuff|ix=core.windows.net
+Shared|Access|Signat|ure=sv%3D2026%26sig%3Dabcd|1234ab|cd => Shared|Access|Signat|ure={1}
+passwo|rd%3Ahunt|er22ab|c => passwo|rd%3A{1}
+# trailing dot handling
+Passwo|rd: hunter|22. => Passwo|rd: {1}.
+Bearer Zq7Lm2|Xv9Rt4|Kp8W.... => Bearer {1}....
+9f86d0|81884c|7d659a|2feaa0|c55ad0|15.pdf => {1}.pdf
+# amounts and codes near keys
+Token: 1,250.00 => Token: {1}
+Secret: 4-1200 => Secret: {1}
+token: AUD
+PWD: 2026-27 => PWD: {1}
+sig: J.Smith => sig: {1}
+# long accounting refs
+Stmt-2026-07-Acct-182512-Page-3-of-7
+INV000|1234-INV000|1235-INV000|1236-CR02
+Rent-Jul26-Unit4B-12King|St-Lot22-SP1234|56
+BPAY-Biller-123456-CRN-123456|789012|345678|9
+DEFT-Ref-400012|345678|9-Jul2026-Qtr1-BAS
+SuperS|tream-PRN-202607|041234|56789-USI-ABC000|1AU
+ABC000|1AU-STA010|0AU-HOS000|1AU-AMP000|1AU
+# added with the fixes: compound and camel-case keys, value ends, pieces, GUIDs and paths
+client|Secret=abcd12|34efgh => client|Secret={1}
+dbPass|word: hunter|22abc => dbPass|word: {1}
+Refres|hToken=abcd12|34efgh => Refres|hToken={1}
+x_pwd=abcd12|34 => x_pwd={1}
+passwd=hunter|22abc => passwd={1}
+Shared|Access|Key=abcd12|34abcd== => Shared|Access|Key={1}
+privat|e_key: "abcd12|34efgh" => privat|e_key: "{1}"
+PASSWO|RD:  "  spaced value  " => PASSWO|RD:  "{1}"
+passwo|rd = 'Tr0ub4|dor&3xtra' traili|ng => passwo|rd = '{1}' traili|ng
+passwo|rd=hunter|22abc host=db.example dbname=ledger => passwo|rd={1} host=db.example dbname=ledger
+host=db passwo|rd=hunter|22abc dbname=ledger => host=db passwo|rd={1} dbname=ledger
+Passwo|rd: hunter|22abc, Userna|me: ledger => Passwo|rd: {1}, Userna|me: ledger
+user=ledger;passwo|rd=hunter|22abc;Server=db => user=ledger;passwo|rd={1};Server=db
+Passwo|rd: correct horse: battery => Passwo|rd: {1}
+Passwo|rd=Hunter|22abc&Passwo|rd=Hunter|22abc => Passwo|rd={1}&Passwo|rd={1}
+token=abcd12|34efgh&token=efgh12|34abcd => token={1}&token={2}
+passwo|rd=""
+passwo|rd=
+token: "ab"
+Secret Santa gift
+Token count 12
+Signat|ure: J.Smith 2026-07-04 => Signat|ure: {1}
+Accoun|tsRece|ivable/Invoic|eID=9f86d0|81884c|7d659a|2feaa0|c55ad0|15 => Accoun|tsRece|ivable/Invoic|eID={1}
+auth=eyJhbG|ciOiJI|UzI1Ni|J9.eyJzdW|IiOiJ4|In0.c2ln => auth={1}
+https:/|/files.example/a/AKIAQ7|XRDW3M|FB2LZK|5T/b => https:/|/files.example/a/{1}/b
+note=ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => note={1}
+9f86d0|81884c|7d659a|2feaa0|c55ad0|15/receipt.pdf => {1}/receipt.pdf
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc-9f86d0|81
+e-8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+9f86d0|81884c|7d659a|2feaa0|c55ad0|15-8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc => {1}
+/home/ledger/Docume|nts/Reports/Monthly/July20|26
+Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1|Fb5Gc0|Ya+/Rk9vT2|mQ8xLp|4ZsW7n|Bc== => {1}
+Rk9vT2|mQ8xLp|4/ZsW7nB|c1YdF6|hJg3uK|e0aPq5|oVi8Xt|N2r => {1}
+Bearer 'Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1' => Bearer '{1}'
+Paid INV-2041 by EFT; ref 2026-07-04, Lumbri|dge
+2026-27 BAS lodged; GST 1,234.50; PAYG 2,000.00
+Passwo|rd:\nhunte|r22abc => Passwo|rd:\n{1}
+Bearer\nZq7Lm|2Xv9Rt|4Kp8Wn|3Hs6Jd|1 => Bearer\n{1}
+Zq7Lm2|Xv9Rt4|Kp8W\nn3Hs6|Jd1Fb5|Gc0Ya
+Passwo|rd:\thunte|r22abc => Passwo|rd:\t{1}

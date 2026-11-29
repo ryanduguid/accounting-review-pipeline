@@ -25,7 +25,8 @@ use std::{
 use temp::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_close-control");
-const MARKER: &str = "[REDACTED credential]";
+/// The start of every marker; its number and `]` follow.
+const MARKER: &str = "[REDACTED credential ";
 
 /// Fake credentials of 5 shapes: a bearer token, an AWS access key id, a
 /// client secret, a JWT and a long hex key. Each is split in the source so no
@@ -396,4 +397,151 @@ fn a_credential_used_as_a_column_heading_is_redacted_from_the_refusal() {
             assert!(!stderr.contains(&secret[..12]), "{name}: {stderr}");
         }
     }
+}
+
+#[test]
+fn a_credential_in_an_amount_cell_is_redacted_from_the_refusal() {
+    let temp = TempDir::new();
+    let current = temp.join("current.csv");
+    let text = fs::read_to_string(example("current_trial_balance.csv")).unwrap();
+    let planted = format!(",\"{}\",0.00,", planted(0));
+    fs::write(&current, text.replacen(",15000.00,0.00,", &planted, 1)).unwrap();
+    let output = review(&current, &temp.join("pack"));
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("has invalid Debit"), "{stderr}");
+    assert!(stderr.contains(MARKER), "{stderr}");
+    assert!(!stderr.contains(&SECRETS[0][..12]), "{stderr}");
+}
+
+/// 2 journal ids of 32 hexadecimal digits, which are redacted. Each is split in
+/// the source.
+const JOURNAL_IDS: [&str; 2] = [
+    concat!("9f86d081884c7d659a2f", "eaa0c55ad015"),
+    concat!("1a86d081884c7d659a2f", "eaa0c55ad016"),
+];
+
+/// A listing with `rows` of (journal, account, debit, credit) on 6 July 2026.
+fn journals(rows: &[(usize, &str, &str, &str)]) -> String {
+    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
+    let mut csv = format!("{header}\r\n");
+    for &(journal, account, debit, credit) in rows {
+        let id = JOURNAL_IDS[journal];
+        let tenant = "Varrock Ventures Pty Ltd";
+        let fields = [tenant, account, "AUD", id, "2026-07-06", "J", "Fabricated"];
+        let mut record = fields.to_vec();
+        record.extend([debit, credit]);
+        csv += &pycsv::write_record(&record);
+    }
+    csv
+}
+
+/// A listing of 2 journals that share no account: each is out by 10, and
+/// merged into one they would balance.
+fn unbalanced_journals(temp: &TempDir) -> PathBuf {
+    let listing = temp.join("journals.csv");
+    let rows = [
+        (0, "610", "50.00", "0"),
+        (0, "090", "0", "40.00"),
+        (1, "110", "40.00", "0"),
+        (1, "200", "0", "50.00"),
+    ];
+    fs::write(&listing, journals(&rows)).unwrap();
+    listing
+}
+
+/// `text` names both journals by their own markers and neither by its id.
+fn assert_distinct(label: &str, text: &str) {
+    for (index, id) in JOURNAL_IDS.iter().enumerate() {
+        let marker = format!("{MARKER}{}]", index + 1);
+        assert!(text.contains(&marker), "{label}: {text}");
+        assert!(!text.contains(&id[..12]), "{label}: {text}");
+    }
+}
+
+fn written(output: &Output, directories: &[&Path]) -> String {
+    texts(output, directories)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
+}
+
+#[test]
+fn jet_tests_each_redacted_journal_on_its_own() {
+    let temp = TempDir::new();
+    let listing = unbalanced_journals(&temp);
+    let args = "--transactions {file} --currency AUD --period-end 2026-07-31";
+    let output = run_with("jet", args, &listing);
+    let text = written(&output, &[]);
+    assert_eq!(
+        text.matches("Debits less credits is").count(),
+        2,
+        "{output:?}"
+    );
+    assert_distinct("jet", &text);
+}
+
+#[test]
+fn prepost_blocks_each_unbalanced_redacted_journal() {
+    let temp = TempDir::new();
+    let listing = unbalanced_journals(&temp);
+    let posted = example("journal_entries.csv");
+    let args = format!(
+        "--drafts {{file}} --posted {} --currency AUD --period-start 2026-07-01 \
+         --period-end 2026-07-31",
+        path(&posted)
+    );
+    let output = run_with("prepost", &args, &listing);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let text = written(&output, &[]);
+    assert!(text.contains("BLOCKED"), "{text}");
+    assert_distinct("prepost", &text);
+}
+
+/// 2 rows of one account: merged ids would repeat a TransactionID.
+#[test]
+fn drivers_keeps_redacted_transaction_ids_apart() {
+    let temp = TempDir::new();
+    let pack = temp.join("pack");
+    review(&example("current_trial_balance.csv"), &pack);
+    let variance = fs::read_to_string(example("variance_transactions.csv")).unwrap();
+    let variance = variance
+        .replacen("AUD,INV-2041,", &format!("AUD,{},", JOURNAL_IDS[0]), 1)
+        .replacen("AUD,INV-2042,", &format!("AUD,{},", JOURNAL_IDS[1]), 1);
+    let transactions = temp.join("transactions.csv");
+    fs::write(&transactions, variance).unwrap();
+    let drivers = temp.join("drivers");
+    let args = format!(
+        "--pack-dir {} --transactions {{file}} --currency AUD --output {}",
+        path(&pack),
+        path(&drivers)
+    );
+    let output = run_with("drivers", &args, &transactions);
+    assert_no_secret("drivers", &output, &[&drivers]);
+    assert_distinct("drivers", &written(&output, &[&drivers]));
+}
+
+#[test]
+fn reconcile_matches_on_distinct_redacted_transaction_ids() {
+    let temp = TempDir::new();
+    let clearing = temp.join("clearing.csv");
+    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
+    let mut csv = format!("{header}\r\n");
+    for (id, amount) in JOURNAL_IDS.iter().zip(["20", "30"]) {
+        let fields = ["Demo", "clearing", "AUD", id, "2026-06-30", "R", "Receipt"];
+        let mut record = fields.to_vec();
+        record.extend([amount, "0"]);
+        csv += &pycsv::write_record(&record);
+    }
+    fs::write(&clearing, csv).unwrap();
+    let out = temp.join("out");
+    let args = format!(
+        "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
+         --period-start 2026-06-01 --period-end 2026-06-30 --opening-balance 0 \
+         --closing-balance 50 --output {}",
+        path(&out)
+    );
+    let output = run_with("reconcile", &args, &clearing);
+    assert_no_secret("reconcile", &output, &[&out]);
+    assert_distinct("reconcile", &written(&output, &[&out]));
 }

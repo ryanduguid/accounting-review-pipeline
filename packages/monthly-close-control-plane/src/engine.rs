@@ -1078,7 +1078,7 @@ pub fn review_with(
     config: &ReviewConfig,
     capture: &mut impl FnMut(&Path, &str) -> Result<SourceSnapshot>,
 ) -> Result<CloseReviewPack> {
-    crate::redact::take();
+    crate::redact::begin();
     if config.mapping_policy_path.is_some() && config.mapping_path.is_none() {
         return Err("A mapping policy requires a supplied account mapping.".into());
     }

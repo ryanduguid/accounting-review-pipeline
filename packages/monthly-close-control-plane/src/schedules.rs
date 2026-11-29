@@ -32,7 +32,10 @@ pub(crate) fn text(value: &Json, label: &str) -> Result<PyStr> {
     {
         return Err(error());
     }
-    Ok(raw.clone())
+    Ok(raw.to_utf8().map_or_else(
+        || raw.clone(),
+        |text| PyStr::from(crate::redact::credentials(&text).as_str()),
+    ))
 }
 fn id(row: &Json, key: &str) -> PyStr {
     row.at(key).as_pystr().unwrap().clone()
@@ -856,5 +859,16 @@ mod tests {
             review_snapshot(&source, "interentity").unwrap_err(),
             "Entity IDs must be unique."
         );
+    }
+
+    #[test]
+    fn schedule_text_is_redacted() {
+        let token = concat!("Zq7Lm2Xv9Rt4Kp8Wn3", "Hs6Jd1Fb5Gc0Ya");
+        crate::redact::begin();
+        let read = text(&Json::str(&format!("Bearer {token}")), "item").unwrap();
+        assert_eq!(read.to_utf8().unwrap(), "Bearer [REDACTED credential 1]");
+        // A lone surrogate has no UTF-8 form and is kept as read.
+        let surrogate = PyStr(vec![0x44, 0xD800]);
+        assert_eq!(text(&Json::Str(surrogate.clone()), "item"), Ok(surrogate));
     }
 }

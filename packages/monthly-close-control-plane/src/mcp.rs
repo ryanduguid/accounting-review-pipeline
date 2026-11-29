@@ -667,6 +667,7 @@ fn discover() -> Json {
 }
 
 fn call(id: Json, params: Option<&Json>, root: &Root) -> Json {
+    crate::redact::begin();
     let name = params
         .and_then(|params| params.get("name"))
         .and_then(Json::as_pystr)

@@ -2,27 +2,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-//! Credential-shaped values in input text. Every CSV and JSON text field passes
-//! through [`credentials`] as it is read, so a token pasted into a memo never
-//! reaches a pack, a listing, an error message or an MCP response.
+//! Credential-shaped values in input text. Every CSV text field, schedule text
+//! and query-response text passes through [`credentials`] as it is read, so a
+//! token pasted into a memo never reaches a pack, a listing, an error message
+//! or an MCP response.
 //!
-//! A word (a run of letters, digits and `-_./+=~%`, so a percent-encoded token
-//! stays whole) is replaced when it follows `Bearer` or a secret's key name and
-//! a colon, assigns a secret's key name, starts with a provider's token prefix,
-//! holds an AWS access key id, looks like a JWT, holds 32 or more hexadecimal
-//! digits that mix digits and letters, or is 32 or more characters whose
-//! letters and digits switch between upper case, lower case and digit often
-//! enough to be random; a percent-encoded word is also tested decoded. A URL's
-//! password is replaced too. Invoice numbers, BSBs, ABNs, account numbers,
-//! hyphenated GUIDs and hyphenated or camel-case prose stay as written.
+//! Replaced: the value after a secret's key name and `=` or `:` (quoted, or up
+//! to the next key, `;`, `,`, `&` or the line's end), a word after `Bearer`, a
+//! URL's password, an AWS access key id, a JWT, a provider-prefixed token, 32
+//! or more hexadecimal digits that mix digits and letters, and 32 or more
+//! letters and digits that switch case or between letter and digit often
+//! enough to be random. A word is tested piece by piece between `/`, `=` and
+//! `.`, so a path or a link keeps its readable parts; a base64 word with a `/`
+//! is also tested whole. GUIDs, invoice numbers,
+//! BSBs, ABNs, account numbers and hyphenated references stay as written.
+//!
+//! Each distinct value gets its own numbered marker, `[REDACTED credential 1]`
+//! onwards, so 2 different identifiers never merge into one.
 
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
-/// What a redacted word becomes.
-pub const MARKER: &str = "[REDACTED credential]";
+/// The start of every marker; the value's number and `]` follow.
+pub const MARKER: &str = "[REDACTED credential ";
 
 thread_local! {
     static REDACTED: Cell<usize> = const { Cell::new(0) };
+    static NUMBERS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
 }
 
 /// Replacements made on this thread since the last call; resets the count. A
@@ -31,27 +39,49 @@ pub fn take() -> usize {
     REDACTED.with(|count| count.replace(0))
 }
 
-fn count() {
-    REDACTED.with(|count| count.set(count.get() + 1));
+/// Starts a run: resets the count and numbers the next value 1.
+pub fn begin() {
+    take();
+    NUMBERS.with(|numbers| numbers.borrow_mut().clear());
 }
 
-/// Key names whose value is a secret, compared without case: `password=...` in
-/// one word, or `Password: ...` with a colon before the next word.
-const SECRET_KEYS: [&str; 14] = [
+/// Whether `text` is exactly one marker.
+pub fn is_marker(text: &str) -> bool {
+    text.strip_prefix(MARKER)
+        .and_then(|rest| rest.strip_suffix(']'))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The marker for `secret`, numbered by its first appearance in the run.
+fn marker(secret: &str) -> String {
+    REDACTED.with(|count| count.set(count.get() + 1));
+    NUMBERS.with(|numbers| {
+        let mut numbers = numbers.borrow_mut();
+        let next = numbers.len() + 1;
+        let number = *numbers.entry(secret.to_owned()).or_insert(next);
+        format!("{MARKER}{number}]")
+    })
+}
+
+/// Key names whose value is a secret, compared without case and with `-` read
+/// as `_`. A longer name matches when it ends in one after `_`, `-` or a
+/// lower-to-upper case change: `db_password`, `x-api-key`, `clientSecret`.
+const SECRET_KEYS: [&str; 15] = [
     "password",
     "passwd",
     "pwd",
+    "passphrase",
     "secret",
-    "client_secret",
-    "api_key",
-    "apikey",
-    "access_token",
-    "refresh_token",
     "token",
     "sig",
+    "signature",
+    "apikey",
+    "api_key",
+    "access_key",
+    "secret_key",
+    "private_key",
     "accountkey",
     "sharedaccesskey",
-    "private_key",
 ];
 
 /// Prefixes that providers put on their tokens.
@@ -74,51 +104,146 @@ const PREFIXES: [&str; 16] = [
     "AIza",
 ];
 
-/// `text` with each credential-shaped word, and each URL password (between
-/// `scheme://user:` and `@host`), replaced by [`MARKER`].
+/// `text` with each URL password, keyed secret and credential-shaped word
+/// replaced by its marker.
 pub fn credentials(text: &str) -> String {
-    let text = url_passwords(text);
-    let mut out = String::with_capacity(text.len());
-    let mut previous = "";
-    let mut rest = text.as_str();
-    while let Some(start) = rest.find(is_word) {
-        let (gap, tail) = rest.split_at(start);
-        out.push_str(gap);
-        let end = tail.find(|c| !is_word(c)).unwrap_or(tail.len());
-        let (word, after) = tail.split_at(end);
-        // A sentence's closing full stop is not part of the word.
-        let core = word.trim_end_matches('.');
-        let separator = gap.trim();
-        let bearer = previous.eq_ignore_ascii_case("bearer")
-            && matches!(separator, "" | ":")
-            && core.len() >= 16;
-        let keyed = separator == ":" && secret_key(previous) && core.len() >= 4;
-        if bearer || keyed || shaped(core) || decoded_shaped(core) || assigned(core) {
-            count();
-            out.push_str(MARKER);
-            out.push_str(&word[core.len()..]);
-        } else {
-            out.push_str(word);
-        }
-        previous = core;
-        rest = after;
-    }
-    out.push_str(rest);
-    out
+    words(&keyed(&url_passwords(text)))
 }
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || "-_./+=~%".contains(c)
 }
 
-fn secret_key(word: &str) -> bool {
-    SECRET_KEYS.iter().any(|key| word.eq_ignore_ascii_case(key))
+fn is_key(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
 }
 
-/// `key=value` in one word, where the key names a secret.
-fn assigned(word: &str) -> bool {
-    word.split_once('=')
-        .is_some_and(|(key, value)| secret_key(key) && value.len() >= 4)
+fn secret_key(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase().replace('-', "_");
+    let bytes = name.as_bytes();
+    SECRET_KEYS.iter().any(|key| {
+        lower.replace('_', "") == key.replace('_', "")
+            || lower.strip_suffix(key).is_some_and(|head| {
+                let at = head.len();
+                head.ends_with('_')
+                    || (at > 0
+                        && bytes[at].is_ascii_uppercase()
+                        && !bytes[at - 1].is_ascii_uppercase())
+            })
+    })
+}
+
+/// Where a value starts after a key name: an optional closing quote, spaces,
+/// `=` or `:` (or `%3D`, `%3A`), then any white space.
+fn separator(bytes: &[u8], mut at: usize) -> Option<usize> {
+    if matches!(bytes.get(at), Some(b'"' | b'\'')) {
+        at += 1;
+    }
+    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    match bytes.get(at..) {
+        Some([b'=' | b':', ..]) => at += 1,
+        Some([b'%', b'3', b'd' | b'D' | b'a' | b'A', ..]) => at += 3,
+        _ => return None,
+    }
+    while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+        at += 1;
+    }
+    Some(at)
+}
+
+/// Whether a `name=` pair, or with `colon` a `name:` pair, starts at `at`.
+fn pair_at(bytes: &[u8], mut at: usize, colon: bool) -> bool {
+    let start = at;
+    while bytes.get(at).copied().is_some_and(is_key) {
+        at += 1;
+    }
+    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    at > start && (bytes.get(at) == Some(&b'=') || (colon && bytes.get(at) == Some(&b':')))
+}
+
+/// The value starting at `start`: inside its quotes, or else up to the line's
+/// end or a `;`, `,`, `&` or space run that ends the text or starts another
+/// pair: `name=`, or `name:` after a `;`, `,` or `&`, so a passphrase with a
+/// colon after a space stays whole. A sentence's closing full stop is left out.
+fn value_end(bytes: &[u8], start: usize) -> (usize, usize) {
+    if let Some(&quote @ (b'"' | b'\'')) = bytes.get(start) {
+        let mut at = start + 1;
+        while let Some(&b) = bytes.get(at) {
+            match b {
+                b'\\' => at += 2,
+                b'\n' | b'\r' => break,
+                _ if b == quote => break,
+                _ => at += 1,
+            }
+        }
+        let end = at.min(bytes.len());
+        return (start + 1, end);
+    }
+    let delimiter = |b: &u8| matches!(b, b' ' | b'\t' | b';' | b',' | b'&');
+    let mut at = start;
+    let mut end = loop {
+        match bytes.get(at) {
+            None | Some(b'\n' | b'\r') => break at,
+            Some(b) if delimiter(b) => {
+                let mut next = at;
+                while bytes.get(next).is_some_and(delimiter) {
+                    next += 1;
+                }
+                let colon = bytes[at..next]
+                    .iter()
+                    .any(|b| matches!(b, b';' | b',' | b'&'));
+                if matches!(bytes.get(next), None | Some(b'\n' | b'\r'))
+                    || pair_at(bytes, next, colon)
+                {
+                    break at;
+                }
+                at = next;
+            }
+            Some(_) => at += 1,
+        }
+    };
+    while end > start && bytes[end - 1] == b'.' {
+        end -= 1;
+    }
+    (start, end)
+}
+
+/// Replaces the value after each secret's key name.
+fn keyed(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if !is_key(bytes[at]) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && is_key(bytes[at]) {
+            at += 1;
+        }
+        if !secret_key(&text[start..at]) {
+            continue;
+        }
+        let Some(value) = separator(bytes, at) else {
+            continue;
+        };
+        let (from, to) = value_end(bytes, value);
+        if text[from..to].trim().len() < 4 {
+            continue;
+        }
+        out.push_str(&text[copied..from]);
+        out.push_str(&marker(&text[from..to]));
+        copied = to;
+        at = to;
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 /// Replaces the password between `scheme://user:` and `@`.
@@ -137,9 +262,8 @@ fn url_passwords(text: &str) -> String {
         });
         match password {
             Some(range) => {
-                count();
                 out.push_str(&tail[..range.start]);
-                out.push_str(MARKER);
+                out.push_str(&marker(&tail[range.clone()]));
                 rest = &tail[range.end..];
             }
             None => rest = tail,
@@ -149,7 +273,66 @@ fn url_passwords(text: &str) -> String {
     out
 }
 
-/// Whether a word holding `%XX` escapes decodes to a credential-shaped word.
+/// Replaces a word after `Bearer` or a JWT whole, and otherwise each
+/// credential-shaped piece of a word between `/`, `=` and `.`.
+fn words(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut previous = "";
+    let mut rest = text;
+    while let Some(start) = rest.find(is_word) {
+        let (gap, tail) = rest.split_at(start);
+        out.push_str(gap);
+        let end = tail.find(|c| !is_word(c)).unwrap_or(tail.len());
+        let (word, after) = tail.split_at(end);
+        // A sentence's closing full stop is not part of the word.
+        let core = word.trim_end_matches('.');
+        let bearer = previous.eq_ignore_ascii_case("bearer")
+            && matches!(gap.trim(), "" | ":" | "\"" | "'")
+            && core.len() >= 16;
+        // A JWT holds no `/` or `=`, so it is the part after the last of them.
+        let last = core.rfind(['/', '=']).map_or(0, |at| at + 1);
+        let whole = if bearer || (base64(core) && shaped(core)) {
+            0
+        } else if jwt(&core[last..]) {
+            last
+        } else {
+            core.len()
+        };
+        for piece in core[..whole].split_inclusive(['/', '=', '.']) {
+            let body = piece.trim_end_matches(['/', '=', '.']);
+            if shaped(body) || decoded_shaped(body) {
+                out.push_str(&marker(body));
+                out.push_str(&piece[body.len()..]);
+            } else {
+                out.push_str(piece);
+            }
+        }
+        if whole < core.len() {
+            out.push_str(&marker(&core[whole..]));
+        }
+        out.push_str(&word[core.len()..]);
+        previous = core;
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether a word is base64 with a `/`, so it is tested whole: a key's `/`
+/// would cut it into short pieces. A `.`, `-` or `_` in a path keeps it out.
+fn base64(word: &str) -> bool {
+    let body = word.trim_end_matches('=');
+    body.contains('/')
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+fn jwt(word: &str) -> bool {
+    word.contains("eyJ") && word.matches('.').count() >= 2 && word.len() >= 24
+}
+
+/// Whether a piece holding `%XX` escapes decodes to a credential-shaped piece.
 fn decoded_shaped(word: &str) -> bool {
     if !word.contains('%') {
         return false;
@@ -173,17 +356,49 @@ fn decoded_shaped(word: &str) -> bool {
         }
     }
     String::from_utf8_lossy(&decoded)
-        .split(|c: char| !is_word(c) || c == '%')
+        .split(|c: char| !is_word(c) || "%/=.".contains(c))
         .any(shaped)
 }
 
-/// A GUID such as `8d1a8f4e-1b2c-4d3e-9f40-123456789abc`.
-fn guid(word: &str) -> bool {
-    let groups: Vec<&str> = word.split('-').collect();
-    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
-        && groups
-            .iter()
-            .all(|group| group.bytes().all(|b| b.is_ascii_hexdigit()))
+/// Whether hyphen-separated groups hold a GUID such as
+/// `8d1a8f4e-1b2c-4d3e-9f40-123456789abc`, perhaps with a prefix or suffix.
+fn holds_guid(word: &str) -> bool {
+    let groups: Vec<&[u8]> = word.as_bytes().split(|&b| b == b'-').collect();
+    let hex = |group: &[u8]| group.iter().all(u8::is_ascii_hexdigit);
+    groups.windows(5).any(|window| {
+        let (first, last) = (window[0], window[4]);
+        first.len() >= 8
+            && hex(&first[first.len() - 8..])
+            && window[1..4]
+                .iter()
+                .all(|group| group.len() == 4 && hex(group))
+            && last.len() >= 12
+            && hex(&last[..12])
+    })
+}
+
+/// 32 or more hexadecimal digits that mix digits and letters, in one run or
+/// in hyphen-separated groups that are not a GUID.
+fn hex(word: &str) -> bool {
+    let mixed = |digits: &[u8]| {
+        digits.iter().any(u8::is_ascii_digit) && digits.iter().any(u8::is_ascii_alphabetic)
+    };
+    word.split(|c: char| !c.is_ascii_hexdigit() && c != '-')
+        .any(|run| {
+            let groups: Vec<&[u8]> = run.as_bytes().split(|&b| b == b'-').collect();
+            let digits: Vec<u8> = groups.concat();
+            groups.iter().any(|group| group.len() >= 32 && mixed(group))
+                || (digits.len() >= 32 && mixed(&digits) && !holds_guid(run))
+        })
+}
+
+/// A reference such as `Stmt-2026-07-Acct-182512-Page-3-of-7`: 3 or more
+/// hyphens, each part at most 16 characters or all digits.
+fn reference(word: &str) -> bool {
+    word.matches('-').count() >= 3
+        && word
+            .split('-')
+            .all(|part| part.len() <= 16 || part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn shaped(word: &str) -> bool {
@@ -194,15 +409,7 @@ fn shaped(word: &str) -> bool {
                 .iter()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
     });
-    let jwt = word.contains("eyJ") && word.matches('.').count() >= 2 && word.len() >= 24;
     let provider = word.len() >= 20 && PREFIXES.iter().any(|prefix| word.starts_with(prefix));
-    // A hex key mixes digits and letters; a run of one kind, such as an
-    // all-`A` identifier, is not one.
-    let hex = bytes.split(|b| !b.is_ascii_hexdigit()).any(|run| {
-        run.len() >= 32
-            && run.iter().any(u8::is_ascii_digit)
-            && run.iter().any(u8::is_ascii_alphabetic)
-    });
     // Upper case, lower case or digit for each alphanumeric byte. A random token
     // switches class every few characters; hyphenated prose with a year rarely
     // does, and camel-case prose switches about once every 3 letters.
@@ -223,150 +430,9 @@ fn shaped(word: &str) -> bool {
     } else {
         cased && switches * 3 >= classes.len()
     };
-    let long = word.len() >= 32 && mixed && !guid(word);
-    aws || jwt || provider || hex || long
+    let long = word.len() >= 32 && mixed && !reference(word) && !holds_guid(word);
+    aws || provider || hex(word) || long
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn redacted(text: &str) -> (String, usize) {
-        take();
-        let out = credentials(text);
-        (out, take())
-    }
-
-    #[test]
-    fn each_credential_shape_is_replaced_and_counted() {
-        for (text, expected) in [
-            (
-                concat!("Feed token Bearer Zq7Lm2Xv", "9Rt4Kp8W pasted"),
-                "Feed token Bearer [REDACTED credential] pasted",
-            ),
-            (
-                "authorization: bearer  abcdefghijklmnop",
-                "authorization: bearer  [REDACTED credential]",
-            ),
-            (
-                concat!("key=AK", "IAQ7XRDW3MFB2LZK5T."),
-                "[REDACTED credential].",
-            ),
-            (concat!("AS", "IAQ7XRDW3MFB2LZK5T"), "[REDACTED credential]"),
-            (
-                concat!("jwt ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJ4In0.c2ln"),
-                "jwt [REDACTED credential]",
-            ),
-            (
-                concat!("hash 9f86d081884c7d65", "9a2feaa0c55ad015 end"),
-                "hash [REDACTED credential] end",
-            ),
-            (
-                concat!("Rk9_vT2-mQ8xLp4ZsW7n", "Bc1YdF6hJg3uKe0aPq5oVi8XtN2r"),
-                "[REDACTED credential]",
-            ),
-            (
-                concat!("ref k3j9x2m8p4q7r1", "t6v0w5y8z2a4b6c8d0"),
-                "ref [REDACTED credential]",
-            ),
-            (
-                concat!(
-                    "?sv=2026&sig=Zq7Lm2Xv9Rt4%2BKp8",
-                    "Wn3Hs6Jd1Fb5Gc0Ya%3D&se=1"
-                ),
-                "?sv=2026&[REDACTED credential]&se=1",
-            ),
-        ] {
-            assert_eq!(redacted(text), (expected.to_owned(), 1), "{text}");
-        }
-    }
-
-    #[test]
-    fn keyed_secrets_url_passwords_and_provider_tokens_are_replaced() {
-        for (text, expected) in [
-            (
-                concat!("Bearer: Zq7Lm2Xv", "9Rt4Kp8Wn3"),
-                "Bearer: [REDACTED credential]",
-            ),
-            (
-                concat!("https://ledger:hunt", "er2@db.example/x"),
-                "https://ledger:[REDACTED credential]@db.example/x",
-            ),
-            (
-                concat!("Server=db;User ID=ledger;Pass", "word=secret123;"),
-                "Server=db;User ID=ledger;[REDACTED credential];",
-            ),
-            (
-                concat!("Pass", "word: hunter22 noted"),
-                "Password: [REDACTED credential] noted",
-            ),
-            (
-                concat!("xo", "xb-123456789012-123456789012-abcdefghijklmnop"),
-                "[REDACTED credential]",
-            ),
-            (
-                concat!("GgrcArwV-vZkaOKEbknd", "aaFbaCNYTvKQnOQLVxMe"),
-                "[REDACTED credential]",
-            ),
-            (
-                concat!("9f86d081-884c7d65-9a2f", "eaa0-c55ad015-a3bf4f1b"),
-                "[REDACTED credential]",
-            ),
-        ] {
-            assert_eq!(redacted(text), (expected.to_owned(), 1), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_fully_percent_encoded_credential_is_replaced() {
-        let secret = concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya");
-        let encoded: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
-        let text = format!("token {encoded} end");
-        assert_eq!(redacted(&text), (format!("token {MARKER} end"), 1));
-    }
-
-    #[test]
-    fn two_credentials_count_twice() {
-        let (out, count) = redacted(concat!(
-            "AK",
-            "IAQ7XRDW3MFB2LZK5T then AS",
-            "IAQ7XRDW3MFB2LZK5T"
-        ));
-        assert_eq!(out, format!("{MARKER} then {MARKER}"));
-        assert_eq!(count, 2);
-    }
-
-    #[test]
-    fn accounting_identifiers_and_prose_are_kept() {
-        for text in [
-            "INV-000123",
-            // Split so the client-identifier scan sees no BSB beside its label.
-            concat!("BS", "B 062-000 account 1234 5678"),
-            "ABN 51 824 753 556",
-            "8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
-            "8D1A8F4E-1B2C-4D3E-9F40-123456789ABC",
-            "Fabricated invoice to Lumbridge Traders, paid 2026-07-04.",
-            "Bearer bonds held",
-            "Bearer: short",
-            "Password reset requested by client",
-            "Gift token: 12",
-            "https://ledger@example.com/statements?account=1234",
-            "postgres://db.example/ledger",
-            "InterstateFreightSurchargeForJulyBatch",
-            "Paid by bearer cheque short",
-            "https://example.com.au/invoices/2026/july-rent-statement",
-            "https://example.com.au/invoices/2026/july%20rent%20statement%20final",
-            "AKIAshort",
-            "eyJ.only.dots",
-            "Interstate-freight-surcharge-for-July-2026",
-            "deadbeef",
-            "",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .chain(["A".repeat(80), "7".repeat(40)])
-        {
-            assert_eq!(redacted(&text), (text.clone(), 0), "{text}");
-        }
-    }
-}
+mod tests;
