@@ -188,8 +188,9 @@ other profiles. A listed account with no `bank_rec.csv` at all has no row, so a
 `year_end` pack that declares a bank account and supplies no reconciliation is
 `BLOCKED`. A `year_end` self-review must list at least one bank account: without
 `bank_accounts`, or with an empty list, the pack is `BLOCKED`. As for `month_end`,
-an entity without a bank account is outside the `year_end` profile. A `month_end` pack must supply `bank_rec.csv` (`MISSING_ARTEFACT`);
-`bas` runs the control only when the file is present. The finding asks the client for the period-end statement only when
+an entity without a bank account is outside the `year_end` profile. A `month_end`
+pack must supply `bank_rec.csv` (`MISSING_ARTEFACT`); `bas` runs the control only
+when the file is present. The finding asks the client for the period-end statement only when
 the self-review's `bank_evidence_searched` names the sources already searched.
 
 The GST control file is checked against the period the self-review declares. A
