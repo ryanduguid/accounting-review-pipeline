@@ -10,7 +10,7 @@ use crate::{
     models::*,
     pycsv::DictReader,
     pyjson::{self, LoadError},
-    pypath, pytext,
+    pypath, pytext, redact,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -191,7 +191,7 @@ pub(crate) fn input_text(
             pypath::text(path)
         ));
     }
-    Ok(text.into())
+    Ok(redact::credentials(text))
 }
 
 pub(crate) fn json_input_text(
@@ -270,7 +270,7 @@ pub(crate) fn csv_rows<'a>(
     if !duplicates.is_empty() {
         return Err(format!(
             "{path}: duplicate column heading(s): {}.",
-            duplicates.into_iter().collect::<Vec<_>>().join(", ")
+            redact::credentials(&duplicates.into_iter().collect::<Vec<_>>().join(", "))
         ));
     }
     let expected: BTreeSet<_> = required.iter().copied().collect();
@@ -287,7 +287,7 @@ pub(crate) fn csv_rows<'a>(
     if !detail.is_empty() {
         return Err(format!(
             "{path}: canonical schema mismatch ({}).",
-            detail.join("; ")
+            redact::credentials(&detail.join("; "))
         ));
     }
     Ok(CsvRows {
