@@ -6,12 +6,13 @@
 //! through [`credentials`] as it is read, so a token pasted into a memo never
 //! reaches a pack, a listing, an error message or an MCP response.
 //!
-//! A word (a run of letters, digits and `-_./+=~`) is replaced when it follows
-//! `Bearer`, holds an AWS access key id, looks like a JWT, holds 32 or more
-//! hexadecimal digits that mix digits and letters, or is 32 or more characters
-//! of letters and digits that switch between upper case, lower case and digit
-//! at least once every 4 characters and are not hyphenated hexadecimal. Invoice numbers, BSBs, ABNs,
-//! account numbers, GUIDs and hyphenated prose stay as written.
+//! A word (a run of letters, digits and `-_./+=~%`, so a percent-encoded token
+//! stays whole) is replaced when it follows `Bearer`, holds an AWS access key
+//! id, looks like a JWT, holds 32 or more hexadecimal digits that mix digits
+//! and letters, or is 32 or more characters of letters and digits that switch
+//! between upper case, lower case and digit at least once every 4 characters
+//! and are not hyphenated hexadecimal. Invoice numbers, BSBs, ABNs, account
+//! numbers, GUIDs and hyphenated prose stay as written.
 
 use std::cell::Cell;
 
@@ -57,7 +58,7 @@ pub fn credentials(text: &str) -> String {
 }
 
 fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "-_./+=~".contains(c)
+    c.is_ascii_alphanumeric() || "-_./+=~%".contains(c)
 }
 
 fn shaped(word: &str) -> bool {
@@ -141,6 +142,13 @@ mod tests {
                 concat!("ref k3j9x2m8p4q7r1", "t6v0w5y8z2a4b6c8d0"),
                 "ref [REDACTED credential]",
             ),
+            (
+                concat!(
+                    "?sv=2026&sig=Zq7Lm2Xv9Rt4%2BKp8",
+                    "Wn3Hs6Jd1Fb5Gc0Ya%3D&se=1"
+                ),
+                "?sv=2026&[REDACTED credential]&se=1",
+            ),
         ] {
             assert_eq!(redacted(text), (expected.to_owned(), 1), "{text}");
         }
@@ -171,6 +179,7 @@ mod tests {
             "Bearer: Zq7Lm2Xv9Rt4Kp8Wn3",
             "Paid by bearer cheque short",
             "https://example.com.au/invoices/2026/july-rent-statement",
+            "https://example.com.au/invoices/2026/july%20rent%20statement%20final",
             "AKIAshort",
             "eyJ.only.dots",
             "Interstate-freight-surcharge-for-July-2026",
