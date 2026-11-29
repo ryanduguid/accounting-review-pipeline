@@ -44,7 +44,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned RustSec audit tool
-        uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-audit@0.22.2
           fallback: none
@@ -185,7 +185,7 @@ jobs:
           rustup toolchain install
           rustup component add llvm-tools
       - name: install the pinned coverage tool
-        uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
@@ -306,7 +306,7 @@ jobs:
           python-version: '3.15'
       - name: Install the managed C decimal oracle toolchain
         if: (matrix.package_dir == 'packages/elizabeth-anne-alexander' || matrix.package_dir == 'packages/monthly-close-control-plane') && steps.windows-parity.outputs.run == 'true'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.5"
           enable-cache: false
@@ -627,7 +627,7 @@ jobs:
         with:
           python-version: "3.15"
           allow-prereleases: true
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.5"
           enable-cache: true
@@ -727,7 +727,7 @@ jobs:
           python-version: "3.15"
           allow-prereleases: true
       - name: install the locked toolchain
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.5"
           enable-cache: true
