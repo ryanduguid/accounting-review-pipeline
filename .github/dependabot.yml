@@ -181,3 +181,18 @@ updates:
       # and sit red forever. Pin drift is tracked by release-policy's canary
       # audit instead.
       - dependency-name: "ryanduguid/release-policy/.github/workflows/*"
+  - package-ecosystem: "rust-toolchain"
+    directories:
+      - "/adapters/accounting-excel-toolkit"
+      - "/apps/australian-accounting-power-bi"
+      - "/apps/grant-acquittal-workpapers"
+      - "/packages/elizabeth-anne-alexander"
+      - "/packages/evatt"
+      - "/packages/monthly-close-control-plane"
+      - "/packages/review-ready-gate"
+      - "/packages/xero-trial-balance-export"
+      - "/tests/joined-conformance"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
