@@ -98,6 +98,7 @@ mod testing {
         // Occupy the next names; another test may take some first, so remove only ours.
         let left: Vec<PathBuf> = (next..next + 64)
             .map(|n| {
+                // nosemgrep: rust.lang.security.temp-dir.temp-dir
                 std::env::temp_dir().join(format!("xero-rust-test-{}-{n}", std::process::id()))
             })
             .filter(|path| fs::create_dir(path).is_ok())
