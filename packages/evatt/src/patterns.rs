@@ -202,12 +202,25 @@ pub fn structured_spans(text: &str) -> Result<Vec<Span>> {
     structured_and_ambiguous(text).map(|(spans, _)| spans)
 }
 
+/// Spans of `kinds` alone, so a longer span of another kind, such as an email
+/// address around a TFN, cannot hide one of them.
+pub fn structured_spans_of(text: &str, kinds: &[&str]) -> Result<Vec<Span>> {
+    scan(text, |kind| kinds.contains(&kind)).map(|(spans, _)| spans)
+}
+
 /// Return the structured and wrapped identifiers from the same scan.
 pub fn structured_and_ambiguous(text: &str) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
+    scan(text, |_| true)
+}
+
+fn scan(text: &str, keep: impl Fn(&str) -> bool) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
     let ambiguous = ambiguous(text)?;
     let protected = merge(ambiguous.iter().map(|a| (a.start, a.end)).collect());
     let mut found = Vec::new();
     for (priority, &(kind, name)) in STRUCTURED.iter().enumerate() {
+        if !keep(kind) {
+            continue;
+        }
         if kind == "email" {
             for span in crate::email::spans(text) {
                 if !intersects(&protected, span.start, span.end) {

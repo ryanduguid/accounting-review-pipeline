@@ -477,7 +477,7 @@ fn one_link_before(path: &Path, metadata: &std::fs::Metadata) -> Result<bool> {
     }
 }
 
-fn one_link_open(file: &std::fs::File) -> Result<bool> {
+pub(crate) fn one_link_open(file: &std::fs::File) -> Result<bool> {
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Ok(false);

@@ -83,8 +83,8 @@ that can be anywhere, so no rule the package could name would cover it. Keeping
 that path out of a commit is the operator's responsibility.
 
 `hook post-tool` writes each identifier it masks, in clear, to the session map
-named by `--session`; evatt refuses a map git does not ignore and, on Unix, one
-that is not owner-only. `hook pre-tool --out` writes restored identifiers and,
+named by `--session`; evatt refuses a map git does not ignore, a symlinked or
+hard-linked map and, on Unix, one that is not owner-only. `hook pre-tool --out` writes restored identifiers and,
 like `restore --out`, is not guarded.
 
 ## 6. Limits

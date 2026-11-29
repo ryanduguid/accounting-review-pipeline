@@ -132,6 +132,13 @@ fn failure_mode_3_paths_file_extensions_and_scanner_stamps_are_exempt_while_real
     assert_eq!(map.entries.len(), 1);
 }
 
+#[test]
+fn an_identifier_inside_an_email_address_still_masks() {
+    let mut map = SessionMap::default();
+    let masked = mask_tool_result("123456782@example.technology", &mut map).unwrap();
+    assert_eq!(masked, "HOOK_TFN_01@example.technology");
+}
+
 fn vec_args(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
@@ -305,7 +312,6 @@ fn hook_io_rejects_overwrite_and_stream_failures() {
 #[test]
 fn hook_rejects_malformed_and_directory_session_maps() {
     let tmp = ignored_repo();
-    assert!(check_owner_only(&tmp.path().join("absent-session.json")).is_err());
     let dir_session = tmp.path().join("dir-session");
     fs::create_dir(&dir_session).unwrap();
     assert!(open_session_map(&dir_session, true).is_err());
@@ -319,6 +325,10 @@ fn hook_rejects_malformed_and_directory_session_maps() {
         r#"{"schema_version":1,"entries":[{"kind":"email","normalised":"a","placeholder":"HOOK_TFN_01","value":"a"}]}"#,
         r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"TFN_01","value":"a"}]}"#,
         r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"HOOK_ABN_01","value":"a"}]}"#,
+        // A torn rewrite of a compact map: valid JSON whose entry restores the wrong TFN.
+        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"123456782","placeholder":"HOOK_TFN_01","ceholder":"HOOK_TFN_02","value":"123456715"}]}"#,
+        // Valid and consistent, but not the hook's own encoding.
+        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"123456782","placeholder":"HOOK_TFN_01","value":"123456782"}]}"#,
     ] {
         write_restricted(&bad_session, payload);
         assert!(open_session_map(&bad_session, false).is_err(), "{payload}");
@@ -360,6 +370,62 @@ fn unix_session_map_is_0600_and_refuses_group_or_world_readable_files() {
     assert_eq!(mode, 0o600);
     fs::set_permissions(&session, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(open_session_map(&session, false).unwrap_err().contains("0600"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_session_map_is_refused_at_open() {
+    let tmp = ignored_repo();
+    let target = tmp.path().join("target.json");
+    assert_eq!(post_tool(&target, "TFN 123456782"), "TFN HOOK_TFN_01");
+    let link = tmp.path().join("link.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(open_session_map(&link, false).is_err());
+    assert!(open_session_map(&link, true).is_err());
+}
+
+#[test]
+fn out_cannot_truncate_the_session_map_through_a_hard_link() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("linked-session.json");
+    post_tool(&session, "TFN 123456782");
+    let before = fs::read_to_string(&session).unwrap();
+    let alias = tmp.path().join("alias.json");
+    fs::hard_link(&session, &alias).unwrap();
+    let mut err = Vec::new();
+    let code = run_hook_io(
+        "post-tool",
+        &session,
+        None,
+        Some(&alias),
+        io::empty(),
+        &mut Vec::new(),
+        &mut err,
+    );
+    assert_eq!(code, 1);
+    assert!(String::from_utf8(err).unwrap().contains("one link"));
+    assert_eq!(fs::read_to_string(&session).unwrap(), before);
+}
+
+/// Every prefix of an added-entry rewrite over the old map loads as the old map,
+/// the new map or not at all, so a write cut short never misassigns a placeholder.
+#[test]
+fn a_rewrite_cut_short_at_any_byte_never_loads_a_different_map() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("torn-session.json");
+    post_tool(&session, "TFN 123456782 and TFN 123456715");
+    let old_text = fs::read_to_string(&session).unwrap();
+    let old = open_session_map(&session, false).unwrap().1;
+    let mut new = old.clone();
+    new.assign("tfn", "123456707".into(), "123 456 707");
+    let new_text = encode(&new);
+    for k in 0..new_text.len() {
+        let torn = format!("{}{}", &new_text[..k], old_text.get(k..).unwrap_or(""));
+        write_restricted(&session, &torn);
+        if let Ok((_, loaded)) = open_session_map(&session, false) {
+            assert!(loaded == old || loaded == new, "cut at {k}: {torn}");
+        }
+    }
 }
 
 type SaveHook = Box<dyn FnOnce(&Path)>;

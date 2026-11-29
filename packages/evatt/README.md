@@ -225,10 +225,15 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
 - `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder. If
   any placeholder has no entry it writes nothing, names the placeholders and
   exits 2 with 're-read the source'.
-- The session map holds each identifier in clear. It must be a regular file that
-  git ignores inside a work tree; evatt refuses a symlink, a directory, a tracked
-  file and, on Unix, any mode but owner-only (it writes `0600`). Windows keeps the
-  folder's access control; evatt does not check it. `--out` may not name the map.
+- The session map holds each identifier in clear. It must be a regular file with
+  one link that git ignores inside a work tree; evatt checks the file it opened and
+  refuses a symlink, a hard link, a directory, a tracked file and, on Unix, any
+  mode but owner-only (it writes `0600`). Windows keeps the folder's access
+  control; evatt does not check it. `--out` may not name the map. A map that is not
+  byte for byte what evatt writes, such as one edited by hand or cut short by a
+  failed write, is refused: delete it and re-read the sources.
+- A number inside a longer match of another kind, such as an email address
+  (`123456782@example.com`), is still masked.
 
 What reaches the model in clear:
 

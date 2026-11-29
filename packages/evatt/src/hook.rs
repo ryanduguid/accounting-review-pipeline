@@ -107,15 +107,16 @@ impl SessionMap {
     }
 }
 
-fn check_owner_only(path: &Path) -> Result<()> {
-    let meta = fs::symlink_metadata(path).map_err(|e| oserror::file_error(&e, &files::text(path)))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("session map must be a regular file, not a symlink or directory".into());
+/// Checks the opened handle, not the path, so a swap between check and open is caught.
+/// One link means no hard-linked alias, such as an `--out` path, can truncate the map.
+fn check_owner_only(file: &fs::File) -> Result<()> {
+    if !files::one_link_open(file)? {
+        return Err("session map must be a regular file with one link, not a symlink, hard link or directory".into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
+        if file.metadata().map_err(|e| e.to_string())?.permissions().mode() & 0o077 != 0 {
             return Err("session map permissions must be owner-only (0600)".into());
         }
     }
@@ -135,8 +136,11 @@ fn parse_entry(entry: &Json) -> Result<SessionEntry> {
     let normalised = field("normalised")?;
     let placeholder = field("placeholder")?;
     let value = field("value")?;
-    if !HOOK_KINDS.contains(&kind.as_str()) || !placeholder.starts_with(&placeholder_prefix(&kind)) {
-        return Err("session map entry has unsupported kind or placeholder".into());
+    if !HOOK_KINDS.contains(&kind.as_str())
+        || !placeholder.starts_with(&placeholder_prefix(&kind))
+        || normalise_identifier(&kind, &value) != normalised
+    {
+        return Err("session map entry has unsupported kind, placeholder or key".into());
     }
     Ok(SessionEntry {
         kind,
@@ -152,22 +156,27 @@ fn parse_entry(entry: &Json) -> Result<SessionEntry> {
 pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionMap)> {
     files::ignored(path, "the hook session map")?;
     let io = |e: std::io::Error| oserror::file_error(&e, &files::text(path));
-    if fs::symlink_metadata(path).is_ok() {
-        check_owner_only(path)?;
-    } else if create {
+    if fs::symlink_metadata(path).is_err() {
+        if !create {
+            return Err(format!("session map does not exist: {}", files::text(path)));
+        }
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
         files::mkdir(parent.unwrap_or(Path::new(".")))?;
-    } else {
-        return Err(format!("session map does not exist: {}", files::text(path)));
     }
     let mut options = OpenOptions::new();
     options.read(true).write(create).create(create);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let mut file = options.open(path).map_err(io)?;
+    check_owner_only(&file)?;
     let locked = if create { file.lock() } else { file.lock_shared() };
     locked.map_err(io)?;
     let mut text = String::new();
@@ -182,15 +191,25 @@ pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionM
     let Some(Json::Array(items)) = doc.get("entries") else {
         return Err("session map entries must be a list".into());
     };
-    let entries = items.iter().map(parse_entry).collect::<Result<Vec<_>>>()?;
-    Ok((file, SessionMap { entries }))
+    let map = SessionMap {
+        entries: items.iter().map(parse_entry).collect::<Result<Vec<_>>>()?,
+    };
+    if encode(&map) != text {
+        return Err("session map is not in the form the hook writes; delete it and re-read the sources".into());
+    }
+    Ok((file, map))
 }
 
-/// Rewrites the map in place under the caller's lock. Entries are only ever added,
-/// so a write cut short leaves the old map, before the masked output exists, or
-/// invalid JSON, which both modes refuse; never a map that reissues a placeholder.
+fn encode(map: &SessionMap) -> String {
+    pyjson::pretty_ordered(&map.to_json()) + "\n"
+}
+
+/// Rewrites the map in place under the caller's lock. Entries are only ever added
+/// and only the hook's own encoding loads, so a write cut short leaves the old map,
+/// before the masked output exists, or text both modes refuse; never a map that
+/// reissues a placeholder or restores the wrong value.
 fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Result<()> {
-    let encoded = pyjson::pretty_ordered(&map.to_json()) + "\n";
+    let encoded = encode(map);
     file.seek(SeekFrom::Start(0))
         .and_then(|_| file.write_all(encoded.as_bytes()))
         .and_then(|()| file.set_len(encoded.len() as u64))
@@ -243,13 +262,10 @@ fn normalise_identifier(kind: &str, value: &str) -> String {
 
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
     let text = pytext::nfc(text);
-    let spans = patterns::structured_spans(&text)?;
+    let spans = patterns::structured_spans_of(&text, &HOOK_KINDS)?;
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
     for span in spans {
-        if !HOOK_KINDS.contains(&span.kind.as_str()) {
-            continue;
-        }
         let normalised = normalise_identifier(&span.kind, &span.value);
         if !patterns::valid(&span.kind, &normalised)? {
             continue;
