@@ -8,7 +8,9 @@ use crate::{
     patterns::{self, Result, Span},
     pytext,
 };
-use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
+use fancy_regex::Regex;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry};
+use std::sync::LazyLock;
 
 pub type Counts = Vec<(String, usize)>;
 
@@ -398,40 +400,185 @@ pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
     Ok(None)
 }
 
-/// The identifiers inside the numbers this sweep finds, as byte spans with their
-/// kind: what `redact` halts on, for the hook, which masks instead. A number beside
-/// an identifier's label is one whole, checked or not (`number` when no check
-/// passes). Elsewhere each run of whole digit groups, joined as the number joins
-/// them and not written as money, that passes a check. A window that starts or ends
-/// inside a digit group is part of a different, longer number and is not one.
-pub fn identifiers_in_numbers(text: &str) -> Result<Vec<(usize, usize, &'static str)>> {
-    let mut found = Vec::new();
-    for s in numbers(text)? {
-        if near_label(text, (s.start, s.end)) {
-            let kind = checked_kind(&patterns::digits(&s.value))?.unwrap_or("number");
-            found.push((s.start, s.end, kind));
-            continue;
+/// What `decode_escapes` pads a decoded escape with, so offsets hold. A gap ignores it.
+const ESCAPE_PAD: char = '\u{1}';
+
+/// An amount: 1 to 3 digits then comma groups of exactly 3, with any decimals
+/// (`5,928,990`, `1,450.00`), or digits, a point and more digits (`450.00`).
+/// Group 1 is its leading digits.
+static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?<![\d.])(?:(\d{1,3})(?:,\d{3})+(?:\.\d+)?|(\d+)\.\d+)(?!\d|\.\d)").expect("valid amount regex")
+});
+
+/// Digits ending in an identifier's usual grouping, then a separator: the head of
+/// a TFN or ACN (3 3), an ABN (2 3 3) or a Medicare number (4 5) whose last group
+/// an amount's leading digits complete, as in `123 456 782,450.00`.
+static IDENTIFIER_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    let gap = r"[\t \-\u{a0}\u{2000}-\u{200a}\u{202f}\u{2010}-\u{2015}\u{2212}]";
+    Regex::new(&format!(
+        r"(?<!\d)(\d{{3}}{gap}\d{{3}}|\d{{2}}{gap}\d{{3}}{gap}\d{{3}}|\d{{4}}{gap}\d{{5}}){gap}$"
+    ))
+    .expect("valid identifier head regex")
+});
+
+/// `text` with each JSON escape for a character that is not a letter or a digit
+/// (`\n`, `\r`, `\t`, `\u00a0`) written as that character and padded with
+/// `ESCAPE_PAD`, so offsets hold and a number escaped across a line break joins.
+fn decode_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let decoded = match tail.as_bytes().get(1) {
+            Some(b'n') => Some(('\n', 2)),
+            Some(b'r') => Some(('\r', 2)),
+            Some(b't') => Some(('\t', 2)),
+            Some(b'u') => tail
+                .get(2..6)
+                .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                .and_then(|hex| char::from_u32(u32::from_str_radix(hex, 16).ok()?))
+                .filter(|c| !c.is_alphanumeric())
+                .map(|c| (c, 6)),
+            _ => None,
+        };
+        let (ch, length) = decoded.unwrap_or(('\\', 1));
+        out.push(ch);
+        out.extend(std::iter::repeat_n(ESCAPE_PAD, length - ch.len_utf8()));
+        rest = &tail[length..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Reads the amounts and dates in `view`, which no identifier window may cut or
+/// join, and writes `#` over each. An identifier found on the way is pushed: an
+/// amount whose ungrouped whole part passes a check (`123456782.15`) whole, and an
+/// identifier in its usual grouping that an amount's leading digits complete.
+fn blank_amounts_and_dates(view: &mut String, found: &mut Vec<(usize, usize, &'static str)>) -> Result<()> {
+    let mut blank = Vec::new();
+    for m in AMOUNT.captures_iter(view) {
+        let m = m.map_err(patterns::runtime)?;
+        let whole = m.get(0).unwrap();
+        let lead = m.get(1).or_else(|| m.get(2)).unwrap();
+        if let Some(whole_part) = m.get(2)
+            && let Some(kind) = checked_kind(whole_part.as_str())?
+        {
+            found.push((whole.start(), whole.end(), kind));
         }
-        let runs: Vec<_> = digit_runs(&s.value)
-            .into_iter()
-            .map(|(start, end)| (s.start + start, s.start + end))
-            .collect();
-        let money = money_runs(text, &runs);
-        for first in 0..runs.len() {
-            let mut digits = String::new();
-            for last in first..runs.len() {
-                if money[last] {
-                    break;
-                }
-                digits.push_str(&text[runs[last].0..runs[last].1]);
-                if digits.chars().count() > 11 {
-                    break;
-                }
-                if let Some(kind) = checked_kind(&digits)? {
-                    found.push((runs[first].0, runs[last].1, kind));
-                }
+        let from = view.floor_char_boundary(whole.start().saturating_sub(40));
+        let head = IDENTIFIER_HEAD
+            .captures(&view[from..whole.start()])
+            .map_err(patterns::runtime)?
+            .map(|h| h.get(1).unwrap())
+            .filter(|h| {
+                // The head starts the identifier: no digit before it, past spaces
+                // or one point or comma.
+                let before = view[..from + h.start()].trim_end();
+                let before = before.strip_suffix(['.', ',']).unwrap_or(before);
+                !before.chars().next_back().is_some_and(|c| pytext::is_decimal(c as u32))
+            });
+        let mut start = whole.start();
+        if let Some(head) = head {
+            let joined = patterns::digits(head.as_str()) + lead.as_str();
+            let widths = (joined.chars().count(), lead.as_str().chars().count());
+            let shaped = matches!(widths, (9 | 11, 3) | (10, 1));
+            if shaped && let Some(kind) = checked_kind(&joined)? {
+                found.push((from + head.start(), lead.end(), kind));
+                start = lead.end();
             }
         }
+        blank.push((start, whole.end()));
+    }
+    for m in patterns::matches("_DATE_LEAD", view)? {
+        let whole = m.get(0).unwrap();
+        let (y, mo, d) = if m.get(1).is_some() { (1, 2, 3) } else { (6, 5, 4) };
+        let get = |i| decimal_int(m.get(i).unwrap().as_str());
+        let after_digit = view[..whole.start()]
+            .chars()
+            .next_back()
+            .is_some_and(|c| pytext::is_decimal(c as u32));
+        if !after_digit && entities::date_valid(get(y), get(mo), get(d)) {
+            blank.push((whole.start(), whole.end()));
+        }
+    }
+    let mut bytes = std::mem::take(view).into_bytes();
+    for (start, end) in blank {
+        bytes[start..end].fill(b'#');
+    }
+    *view = String::from_utf8(bytes).expect("whole characters were blanked");
+    Ok(())
+}
+
+/// Whether a 9-digit window of `digits` that starts or ends inside a group passes
+/// the TFN check, or such an 11-digit window the ABN check: a number holding one,
+/// such as an ATO payment reference number, which embeds the file number.
+fn embeds_identifier(digits: &[char], bounds: &BTreeSet<usize>) -> Result<bool> {
+    for (width, kind) in [(9, "tfn"), (11, "abn")] {
+        for (start, window) in digits.windows(width).enumerate() {
+            let whole = bounds.contains(&start) && bounds.contains(&(start + width));
+            if !whole && patterns::valid(kind, &window.iter().collect::<String>())? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The identifiers the hook's sweep finds, as byte spans with their kind. Amounts
+/// and dates are read first and never cut or joined. Of the digit groups left:
+/// each run of whole groups that a gap without a letter or a digit joins and that
+/// passes a check; each number (groups joined by up to 2 spaces, hyphens, dashes,
+/// dots or slashes) of 8 or more digits beside an identifier's label, whole; and
+/// each number of 10 or more digits holding a TFN or ABN that starts or ends
+/// inside a group, whole, as `number`.
+pub fn identifiers_in_numbers(text: &str) -> Result<Vec<(usize, usize, &'static str)>> {
+    let mut found = Vec::new();
+    let mut view = decode_escapes(&without_markup(text, &mut ScanStats::default()));
+    blank_amounts_and_dates(&mut view, &mut found)?;
+    let groups = digit_runs(&view);
+    let gaps = groups
+        .windows(2)
+        .map(|pair| {
+            let between = view[pair[0].1..pair[1].0].replace(ESCAPE_PAD, "");
+            Ok((gap(&between)?, between.contains(',')))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for first in 0..groups.len() {
+        let mut digits = String::new();
+        for last in first..groups.len() {
+            if last > first && gaps[last - 1].0 == Gap::Break {
+                break;
+            }
+            digits.push_str(&view[groups[last].0..groups[last].1]);
+            if digits.chars().count() > 11 {
+                break;
+            }
+            if let Some(kind) = checked_kind(&digits)? {
+                found.push((groups[first].0, groups[last].1, kind));
+            }
+        }
+    }
+    let mut first = 0;
+    while first < groups.len() {
+        let mut last = first;
+        while last < gaps.len() && gaps[last] == (Gap::Token, false) {
+            last += 1;
+        }
+        let span = (groups[first].0, groups[last].1);
+        let mut digits = Vec::new();
+        let mut bounds = BTreeSet::from([0]);
+        for group in &groups[first..=last] {
+            digits.extend(view[group.0..group.1].chars());
+            bounds.insert(digits.len());
+        }
+        let value: String = digits.iter().collect();
+        if digits.len() >= 8 && near_label(&view, span) {
+            found.push((span.0, span.1, checked_kind(&value)?.unwrap_or("number")));
+        } else if digits.len() >= 10 && embeds_identifier(&digits, &bounds)? {
+            found.push((span.0, span.1, "number"));
+        }
+        first = last + 1;
     }
     Ok(found)
 }

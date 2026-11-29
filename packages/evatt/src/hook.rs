@@ -165,7 +165,7 @@ fn parse_entry(entry: &Json, generation: &str) -> Result<SessionEntry> {
     let value = field("value")?;
     if !HOOK_KINDS.contains(&kind.as_str())
         || !placeholder.starts_with(&placeholder_prefix(generation, &kind))
-        || patterns::digits(&value) != normalised
+        || (patterns::digits(&value) != normalised && value != normalised)
     {
         return Err("session map entry has unsupported kind, placeholder or key".into());
     }
@@ -181,14 +181,16 @@ fn parse_entry(entry: &Json, generation: &str) -> Result<SessionEntry> {
 /// assign placeholders, shared to read them. Parallel tool calls therefore never
 /// hand one placeholder to 2 identifiers or lose an entry between load and save.
 pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionMap)> {
-    files::ignored(path, "the hook session map")?;
-    let io = |e: std::io::Error| oserror::file_error(&e, &files::text(path));
-    if fs::symlink_metadata(path).is_err() {
-        if !create {
-            return Err(format!("session map does not exist: {}", files::text(path)));
-        }
+    let exists = fs::symlink_metadata(path).is_ok();
+    if !exists && create {
+        // git is asked from the map's folder, so the folder comes first.
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
         files::mkdir(parent.unwrap_or(Path::new(".")))?;
+    }
+    files::ignored(path, "the hook session map")?;
+    let io = |e: std::io::Error| oserror::file_error(&e, &files::text(path));
+    if !exists && !create {
+        return Err(format!("session map does not exist: {}", files::text(path)));
     }
     let mut options = OpenOptions::new();
     options.read(true).write(create).create(create);
@@ -268,33 +270,53 @@ fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Resu
 /// Masks, in one pass: every labelled match, checked or not (an 8-digit TFN has no
 /// published check); every bare match that passed its check in the scan; every
 /// identifier wrapped where a list marker makes its end unclear; and whatever the
-/// residual sweep finds in the numbers left, whatever their neighbours. Masking is
-/// reversible, so doubt masks.
+/// sweep finds (`redact::identifiers_in_numbers`). Overlapping spans merge into one
+/// placeholder; a span inside a `HOOK_` placeholder already in the text is left.
+/// A span the scan found as it stands is keyed on its digits, so its spellings share
+/// a placeholder; any other on its exact text, so it restores byte for byte.
+/// Masking is reversible, so doubt masks.
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
     let text = pytext::nfc(text);
     let (spans, ambiguous) = patterns::structured_and_ambiguous_of(&text, &HOOK_KINDS[..4])?;
-    let mut found: Vec<(usize, usize, &str)> = spans.iter().map(|s| (s.start, s.end, s.kind.as_str())).collect();
+    let mut found: Vec<(usize, usize, &str, bool)> =
+        spans.iter().map(|s| (s.start, s.end, s.kind.as_str(), true)).collect();
     for a in &ambiguous {
         let kind = redact::checked_kind(&patterns::digits(&a.value))?.unwrap_or("number");
-        found.push((a.digit_start, a.end, kind));
+        found.push((a.digit_start, a.end, kind, true));
     }
-    // The sweep reads the rest: a '#' per byte keeps offsets and ends a number.
-    let mut rest = text.clone().into_bytes();
-    for &(start, end, _) in &found {
-        rest[start..end].fill(b'#');
+    let swept = redact::identifiers_in_numbers(&text)?;
+    found.extend(swept.into_iter().map(|(start, end, kind)| (start, end, kind, false)));
+    let placeholders = HOOK_PLACEHOLDER
+        .find_iter(&text)
+        .map(|m| m.map(|m| (m.start(), m.end())).map_err(patterns::runtime))
+        .collect::<Result<Vec<_>>>()?;
+    found.retain(|&(start, end, _, _)| !placeholders.iter().any(|&(s, e)| start < e && s < end));
+    found.sort_by_key(|&(start, end, _, scanned)| (start, std::cmp::Reverse(end), !scanned));
+    let mut merged: Vec<(usize, usize, &str, bool)> = Vec::new();
+    for span in found {
+        match merged.last_mut() {
+            Some(last) if span.0 < last.1 => {
+                if span.1 > last.1 {
+                    *last = (last.0, span.1, "", false);
+                }
+            }
+            _ => merged.push(span),
+        }
     }
-    let rest = String::from_utf8(rest).expect("whole characters were blanked");
-    found.extend(redact::identifiers_in_numbers(&rest)?);
-    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end - start)));
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    for (start, end, kind) in found {
-        if end <= cursor {
-            continue;
-        }
-        let start = start.max(cursor);
+    for (start, end, kind, scanned) in merged {
         let value = &text[start..end];
-        let placeholder = map.assign(kind, patterns::digits(value), value);
+        let kind = match kind {
+            "" => redact::checked_kind(&patterns::digits(value))?.unwrap_or("number"),
+            kind => kind,
+        };
+        let key = if scanned {
+            patterns::digits(value)
+        } else {
+            value.to_owned()
+        };
+        let placeholder = map.assign(kind, key, value);
         out.push_str(&text[cursor..start]);
         out.push_str(&placeholder);
         cursor = end;

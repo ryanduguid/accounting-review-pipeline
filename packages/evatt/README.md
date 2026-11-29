@@ -225,23 +225,40 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
     including an 8-digit TFN (the ATO calls a TFN 'usually 9 digits' and
     publishes no check for 8);
   - every bare number that passes its check digit, wherever it sits: beside
-    other numbers in a CSV or TSV row or a JSON array, in a path, a file name, a
-    URL or an email address, glued to a word, beside a JSON escape such as `\n`,
-    or split by spaces, hyphens, dashes, dots, no-break, thin or zero-width
-    spaces, in full-width digits too;
+    other numbers or an amount in a CSV or TSV row or a JSON array, in a path, a
+    file name, a URL or an email address, glued to a word, beside a JSON escape
+    such as `\n`, or split by spaces, hyphens, dashes, dots, no-break, thin or
+    zero-width spaces, in full-width digits too;
   - a number wrapped across a line break, even where a full stop after it reads
-    as a list marker (`123 456` then `782.`);
+    as a list marker (`123 456` then `782.`), the break written as `\n` included;
+  - a number of 10 or more digits holding a TFN or an ABN that starts or ends
+    inside one of its digit groups, such as an ATO payment reference number,
+    which holds the file number: the whole number, as `HOOK_<generation>_NUMBER_01`;
   - any other number of 8 or more digits on the line within 40 bytes of an
     identifier's label, as `HOOK_<generation>_NUMBER_01` when no check names it.
-  A placeholder covers whole digit groups, so a number beside an identifier may
-  be masked with it (`TFN 123456789 2026` becomes `TFN HOOK_<generation>_NUMBER_01`),
-  and a group of ordinary numbers that passes a check by chance is masked too.
-  Spellings of one number share a placeholder, because the map is keyed on all
-  its digits; 2 Medicare reference numbers on one card get 2 placeholders.
-  `redact`'s own placeholders, such as `TFN_01`, pass through untouched and are
-  never restored.
+
+  How the hook reads numbers: an amount is 1 to 3 digits then comma groups of
+  exactly 3, with any decimals (`5,928,990`, `1,450.00`), or digits, a point and
+  more digits (`450.00`). An amount or a valid date is never cut or joined to
+  the digits beside it, and is masked only whole, when its ungrouped whole part
+  passes a check (`123456782.15`); an identifier in its usual grouping keeps the
+  leading digits an amount would take, so `123 456 782,450.00` masks
+  `123 456 782`. Other digit groups join across any gap on one line holding no
+  letter, digit or `#`, and across a wrapped line break; markup and the JSON
+  escapes `\n`, `\r`, `\t` and `\uXXXX` count as the characters they stand for.
+  Overlapping matches merge into one placeholder, so a number beside an
+  identifier may be masked with it (`TFN 123456789 2026` becomes
+  `TFN HOOK_<generation>_NUMBER_01`), one placeholder can replace several cells
+  of a row (`| 123 | 456 | 782 |`), and ordinary numbers that pass a check by
+  chance are masked too. A number the scan reads as an identifier is keyed on
+  its digits, so its spellings share a placeholder; any other masked text is
+  keyed on its exact text. 2 Medicare reference numbers on one card get 2
+  placeholders. `redact`'s own placeholders, such as `TFN_01`, pass through
+  untouched and are never restored, and so does a `HOOK_` placeholder already
+  in the text.
 - `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder,
-  including one glued to other text (`CHOOK_..._TFN_01`). If any placeholder has
+  including one glued to other text (`CHOOK_..._TFN_01`), so only a second
+  spelling of a number the scan read comes back in the first one's form. If any placeholder has
   no entry it writes nothing, names the placeholders and exits 2 with 're-read the
   source'. A placeholder from a lost or deleted map carries the old generation,
   so it refuses rather than restoring the identifier a new map numbered the same.
@@ -264,9 +281,17 @@ What reaches the model in clear:
   account numbers, and every other kind `redact` covers but the hook does not;
 - a bare number that fails every check digit and has no label within 40 bytes
   on its line, including an 8-digit TFN written without a label;
-- a check that passes only on digits starting or ending inside a longer run, as
-  in `9123456782` or `912345678234`: that is a different, longer number, and
-  masking every such window would mask most long numbers;
+- an identifier written as an amount, with commas every 3 digits
+  (`123,456,782`), unless the scan's labelled match takes it; and an identifier
+  whose first or last digit group an amount's comma groups take, other than in
+  its usual grouping (`123456,782,450.00`, or `12,345,123 456 782` in an
+  unquoted CSV row);
+- an ACN or Medicare number inside a longer digit run: only a TFN or ABN window
+  makes the hook mask a long number;
+- digits glued to the end of a `HOOK_` placeholder already in the text, which
+  read as its number (`HOOK_12345678_TFN_01123456782`);
+- an escaped digit (`&#49;23456782`) or any encoding other than the JSON
+  escapes and markup named above: the hook reads the text as given otherwise;
 - an identifier whose digits a non-digit character other than a separator cuts,
   such as a letter or `#`, or a gap a number cannot span (a run of punctuation
   across 2 line breaks);

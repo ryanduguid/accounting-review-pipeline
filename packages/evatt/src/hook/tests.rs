@@ -743,11 +743,157 @@ const ADVERSARIAL: &[(&str, &str, &[&str], Expect)] = &[
         &[M],
         Expect::Masked,
     ),
-    // Clear: a check that passes only on a window starting or ending inside a digit
-    // group belongs to a longer, different number; masking every such window would
-    // mask most long numbers. README.md lists this.
-    ("10-digit run holding a tfn", "ref 9123456782", &[], Expect::Clear),
-    ("12-digit run holding a tfn", "invoice 912345678234", &[], Expect::Clear),
+    // Round 2 M1: an amount under 1,000 after an identifier is not its thousands group.
+    ("tfn then cents", "Jane Citizen,123456782,450.00", &[T], Expect::Masked),
+    (
+        "spaced tfn then cents",
+        "Jane Citizen,123 456 782,450.00",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "header then tfn and cents",
+        "Name,TFN,Tax withheld\nJane Citizen,123456782,450.00",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "tfn abn then cents",
+        "Name,TFN,ABN,Amount\nJane Citizen,123456782,51824753556,999.00",
+        &[T, A],
+        Expect::Masked,
+    ),
+    ("medicare then cents", "Jane,2123456701,450.00", &[M], Expect::Masked),
+    ("acn then cents", "Acme,004085616,999.99", &[C], Expect::Masked),
+    ("json array tfn then cents", "[123456782,450.00]", &[T], Expect::Masked),
+    (
+        "tfn written with cents",
+        "Ref 123456782.15 on file",
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "spaced medicare then cents",
+        "Jane,2123 45670 1,450.00",
+        &[M],
+        Expect::Masked,
+    ),
+    // Round 2 M2: a TFN inside a longer digit run masks the whole run.
+    (
+        "10-digit run holding a tfn",
+        "ref 9123456782",
+        &["9123456782"],
+        Expect::Masked,
+    ),
+    (
+        "12-digit run holding a tfn",
+        "invoice 912345678234",
+        &["912345678234"],
+        Expect::Masked,
+    ),
+    (
+        "payment reference number",
+        "EFT code 551001397796607701",
+        &["551001397796607701"],
+        Expect::Masked,
+    ),
+    (
+        "labelled payment reference number",
+        "PRN: 551002639012917521",
+        &["551002639012917521"],
+        Expect::Masked,
+    ),
+    (
+        "spaced payment reference number",
+        "EFT code 5510 0946 1697 9040 21",
+        &["551009461697904021"],
+        Expect::Masked,
+    ),
+    (
+        "fixed-width record",
+        "628DINBS12345678201011980CITIZEN",
+        &["12345678201011980"],
+        Expect::Masked,
+    ),
+    ("tfn glued to a year", "key 1234567822026", &[T], Expect::Masked),
+    ("tfn after leading zeros", "id 00123456782", &[T], Expect::Masked),
+    // Round 2 M3: a real identifier beside a shifted window is masked whole.
+    ("tfn then a group", "ids 123 456 782 004 end", &[T], Expect::Masked),
+    ("abn then branch", "ABN 51 824 753 556 001", &[A], Expect::Masked),
+    (
+        "unlabelled abn then branch",
+        "Acme 51 824 753 556 001",
+        &[A],
+        Expect::Masked,
+    ),
+    ("table cells", "| 123 | 456 | 782 |", &[T], Expect::Masked),
+    // Round 2 S1: escapes and character references between digit groups.
+    (
+        "json escaped wrap",
+        r#"{"t":"TFN: 123 456\n782."}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "json escaped wrap mid sentence",
+        r#"{"t":"Her tax file number is 123 456\n782 and she lodged late."}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "json escaped tabs",
+        r#"{"t":"client 123\t456\t782 here"}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "json escaped no-break spaces",
+        r#"{"t":"client 123\u00a0456\u00a0782 here"}"#,
+        &[T],
+        Expect::Masked,
+    ),
+    (
+        "numeric character references",
+        "client 123&#160;456&#160;782 here",
+        &[T],
+        Expect::Masked,
+    ),
+    // Clear: amounts and dates are never cut or joined to a neighbour.
+    (
+        "tab-separated amounts",
+        "Sales\t5,928,990\t86,932,803",
+        &[],
+        Expect::Clear,
+    ),
+    ("spaced amounts", "Sales 1,123,456 782,000", &[], Expect::Clear),
+    (
+        "amounts in cells",
+        "| Sales | 1,123 | 456,782 | 9 |",
+        &[],
+        Expect::Clear,
+    ),
+    ("invoice then date", "INV 1234502 30/06/2026 paid", &[], Expect::Clear),
+    // Clear, a stated limit: an identifier written as a thousands-grouped amount.
+    (
+        "tfn grouped as an amount",
+        "Total 1,123,456,782 2026",
+        &[],
+        Expect::Clear,
+    ),
+    ("tfn cut by an amount", "Client,123456,782,450.00", &[], Expect::Clear),
+    (
+        "amount takes a tfn group",
+        "Client,12,345,123 456 782",
+        &[],
+        Expect::Clear,
+    ),
+    ("escaped digit", "client &#49;23456782 here", &[], Expect::Clear),
+    (
+        "digits glued to a placeholder",
+        "HOOK_12345678_TFN_01123456782",
+        &[],
+        Expect::Clear,
+    ),
     // Clear: no check and no label, so nothing says it is an identifier.
     ("unlabelled 8 digits", "batch 12345678", &[], Expect::Clear),
     ("unlabelled failing check", "invoice 123456789", &[], Expect::Clear),
@@ -772,8 +918,158 @@ fn adversarial_inputs_are_masked_and_restore_exactly_never_clear() {
             failures.push(format!("{name}: {input:?} -> {masked:?}"));
         }
     }
-    assert!(ADVERSARIAL.len() >= 40);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_placeholder_never_cuts_an_amount_or_takes_part_of_an_identifier() {
+    for (input, want) in [
+        (
+            "ABN 51 824 753 556    52,300.00    11,167.00    41,133.00",
+            "ABN HOOK_ABN_01    52,300.00    11,167.00    41,133.00",
+        ),
+        (
+            "TFN 123 456 782  1,450.00  2,300.00",
+            "TFN HOOK_TFN_01  1,450.00  2,300.00",
+        ),
+        ("Jane Citizen,123 456 782,450.00", "Jane Citizen,HOOK_TFN_01,450.00"),
+        ("Ref 123456782.15 on file", "Ref HOOK_TFN_01 on file"),
+        ("ids 123 456 782 004 end", "ids HOOK_NUMBER_01 end"),
+        ("EFT code 5510 0946 1697 9040 21", "EFT code HOOK_NUMBER_01"),
+    ] {
+        assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), tag(want), "{input}");
+    }
+    // A placeholder of the hook's shape already in the text is left whole.
+    let own = "see HOOK_12345678_TFN_01 above";
+    assert_eq!(mask_tool_result(own, &mut test_map()).unwrap(), own);
+}
+
+/// A span the sweep found is keyed on its exact text, so a spelling holding field
+/// delimiters never stands in for another spelling of the same digits.
+#[test]
+fn a_swept_span_restores_its_own_spelling_only() {
+    let mut map = test_map();
+    let inputs = ["x,123456,782,y", "TFN: 123456782", "a|123456|782|b"];
+    let masked: Vec<String> = inputs.iter().map(|i| mask_tool_result(i, &mut map).unwrap()).collect();
+    assert_eq!(
+        masked,
+        ["x,HOOK_TFN_01,y", "TFN: HOOK_TFN_02", "a|HOOK_TFN_03|b"].map(tag)
+    );
+    for (input, masked) in inputs.iter().zip(&masked) {
+        assert_eq!(
+            restore_tool_arguments(masked, &map).unwrap(),
+            RestoreOutcome::Restored((*input).into())
+        );
+    }
+    // A spelling the scan reads, tabs included, shares the scan's placeholder.
+    assert_eq!(
+        mask_tool_result("a\t123456\t782\tb", &mut map).unwrap(),
+        tag("a\tHOOK_TFN_02\tb")
+    );
+}
+
+/// `n` with a comma every 3 digits, as an amount is printed.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A row naming a client, one identifier in one of 2 spellings and one amount, in
+/// either order, with one of 6 separators: the row, its amount and its identifier.
+fn mixed_row(next: &mut impl FnMut(u64) -> u64) -> (String, String, &'static str) {
+    let ids = [
+        (T, "123 456 782"),
+        (T2, "123 456 715"),
+        (A, "51 824 753 556"),
+        (C, "004 085 616"),
+        (M, "2123 45670 1"),
+    ];
+    let separators = [",", "\t", " | ", "  ", " ", ";"];
+    let (digits, spaced) = ids[next(5) as usize];
+    let spelling = if next(2) == 0 { digits } else { spaced };
+    let separator = separators[next(6) as usize];
+    let amount = match next(3) {
+        0 => grouped(1 + next(99_999_999)),
+        1 => format!("{}.{:02}", grouped(1 + next(9_999_999)), next(100)),
+        _ => format!("{}.{:02}", next(100_000), next(100)),
+    };
+    // A CSV writer quotes a field that holds its delimiter.
+    let field = if separator == "," && amount.contains(',') {
+        format!("\"{amount}\"")
+    } else {
+        amount.clone()
+    };
+    let row = if next(2) == 0 {
+        format!("Client{separator}{spelling}{separator}{field}")
+    } else {
+        format!("Client{separator}{field}{separator}{spelling}")
+    };
+    (row, amount, spelling)
+}
+
+/// The reviewer's random rows (seed 735) and rows mixing identifiers with amounts:
+/// each restores byte for byte, keeps every amount whole and shows no identifier.
+#[test]
+fn random_rows_restore_exactly_and_never_cut_an_amount() {
+    let mut seed = 735_u64;
+    let mut next = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    for row in 0..2400 {
+        let mut amounts = Vec::new();
+        let mut secrets = Vec::new();
+        let input = match row % 3 {
+            0 => {
+                amounts = vec![grouped(1000 + next(99_999_000)), grouped(1000 + next(99_999_000))];
+                format!("Sales\t{}\t{}", amounts[0], amounts[1])
+            }
+            1 => {
+                for _ in 0..3 {
+                    amounts.push(format!("{}.{:02}", grouped(1 + next(999_999)), next(100)));
+                }
+                format!("Medicare levy  {}  {}  {}", amounts[0], amounts[1], amounts[2])
+            }
+            _ => {
+                let (input, amount, secret) = mixed_row(&mut next);
+                amounts.push(amount);
+                secrets.push(secret);
+                input
+            }
+        };
+        let mut map = test_map();
+        let masked = mask_tool_result(&input, &mut map).unwrap();
+        assert_eq!(
+            restore_tool_arguments(&masked, &map).unwrap(),
+            RestoreOutcome::Restored(input.clone()),
+            "{input:?} -> {masked:?}"
+        );
+        for amount in &amounts {
+            assert!(masked.contains(amount.as_str()), "{input:?} -> {masked:?}");
+        }
+        for secret in &secrets {
+            assert!(!masked.contains(secret), "{input:?} -> {masked:?}");
+        }
+    }
+}
+
+#[test]
+fn post_tool_creates_a_new_map_folder_before_asking_git() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("dir-session").join("s.json");
+    assert_eq!(
+        post_tool(&session, "TFN 123456782"),
+        tag_in(&session, "TFN HOOK_TFN_01")
+    );
 }
 
 #[test]
