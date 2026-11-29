@@ -193,12 +193,11 @@ fn output(path: &OsString) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 fn write_new(path: &Path, text: &str) -> Result<(), String> {
-    let mut file = fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|e| e.to_string())?;
-    file.write_all(terminal(text).as_bytes())
+        .and_then(|mut file| file.write_all(terminal(text).as_bytes()))
         .map_err(|e| e.to_string())
 }
 fn review(arguments: &Arguments, source: &[u8]) -> Result<Json, String> {
@@ -347,5 +346,34 @@ pub fn run(tool: Tool, args: &[OsString]) -> (u8, String, String) {
                 ) + "\n"),
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_case_that_is_not_unicode_is_refused() {
+        use std::os::unix::ffi::OsStringExt;
+        let args = [
+            OsString::from("--case"),
+            OsString::from_vec(b"\xff".to_vec()),
+            OsString::from("--output"),
+            OsString::from("out.json"),
+        ];
+        assert!(matches!(
+            parse(Tool::Replay, &args),
+            Err((2, message)) if message.ends_with("error: case requires Unicode text\n")
+        ));
+    }
+
+    #[test]
+    fn an_output_path_with_a_nul_is_refused() {
+        assert_eq!(
+            output(&OsString::from("out\0.json")),
+            Err("Cannot resolve output: Unusable".into())
+        );
     }
 }

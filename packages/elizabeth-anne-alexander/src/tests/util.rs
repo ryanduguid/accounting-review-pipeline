@@ -194,3 +194,19 @@ fn test_bundled_paths_through_missing_or_file_parts_are_refused_as_posix_resolve
     let back_and_forth = PyStr::from("samples/contexts/../contexts/sample-monthly-variance.context.json");
     assert!(env.within_bundle(&back_and_forth, "samples", "context").is_ok());
 }
+
+#[cfg(all(unix, feature = "differential"))]
+#[test]
+fn test_a_bundled_file_that_cannot_be_read_is_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let policy = dir.path().join("policy");
+    std::fs::create_dir_all(&policy).unwrap();
+    std::fs::write(policy.join("kept.json"), b"{}").unwrap();
+    let hidden = policy.join("hidden.json");
+    std::fs::write(&hidden, b"{}").unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let bundle = Bundle::from_dir(dir.path());
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(bundle.files.keys().collect::<Vec<_>>(), ["policy/kept.json"]);
+}

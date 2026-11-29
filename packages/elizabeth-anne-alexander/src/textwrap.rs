@@ -90,9 +90,9 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
         if line.last().is_some_and(|c| c.trim().is_empty()) {
             line.pop();
         }
-        if !line.is_empty() {
-            lines.push(line.concat());
-        }
+        // Never empty: collapsed whitespace leaves no space chunk to start a
+        // line, and a chunk too long for the line is broken into it.
+        lines.push(line.concat());
     }
     lines
 }
