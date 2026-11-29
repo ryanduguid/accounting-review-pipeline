@@ -215,3 +215,24 @@ pub fn run(
         format_args!("{} file(s) pass: pure ASCII, CRLF, no BOM", targets.len()),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("stream closed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_line_on_a_closed_stream_reports_the_error() {
+        assert_eq!(line(&mut Closed, format_args!("text")), Err("stream closed".into()));
+    }
+}

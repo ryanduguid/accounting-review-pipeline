@@ -208,3 +208,23 @@ fn validate(
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_scratch_leaves_a_swapped_in_symlink_target_alone() {
+        let scratch = Scratch::new().unwrap();
+        let target = PathBuf::from(format!("{}-target", scratch.root.display()));
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("kept.txt"), "kept").unwrap();
+        fs::remove_dir(&scratch.root).unwrap();
+        std::os::unix::fs::symlink(&target, &scratch.root).unwrap();
+        let link = scratch.root.clone();
+        drop(scratch);
+        assert!(target.join("kept.txt").is_file());
+        fs::remove_file(link).unwrap();
+        fs::remove_dir_all(target).unwrap();
+    }
+}
