@@ -234,6 +234,44 @@ fn rate_table_uri_accepts_400_characters_and_refuses_401() {
     }
 }
 
+/// A credential typed into the evidence's free text is replaced as it is read.
+#[test]
+fn credentials_in_evidence_text_are_redacted() {
+    let secret = concat!("Wombat77", "plum");
+    let mut value = record();
+    let call = ["calculation", "call", "calculator"];
+    put(&mut value, &call, Json::str(&format!("calc PW: {secret}")));
+    put(
+        &mut value,
+        &["calculation", "upstream", "manifest", "rate_table_uris"],
+        Json::Array(vec![Json::object([(
+            "uri",
+            Json::str(&format!("https://feed:{secret}@rates.example/t")),
+        )])]),
+    );
+    put(
+        &mut value,
+        &["calculation", "upstream", "advisory", "notes"],
+        Json::Array(vec![Json::str(&format!("API key: {secret}"))]),
+    );
+    put(
+        &mut value,
+        &["calculation", "validation", "findings"],
+        Json::Array(vec![Json::str(&format!("token={secret}"))]),
+    );
+    let evidence = loaded(&bytes(value, true)).unwrap();
+    let shown = [
+        evidence.calculator.as_str(),
+        &evidence.rate_tables[0],
+        &evidence.advisory_notes[0],
+        evidence.findings.last().unwrap(),
+    ];
+    for text in shown {
+        assert!(!text.contains(secret), "{text}");
+        assert!(text.contains("[REDACTED credential "), "{text}");
+    }
+}
+
 #[test]
 fn normalised_value_names_accept_80_characters_and_refuse_81() {
     for length in [80, 81] {

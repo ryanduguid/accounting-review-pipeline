@@ -99,9 +99,14 @@ fn text(value: &Json, name: &str, path: &Path, limit: usize) -> Result<String> {
     }
     Ok(value.to_utf8().expect("validated evidence text"))
 }
+/// [`text`] with credential-shaped values replaced, for text that is shown
+/// and matches nothing.
+fn prose(value: &Json, name: &str, path: &Path, limit: usize) -> Result<String> {
+    text(value, name, path, limit).map(|text| crate::redact::credentials(&text))
+}
 fn or_empty_text(value: &Json, name: &str, path: &Path, limit: usize) -> Result<String> {
     if truthy(value) {
-        text(value, name, path, limit)
+        prose(value, name, path, limit)
     } else {
         Ok(String::new())
     }
@@ -162,7 +167,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
                 LoadError::Invalid => format!("{path}: evidence is not valid JSON."),
                 LoadError::DuplicateKey(key) => format!(
                     "{path}: evidence could not be read (JSON member {} appears more than once.).",
-                    pytext::repr_code_points(&key.0)
+                    pytext::repr_os(&crate::redact::credentials(&key.os_text()))
                 ),
                 LoadError::Crash(reason)
                     if reason.contains("recursion") || reason.contains("nested") =>
@@ -270,7 +275,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
                 findings.push(format!("the manifest entry at {name} carries no uri string, so nothing there names a rate table"));
                 continue;
             }
-            rate_tables.push(text(
+            rate_tables.push(prose(
                 field(entry, "uri"),
                 &format!("{name}.uri"),
                 source,
@@ -288,7 +293,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
                 findings.push(format!("the advisory note at advisory.notes[{index}] is {}, not text, so the calculator's boundary statement is not readable", type_name(note)));
                 continue;
             }
-            advisory_notes.push(text(
+            advisory_notes.push(prose(
                 note,
                 &format!("advisory.notes[{index}]"),
                 source,
@@ -343,7 +348,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
             }
             findings.push(format!(
                 "the producer recorded a validation finding: {}",
-                text(finding, &name, source, 600)?
+                prose(finding, &name, source, 600)?
             ));
         }
     }
@@ -425,5 +430,20 @@ mod tests {
         assert!(boundary.contains("not valid JSON"));
         let oversized = load(&SourceSnapshot::new(path, vec![0xff; MAX_BYTES + 1])).unwrap_err();
         assert!(oversized.contains("evidence file exceeds 2097152 bytes"));
+    }
+
+    #[test]
+    fn a_duplicated_member_name_is_redacted_from_the_refusal() {
+        let member = concat!("token=Wombat77", "plum");
+        let raw = format!(r#"{{"{member}":1,"{member}":2}}"#);
+        crate::redact::begin();
+        let error = load(&SourceSnapshot::new(
+            Path::new("evidence.json"),
+            raw.into_bytes(),
+        ));
+        assert_eq!(
+            error.unwrap_err(),
+            "evidence.json: evidence could not be read (JSON member 'token=[REDACTED credential 1]' appears more than once.)."
+        );
     }
 }

@@ -54,6 +54,23 @@ pub(crate) struct Selection {
 pub(crate) fn field(value: &Json, key: &str) -> String {
     value.at(key).as_pystr().unwrap().to_utf8().unwrap()
 }
+/// Refuses a pack whose exceptions key on a redacted tenant or account: marker
+/// numbers restart in each run, so one cannot be matched with another run's.
+pub(crate) fn unredacted_keys(document: &Json) -> Result<()> {
+    let exceptions = document.at("exceptions").as_array().unwrap();
+    match exceptions.iter().position(|finding| {
+        ["tenant", "account_id"]
+            .iter()
+            .filter_map(|key| finding.get(key)?.as_pystr()?.to_utf8())
+            .any(|text| text.contains(crate::redact::MARKER))
+    }) {
+        Some(index) => Err(format!(
+            "Exception {} of the pack keys on a redacted tenant or account_id; marker numbers restart in each run, so it cannot be matched with another run's data.",
+            index + 1
+        )),
+        None => Ok(()),
+    }
+}
 #[expect(
     clippy::too_many_lines,
     reason = "selects the window's transactions in one pass"
@@ -181,6 +198,7 @@ pub fn drivers_with(
     capture: &mut impl FnMut(&Path, &str) -> Result<SourceSnapshot>,
 ) -> Result<Json> {
     validate_top(top)?;
+    unredacted_keys(&pack.document)?;
     let prior = pack.document.at("prior_report_dates").as_array().unwrap();
     let current = pack.document.at("current_report_dates").as_array().unwrap();
     if prior.len() != 1 || current.len() != 1 {

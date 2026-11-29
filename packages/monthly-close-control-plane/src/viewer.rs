@@ -36,12 +36,13 @@ const REQUIRED: [&str; 7] = [
     "source_sha256",
     "thresholds",
 ];
-const OPTIONAL: [&str; 6] = [
+const OPTIONAL: [&str; 7] = [
     "client_queries",
     "calculation_evidence",
     "controls_not_run",
     "equity_reconciliation",
     "producer",
+    "redacted_credentials",
     "required_controls",
 ];
 const PRODUCER_FIELDS: [&str; 4] = ["commit", "component", "pack_contract", "version"];
@@ -300,6 +301,15 @@ fn verify_producer(producer: &Json) -> Result<()> {
 fn verify_schema(document: &Json) -> Result<()> {
     if let Some(producer) = document.get("producer") {
         verify_producer(producer)?;
+    }
+    if let Some(count) = document.get("redacted_credentials")
+        && !count
+            .as_plain_int()
+            .is_some_and(|n| n.sign() == num_bigint::Sign::Plus)
+    {
+        return Err(format!(
+            "{J}: redacted_credentials must be a positive integer"
+        ));
     }
     if !is_status(document.at("overall_status")) {
         return Err(format!(
@@ -733,9 +743,15 @@ fn expected_scope(document: &Json, register: bool) -> Result<Vec<String>> {
             document,
         )));
     }
-    lines.extend(gst_tolerance_line(document));
-    lines.extend(document.get("producer").map(report::producer_line));
+    lines.extend(scope_tail(document));
     Ok(lines)
+}
+/// The scope lines after the controls: GST tolerances, redactions and the producer.
+fn scope_tail(document: &Json) -> impl Iterator<Item = String> {
+    gst_tolerance_line(document)
+        .into_iter()
+        .chain(report::redaction_line(document.get("redacted_credentials")))
+        .chain(document.get("producer").map(report::producer_line))
 }
 fn gst_tolerance_line(document: &Json) -> Option<String> {
     let thresholds = document.at("thresholds");
@@ -1501,8 +1517,7 @@ pub fn render_verified(pack: &VerifiedPack) -> Result<String> {
             document,
         )));
     }
-    lines.extend(gst_tolerance_line(document));
-    lines.extend(document.get("producer").map(report::producer_line));
+    lines.extend(scope_tail(document));
     lines.extend([String::new(), "Source evidence".into(), String::new()]);
     let sources = document.at("source_sha256");
     for key in keys(sources) {

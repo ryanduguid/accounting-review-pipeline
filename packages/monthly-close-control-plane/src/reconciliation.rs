@@ -127,12 +127,13 @@ fn item(
     }
     let identifier = field(&result, "TransactionID");
     let bytes = identifier.as_bytes();
-    if bytes.is_empty()
-        || bytes.len() > 80
-        || !bytes[0].is_ascii_alphanumeric()
-        || bytes
-            .iter()
-            .any(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'.' | b':' | b'-'))
+    if !crate::redact::is_marker(&identifier)
+        && (bytes.is_empty()
+            || bytes.len() > 80
+            || !bytes[0].is_ascii_alphanumeric()
+            || bytes
+                .iter()
+                .any(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'.' | b':' | b'-')))
     {
         return Err(format!(
             "{}: row {row} has an invalid TransactionID.",
@@ -203,7 +204,7 @@ fn opening(source: &SourceSnapshot, identity: &Json, start: Date) -> Result<(Vec
                 LoadError::Invalid => diagnostic.unwrap(),
                 LoadError::DuplicateKey(key) => format!(
                     "JSON member {} appears more than once.",
-                    pytext::repr_code_points(&key.0)
+                    pytext::repr_os(&crate::redact::credentials(&key.os_text()))
                 ),
                 LoadError::Crash(reason) => reason,
             }
