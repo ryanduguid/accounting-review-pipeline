@@ -223,17 +223,6 @@ pub fn run(
 mod tests {
     use super::*;
 
-    struct Closed;
-
-    impl Write for Closed {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("stream closed"))
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn an_unreadable_entry_type_names_the_folder_being_listed() {
         // A test-owned folder, removed below.
@@ -242,8 +231,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("Module.bas"),
-            "Attribute VB_Name = \"Module\"
-",
+            "Attribute VB_Name = \"Module\"\r\n",
         )
         .unwrap();
         let _hook = faults::install(|point, path| {
@@ -266,8 +254,8 @@ mod tests {
     #[test]
     fn a_line_on_a_closed_stream_reports_the_error() {
         assert_eq!(
-            line(&mut Closed, format_args!("text")),
-            Err("stream closed".into())
+            line(&mut &mut [][..], format_args!("text")),
+            Err("failed to write whole buffer".into())
         );
     }
 }
