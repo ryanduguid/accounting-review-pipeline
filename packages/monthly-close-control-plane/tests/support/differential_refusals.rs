@@ -160,28 +160,26 @@ fn fixture_field_updates_preserve_siblings_when_appending_and_replacing() -> Res
     Ok(())
 }
 
-#[test]
-fn a_repeated_member_refusal_names_the_file_the_command_line_gave() {
-    let refusal = |prefix: &str, file: &str| {
-        Json::str(&format!(
-            "{prefix} JSON: {file}: member 'x' appears more than once\n"
-        ))
-    };
-    let cli = |args: &[&str]| {
-        Json::object([
-            ("op", Json::str("cli")),
-            (
-                "args",
-                Json::Array(args.iter().map(|arg| Json::str(arg)).collect()),
-            ),
-        ])
-    };
-    let failed = |stderr: Json| {
+fn refusal(prefix: &str, file: &str) -> Json {
+    Json::str(&format!(
+        "{prefix} JSON: {file}: member 'x' appears more than once
+"
+    ))
+}
+
+fn failed_cli(args: &[&str], stderr: Json) -> (Json, Json) {
+    let args = Json::Array(args.iter().map(|arg| Json::str(arg)).collect());
+    (
+        Json::object([("op", Json::str("cli")), ("args", args)]),
         Json::object([(
             "ok",
             Json::object([("code", Json::int(1)), ("stderr", stderr)]),
-        )])
-    };
+        )]),
+    )
+}
+
+#[test]
+fn a_repeated_member_refusal_names_the_file_the_command_line_gave() {
     let response = "close-control compare: verification failed: Invalid response";
     let coding = "close-control classify: Invalid coding evidence";
     for (args, prefix, file) in [
@@ -196,17 +194,25 @@ fn a_repeated_member_refusal_names_the_file_the_command_line_gave() {
             "coding_evidence",
         ),
     ] {
-        let expected = failed(refusal(prefix, "close-review-pack.json"));
+        let (request, expected) = failed_cli(&args, refusal(prefix, "close-review-pack.json"));
+        let (_, named) = failed_cli(&args, refusal(prefix, file));
         assert_eq!(
-            with_faulty_file_named(&cli(&args), &expected).map(|named| probe::encode(&named)),
-            Some(probe::encode(&failed(refusal(prefix, file))))
+            with_faulty_file_named(&request, &expected).map(|amended| probe::encode(&amended)),
+            Some(probe::encode(&named))
         );
     }
-    let unrelated = failed(Json::str("close-control compare: other refusal\n"));
-    let compare = cli(&["compare", "--responses", "$TMP/responses.json"]);
-    assert!(with_faulty_file_named(&compare, &unrelated).is_none());
-    let pack_refusal = failed(refusal(response, "close-review-pack.json"));
-    assert!(with_faulty_file_named(&cli(&["compare"]), &pack_refusal).is_none());
+    let other = Json::str(
+        "close-control compare: other refusal
+",
+    );
+    let (request, unrelated) = failed_cli(&["compare", "--responses", "$TMP/r.json"], other);
+    assert!(with_faulty_file_named(&request, &unrelated).is_none());
+    let (request, expected) = failed_cli(&["compare"], refusal(response, "close-review-pack.json"));
+    assert!(with_faulty_file_named(&request, &expected).is_none());
+}
+
+#[test]
+fn a_repeated_member_refusal_from_a_direct_call_names_its_fixed_file() {
     let direct = Json::object([("op", Json::str("compare"))]);
     let error = |file: &str| Json::object([("error", refusal("Invalid response", file))]);
     assert_eq!(

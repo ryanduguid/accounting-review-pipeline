@@ -4013,7 +4013,10 @@ fn with_faulty_file_named(request: &Json, expected: &Json) -> Option<Json> {
         .into_iter()
         .zip(["coding.json", "responses.json"])
         .find_map(|(op, file)| request.at("op").is_str(op).then_some(file))?;
-    Some(Json::object([("error", named(expected.get("error")?, file)?)]))
+    Some(Json::object([(
+        "error",
+        named(expected.get("error")?, file)?,
+    )]))
 }
 
 fn with_licence_notices(request: &Json, expected: &Json) -> Result<Option<Json>> {
@@ -4087,9 +4090,8 @@ fn run_batch(corpus: &Corpus, python: &Path, root: &Path, executable: &Path) -> 
     {
         let value = probe::decode(expected)?;
         let licensed = with_licence_notices(&corpus.0[index], &value)?;
-        let amended =
-            with_faulty_file_named(&corpus.0[index], licensed.as_ref().unwrap_or(&value))
-                .or(licensed);
+        let amended = with_faulty_file_named(&corpus.0[index], licensed.as_ref().unwrap_or(&value))
+            .or(licensed);
         if probe::encode(&probe::decode(actual)?)
             != probe::encode(amended.as_ref().unwrap_or(&value))
         {
