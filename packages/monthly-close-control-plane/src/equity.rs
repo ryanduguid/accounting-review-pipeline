@@ -798,21 +798,9 @@ mod tests {
             concat!("https://files:Wombat77", "plum@docs.example/m1")
         );
         crate::redact::begin();
-        // Half an emoji (`\ud83d` in JSON) has no UTF-8 form; the text
-        // holding it is still redacted and the surrogate kept.
-        let cut = raw.replace("PIN: 4821", "PIN: 4821 \\ud83d");
-        let cut = load_schedule(&SourceSnapshot::new(
-            std::path::Path::new("equity.json"),
-            cut.into_bytes(),
-        ))
-        .unwrap();
-        let mut expected = PyStr::from("Drawings, bank PIN: [REDACTED credential 1] ");
-        expected.0.push(0xD83D);
-        let row = &cut.at("movements").as_array().unwrap()[0];
-        assert_eq!(row.at("description").as_pystr(), Some(&expected));
         let document = load_schedule(&SourceSnapshot::new(
             std::path::Path::new("equity.json"),
-            raw.into_bytes(),
+            raw.clone().into_bytes(),
         ))
         .unwrap();
         let row = &document.at("movements").as_array().unwrap()[0];
@@ -823,6 +811,21 @@ mod tests {
         let reference = "https://files:[REDACTED credential 2]@docs.example/m1";
         assert!(row.at("evidence_reference").is_str(reference));
         assert!(row.at("movement_id").is_str("m1") && row.at("credit").is_str("10.00"));
+        // Half an emoji (`\ud83d` in JSON) has no UTF-8 form; the text
+        // holding it is still redacted and the surrogate kept.
+        crate::redact::begin();
+        let cut = load_schedule(&SourceSnapshot::new(
+            std::path::Path::new("equity.json"),
+            raw.replace("Drawings,", "Drawings \\ud83d,").into_bytes(),
+        ))
+        .unwrap();
+        let mut expected = PyStr::from("Drawings ");
+        expected.0.push(0xD83D);
+        expected
+            .0
+            .extend(PyStr::from(", bank PIN: [REDACTED credential 1]").0);
+        let row = &cut.at("movements").as_array().unwrap()[0];
+        assert_eq!(row.at("description").as_pystr(), Some(&expected));
     }
 
     #[test]

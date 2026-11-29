@@ -904,11 +904,19 @@ mod tests {
         assert!(read.is_str("Bearer [REDACTED credential 1]"));
         // Text holding a lone surrogate (no UTF-8 form) is still redacted,
         // and the surrogate kept.
-        let mut beside = PyStr::from(format!("token={token} ").as_str());
-        beside.0.push(0xD83D);
+        let beside = PyStr(
+            [0xD83D]
+                .into_iter()
+                .chain(PyStr::from(format!(" token={token}").as_str()).0)
+                .collect(),
+        );
         let read = redacted(Json::Str(beside), "item");
-        let mut expected = PyStr::from("token=[REDACTED credential 1] ");
-        expected.0.push(0xD83D);
+        let expected = PyStr(
+            [0xD83D]
+                .into_iter()
+                .chain(PyStr::from(" token=[REDACTED credential 1]").0)
+                .collect(),
+        );
         assert_eq!(read.as_pystr(), Some(&expected));
         // A hexadecimal identifier stays as written in an id member only.
         let hex = Json::str(concat!("9f86d081884c7d659a2f", "eaa0c55ad015"));

@@ -521,10 +521,18 @@ mod tests {
         }
         assert_eq!(text("query_id"), format!("Bearer {token}"));
         // Half an emoji beside a credential (no UTF-8 form) is still redacted.
-        let mut beside = PyStr::from(format!("token={token} ").as_str());
-        beside.0.push(0xD83D);
-        let mut expected = PyStr::from("token=[REDACTED credential 1] ");
-        expected.0.push(0xD83D);
+        let beside = PyStr(
+            [0xD83D]
+                .into_iter()
+                .chain(PyStr::from(format!(" token={token}").as_str()).0)
+                .collect(),
+        );
+        let expected = PyStr(
+            [0xD83D]
+                .into_iter()
+                .chain(PyStr::from(" token=[REDACTED credential 1]").0)
+                .collect(),
+        );
         let read = redacted_response(&PyStr::from("reviewer"), &Json::Str(beside));
         assert_eq!(read.as_pystr(), Some(&expected));
     }
