@@ -72,7 +72,7 @@ fn package_drive() -> String {
         .ok()
         .and_then(|exe| exe.to_str().and_then(|s| s.get(..2)).map(str::to_string))
         .filter(|d| d.ends_with(':'))
-        .unwrap_or_else(|| "C:".to_string())
+        .unwrap_or("C:".to_string())
 }
 
 /// `ntpath.join(package_root, text)` keeps a drive-relative path on the

@@ -175,6 +175,21 @@ mod tests {
             parse("Tue, 06 Nov 1994 08:49:37 EST").unwrap().as_secs(),
             784129777
         );
+        // email.utils.parsedate_to_datetime(...).timestamp() for each named zone.
+        for (zone, seconds) in [
+            ("AST", 784126177),
+            ("EDT", 784126177),
+            ("ADT", 784122577),
+            ("CDT", 784129777),
+            ("CST", 784133377),
+            ("MDT", 784133377),
+            ("MST", 784136977),
+            ("PDT", 784136977),
+            ("PST", 784140577),
+        ] {
+            let value = format!("Tue, 06 Nov 1994 08:49:37 {zone}");
+            assert_eq!(parse(&value).unwrap().as_secs(), seconds, "{zone}");
+        }
         assert!(parse("06 Nov 1994 25:00:00 GMT").is_none());
     }
 
