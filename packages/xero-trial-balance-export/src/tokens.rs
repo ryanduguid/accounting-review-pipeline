@@ -250,9 +250,10 @@ impl TokenSession {
             .open(&lock)
             .map_err(|e| lock_error(&lock, &e))?;
         if file.metadata().map_err(|e| lock_error(&lock, &e))?.len() == 0 {
-            file.write_all(&[0])
-                .and_then(|()| file.flush())
-                .map_err(|e| lock_error(&lock, &e))?;
+            let written = file.write_all(&[0]).and_then(|()| file.flush());
+            #[cfg(test)]
+            let written = crate::faults::check("lock_write", &lock).and(written);
+            written.map_err(|e| lock_error(&lock, &e))?;
         }
         let deadline = Instant::now() + budget;
         loop {
@@ -489,6 +490,28 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"synthetic unreadable cache");
         drop(held);
         assert!(session.lock_with_budget(Duration::from_millis(1)).is_ok());
+    }
+
+    #[test]
+    fn a_lock_file_that_cannot_be_written_leaves_the_cache_unread() {
+        let scratch = Scratch::new();
+        let path = scratch.0.join("token.json");
+        std::fs::write(&path, b"synthetic cache").unwrap();
+        let session = TokenSession::new(&path).unwrap();
+        let _hook = crate::faults::install(|point, _| {
+            if point == "lock_write" {
+                Err(std::io::Error::other("injected"))
+            } else {
+                Ok(())
+            }
+        });
+        let failure = session.lock().unwrap_err();
+        assert!(
+            failure
+                .stderr
+                .contains("(injected); token.json was not read or changed.")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"synthetic cache");
     }
 
     #[test]

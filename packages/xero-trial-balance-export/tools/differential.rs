@@ -598,8 +598,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut python = Process::start(&mut python_cmd, "frozen Python oracle")?;
     let mut probe = child_profile::command(&probe_path);
     let mut native = Process::start(&mut probe, "native Xero probe")?;
+    // The committed fixture is valid JSON: `compat_probe` and the report fixture parse the same file with `unwrap`.
     let fixture = pyjson::loads(include_str!("../tests/fixtures/python-value-cases.json"))
-        .map_err(|_| "invalid fixture")?;
+        .expect("the committed fixture is valid JSON");
     let field = fixture.at("cases");
     let cases: &[Json] = if let Json::Array(c) = field { c } else { &[] };
     ensure(!cases.is_empty(), "missing cases")?;
@@ -727,11 +728,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "+3",
         "1_0",
     ] {
-        let mut value = request("retry_after_seconds", vec![Json::str(value)]);
-        if let Json::Object(fields) = &mut value {
-            fields.push(("now".into(), Json::int(784111770)));
-        }
-        inputs.push(value);
+        inputs.push(Json::object([
+            ("op", Json::str("retry_after_seconds")),
+            ("args", Json::Array(vec![Json::str(value)])),
+            ("now", Json::int(784111770)),
+        ]));
     }
     let mut differences = 0;
     for (index, value) in inputs.iter().enumerate() {
@@ -906,6 +907,22 @@ mod tests {
             error.to_string(),
             "fixture oracle request 4: request pipe closed"
         );
+    }
+
+    #[test]
+    fn dropping_a_process_without_its_worker_still_reaps_the_child() {
+        let child = Command::new(env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let transport = OracleTransport {
+            label: "fixture oracle",
+            sequence: 0,
+            requests: None,
+            worker: None,
+        };
+        drop(Process { child, transport });
     }
 
     #[test]

@@ -288,6 +288,15 @@ fn export_command(
     proxy: &Proxy,
     cash: bool,
 ) -> Command {
+    let mut cmd = proxied_export(directory, cache, proxy);
+    cmd.arg("--out").arg(path);
+    if cash {
+        cmd.arg("--payments-only");
+    }
+    cmd
+}
+
+fn proxied_export(directory: &Path, cache: &Path, proxy: &Proxy) -> Command {
     let mut cmd = command(env!("CARGO_BIN_EXE_export-tb"), directory);
     cmd.env("HTTPS_PROXY", format!("http://{}", proxy.address))
         .env(
@@ -301,12 +310,7 @@ fn export_command(
             "fabricated-tenant",
             "--token-file",
         ])
-        .arg(cache)
-        .arg("--out")
-        .arg(path);
-    if cash {
-        cmd.arg("--payments-only");
-    }
+        .arg(cache);
     cmd
 }
 
@@ -498,6 +502,88 @@ fn native_export_persists_a_refresh_before_fetching_a_cash_report_over_real_tls(
     native_export(true, true);
 }
 
+/// Serves the connection list and the report to an export that names no `--out`, so the
+/// filename comes from the tenant. Returns the command's output after the proxy has seen
+/// both requests.
+fn default_name_export(directory: &Path, extra: &[&str]) -> Output {
+    let cache = directory.join("token.json");
+    TokenSession::new(&cache)
+        .unwrap()
+        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
+        .unwrap();
+    let server_cache = cache.clone();
+    let proxy = Proxy::new(2, move |request| {
+        service_reply(request, &server_cache, false, false)
+    });
+    let mut cmd = proxied_export(directory, &cache, &proxy);
+    cmd.args(extra);
+    let output = run(cmd);
+    proxy.finish();
+    output
+}
+
+const DEFAULT_NAME: &str = "fabricated-organisation-fabricat-tb-2026-06-30-accrual.csv";
+
+#[test]
+fn quiet_export_names_no_tenant() {
+    let scratch = Scratch::new();
+    let output = default_name_export(&scratch.0, &["--quiet"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Tenant:")
+    );
+    assert!(scratch.0.join(DEFAULT_NAME).exists());
+}
+
+#[test]
+fn a_default_filename_that_resolves_outside_the_working_directory_is_refused() {
+    let scratch = Scratch::new();
+    let outside = Scratch::new();
+    let target = outside.0.join("future.csv");
+    if !directory_link::create(&target, &scratch.0.join(DEFAULT_NAME)) {
+        return;
+    }
+    let output = default_name_export(&scratch.0, &[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("--out must be a relative path beneath the current working directory")
+    );
+    assert!(!target.exists());
+}
+
+#[test]
+fn an_ignore_rule_that_misses_the_default_filename_is_refused_after_the_fetch() {
+    let scratch = Scratch::new();
+    // Every stand-in name the preflight tries is ignored; the tenant's real filename is not.
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&scratch.0)
+        .status()
+        .unwrap();
+    assert!(init.success());
+    fs::write(
+        scratch.0.join(".gitignore"),
+        format!("*\n!{DEFAULT_NAME}\n"),
+    )
+    .unwrap();
+    let output = default_name_export(&scratch.0, &[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains(DEFAULT_NAME)
+    );
+    assert!(!scratch.0.join(DEFAULT_NAME).exists());
+}
+
 #[test]
 fn explicit_short_help_value_is_refused_before_configuration_or_file_access() {
     let scratch = Scratch::new();
@@ -534,6 +620,22 @@ fn native_authorisation_rejects_an_invalid_redirect_without_creating_a_cache() {
             .starts_with("Invalid XERO_REDIRECT_URI:")
     );
     assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
+}
+
+#[test]
+fn authorisation_without_a_redirect_uri_listens_on_the_default_port() {
+    let scratch = Scratch::new();
+    // Holding the port makes the command fail at once instead of waiting for a browser.
+    let _held = std::net::TcpListener::bind(("127.0.0.1", 8400));
+    let mut cmd = command(env!("CARGO_BIN_EXE_xero-tb-auth"), &scratch.0);
+    cmd.env("XERO_TOKEN_FILE", scratch.0.join("token.json"));
+    let output = run(cmd);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("cannot listen on localhost:8400 for the OAuth callback")
+    );
 }
 
 #[test]

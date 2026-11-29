@@ -12,10 +12,7 @@ fn transform(data: &[u8], protect: bool) -> Result<Vec<u8>> {
             CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
         },
     };
-    let length = data
-        .len()
-        .try_into()
-        .map_err(|_| Failure::message("error: token cache payload is too large"))?;
+    let length = payload_length(data.len())?;
     let input = CRYPT_INTEGER_BLOB {
         cbData: length,
         pbData: data.as_ptr().cast_mut(),
@@ -57,6 +54,11 @@ fn transform(data: &[u8], protect: bool) -> Result<Vec<u8>> {
     // SAFETY: a successful DPAPI call returns cbData readable bytes, or an empty output.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     Ok(unsafe { take(&output, |data| LocalFree(data.cast())) })
+}
+
+#[cfg(windows)]
+fn payload_length(length: usize) -> Result<u32> {
+    u32::try_from(length).map_err(|_| Failure::message("error: token cache payload is too large"))
 }
 
 /// Copy DPAPI's output, then free a non-null allocation exactly once.
@@ -110,6 +112,17 @@ pub fn unprotect(data: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn a_payload_over_4_gib_is_refused_before_any_dpapi_call() {
+        let over = usize::try_from(u64::from(u32::MAX) + 1).unwrap();
+        assert_eq!(
+            payload_length(over).unwrap_err().stderr,
+            "error: token cache payload is too large\n"
+        );
+        assert_eq!(payload_length(7).unwrap(), 7);
+    }
 
     #[cfg(not(windows))]
     #[test]

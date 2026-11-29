@@ -832,6 +832,37 @@ mod tests {
         }
     }
     #[test]
+    fn a_retry_after_that_is_not_text_is_dropped() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: \xe9\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .unwrap();
+        });
+        let reply = http
+            .send(http.client.get(format!("http://{address}/")))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(reply.status, 429);
+        assert_eq!(reply.retry_after, None);
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "one loopback request scenario and its checks"
