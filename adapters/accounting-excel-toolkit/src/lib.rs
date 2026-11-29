@@ -236,6 +236,8 @@ mod tests {
 
     #[test]
     fn an_unreadable_entry_type_names_the_folder_being_listed() {
+        // A test-owned folder, removed below.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
         let folder = std::env::temp_dir().join(format!("vba-walk-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         fs::write(

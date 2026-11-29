@@ -21,6 +21,8 @@ fn main() -> ExitCode {
 }
 
 fn check(arguments: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    // The executable directory locates the bundled VBA folder. It grants no privilege.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
     let executable = std::env::current_exe();
     #[cfg(test)]
     let executable = faults::check("current_exe", std::path::Path::new("")).and(executable);
