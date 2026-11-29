@@ -1303,6 +1303,7 @@ mod tests {
             gl_balance: Decimal::zero(),
             as_at: None,
             unverified: false,
+            difference: false,
         }]);
         findings.clear();
         apply_bank_rec(&loaded, &mut findings, &tolerance).unwrap();
@@ -1360,6 +1361,7 @@ mod tests {
                 gl_balance: amount("100.00"),
                 as_at: None,
                 unverified: false,
+                difference: false,
             }]),
             ..Loaded::default()
         };
@@ -1518,11 +1520,6 @@ Retained earnings,900,CREDIT
         assert_eq!(
             pack.controls_not_run.unwrap(),
             [
-                ControlNotRun {
-                    slot: "bank_rec".into(),
-                    filename: "bank_rec.csv".into(),
-                    reason: "no file was supplied".into(),
-                },
                 ControlNotRun {
                     slot: "fs_mapping".into(),
                     filename: "fs_mapping.csv".into(),

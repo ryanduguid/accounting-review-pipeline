@@ -97,7 +97,7 @@ pub fn validate_evidence_file(file: &str) -> Result<()> {
     if file.is_empty()
         || pytext::strip(file) != file
         || pytext::control_or_format(file, false)
-        || file.contains(['\\', '\0', '(', ')', '[', ']', '<', '>'])
+        || file.contains(['\\', '\0', '<', '>'])
         || file.starts_with('/')
         || file.contains("://")
     {

@@ -439,6 +439,7 @@ fn parse_bank_rec_row(r: &CsvRow, path: &str) -> Result<BankRecRow> {
         gl_balance: optional_money("GLBalance")?,
         as_at,
         unverified,
+        difference: status == "DIFFERENCE",
     })
 }
 

@@ -76,6 +76,8 @@ pub struct BankRecRow {
     pub gl_balance: Decimal,
     pub as_at: Option<Date>,
     pub unverified: bool,
+    /// The row's `Status` is `DIFFERENCE`: the preparer reports an unreconciled difference.
+    pub difference: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -5,7 +5,9 @@
 //! Additional readiness controls: self-review contradictions, declared bank
 //! account reconciliation coverage, schedule-required evidence and pack file hygiene.
 use super::{BANK_PRECISION, Loaded, exact_sub};
-use crate::{Result, decimal::Decimal, loader::SourceSnapshot, models::*, profiles::Slot, pypath};
+use crate::{
+    Result, decimal::Decimal, loader::SourceSnapshot, models::*, profiles::Slot, pypath, pytext,
+};
 use std::{collections::BTreeSet, fs, path::Path};
 
 #[cfg(test)]
@@ -164,6 +166,9 @@ fn unverified_reason(loaded: &Loaded, account_id: &str) -> Option<String> {
     if row.unverified {
         return Some("its bank reconciliation row is marked UNVERIFIED".into());
     }
+    if row.difference {
+        return Some("its bank reconciliation row is marked DIFFERENCE".into());
+    }
     let period_end = loaded.self_review.as_ref().map(|s| s.period_end);
     match (row.as_at, period_end) {
         (Some(as_at), Some(end)) if as_at != end => Some(format!(
@@ -173,6 +178,26 @@ fn unverified_reason(loaded: &Loaded, account_id: &str) -> Option<String> {
         )),
         _ => None,
     }
+}
+
+/// The trial balance does not mark bank accounts, so a `year_end` pack whose
+/// self-review lists none cannot show that each is reconciled.
+fn no_declared_bank_accounts(evidence: &[SourceEvidence]) -> Finding {
+    let mut finding = Finding::new(
+        "BANK_REC_UNVERIFIED",
+        "BLOCKED",
+        "bank_rec",
+        "The self-review declares no bank_accounts, so no bank account can be confirmed reconciled at period end.",
+        "Return the pack. List every bank account's AccountID under bank_accounts; an entity without a bank account is outside the year_end profile.",
+    );
+    if let Some(sha) = evidence_digest(evidence, "self_review.json") {
+        finding = finding.with_evidence(EvidenceLink {
+            file: "self_review.json".into(),
+            sha256: sha,
+            locator: "key:bank_accounts".into(),
+        });
+    }
+    finding
 }
 
 /// Each bank account the self-review declares, and each account `bank_rec.csv`
@@ -192,6 +217,9 @@ pub(super) fn apply_bank_coverage(
     } else {
         "NOT_READY"
     };
+    if profile == "year_end" && review.bank_accounts.is_empty() {
+        findings.push(no_declared_bank_accounts(evidence));
+    }
     let tb_sha = evidence_digest(evidence, "trial_balance.csv");
     let accounts: BTreeSet<&String> = review
         .bank_accounts
@@ -294,7 +322,9 @@ fn apply_schedule_requirements(
     let self_sha = evidence_digest(evidence, "self_review.json");
     for schedule in &review.schedules {
         let file = schedule_evidence_file(schedule).expect("validated schedule name");
-        required_files.insert(file.to_owned());
+        if !required_files.insert(file.to_owned()) {
+            continue;
+        }
         let (code, reason) = match fs::metadata(pack_dir.join(file)) {
             Ok(meta) if meta.is_file() && meta.len() > 0 => continue,
             Ok(_) => (
@@ -408,6 +438,13 @@ fn inspect_pack_file(
     if !is_pdf && !is_xlsx && !unreferenced {
         return Ok(());
     }
+    // An evidence entry must pass the check `view`, `queue` and `compare` apply.
+    crate::report::validate_evidence_file(name).map_err(|reason| {
+        format!(
+            "pack file {} cannot be cited as evidence: it {reason} Rename it.",
+            pytext::repr(name)
+        )
+    })?;
     let snapshot = SourceSnapshot::capture(&pack_dir.join(name), "pack evidence file")?;
     check_artefact_integrity(name, is_pdf, is_xlsx, &snapshot, findings);
     if unreferenced {
@@ -454,7 +491,8 @@ pub(super) fn apply_pack_evidence_controls(
     let mut names = Vec::new();
     for entry in fs::read_dir(pack_dir).map_err(listing_error)? {
         let entry = entry.map_err(listing_error)?;
-        if entry.file_type().is_ok_and(|ft| ft.is_file()) {
+        // `Path::is_file` follows symlinks, as the slot files are read.
+        if entry.path().is_file() {
             names.push(pypath::decode_os(&entry.file_name()));
         }
     }

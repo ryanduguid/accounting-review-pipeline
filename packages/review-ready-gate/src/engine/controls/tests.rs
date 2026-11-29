@@ -184,8 +184,8 @@ AccountID,StatementBalance,GLBalance,AsAtDate,Status
 104,1000.00,1000.00,2026-05-31,RECONCILED
 ";
 
-/// 100 and 101 are verified (101's break is `BANK_REC_BREAK`'s) and 102's row has
-/// no date; 103's row is marked UNVERIFIED although 103 is not declared, 104's is
+/// 100 is verified, 101 is marked DIFFERENCE (its break is also `BANK_REC_BREAK`'s)
+/// and 102's row has no date; 103's row is marked UNVERIFIED although 103 is not declared, 104's is
 /// dated before period end, 105 has no row and 106 is not in the trial balance.
 /// 100 is declared twice and checked once.
 const DECLARED: &str = r#""bank_accounts": ["106", "105", "104", "101", "100", "100"],"#;
@@ -194,6 +194,7 @@ fn bank_pack(tmp: &TempDir, example: &str, extra: &str) -> std::path::PathBuf {
     let dir = copy_pack(tmp, example, &format!("{example}-bank"));
     fs::write(dir.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
     fs::write(dir.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
+    year_end_review_without_bank_accounts(&dir);
     let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace(
@@ -220,6 +221,7 @@ fn bank_coverage_blocks_year_end_for_each_unverified_declared_account() {
     let found = unverified(&pack);
     let reasons: Vec<_> = found.iter().map(|f| f.reason.as_str()).collect();
     let expected = [
+        ("101", "its bank reconciliation row is marked DIFFERENCE"),
         ("103", "its bank reconciliation row is marked UNVERIFIED"),
         (
             "104",
@@ -252,9 +254,9 @@ fn bank_coverage_is_not_ready_outside_year_end_and_raises_a_client_query_once_se
     );
     let pack = engine::review_pack("month_end", &dir, None, tolerance(), &[]).unwrap();
     let found = unverified(&pack);
-    assert_eq!(found.len(), 4);
+    assert_eq!(found.len(), 5);
     assert!(found.iter().all(|f| f.status == "NOT_READY"));
-    assert!(found[2].reason.ends_with(
+    assert!(found[3].reason.ends_with(
         "Client query: please supply the period-end bank statement for account 105; searched client_folder, mailbox."
     ));
 }
@@ -297,7 +299,7 @@ fn damaged_year_end_pack(tmp: &TempDir) -> std::path::PathBuf {
         .unwrap()
         .replace(
             "\"period_end\": \"2026-06-30\",",
-            "\"period_end\": \"2026-06-30\",\n  \"schedules\": [\"fixed_assets\", \"loans\"],",
+            "\"period_end\": \"2026-06-30\",\n  \"schedules\": [\"fixed_assets\", \"loans\", \"loans\"],",
         );
     fs::write(dir.join("self_review.json"), review).unwrap();
     fs::write(dir.join("loan_schedule.csv"), b"").unwrap();
@@ -339,6 +341,8 @@ fn pack_evidence_controls_flag_unreferenced_damaged_and_schedule_required_files(
     };
     assert!(has("MISSING_ARTEFACT", "fixed_asset_register.csv"));
     assert!(has("EMPTY_ARTEFACT", "loan_schedule.csv"));
+    let loans = pack.findings.iter().filter(|f| f.slot == "loans").count();
+    assert_eq!(loans, 1, "a schedule named twice is checked once");
     assert!(has("DAMAGED_ARTEFACT", "broken.pdf"));
     assert!(has("DAMAGED_ARTEFACT", "zero_sheets.xlsx"));
     assert!(has("UNREFERENCED_EVIDENCE", "stray.txt"));
@@ -440,9 +444,16 @@ fn evidence_validator_rejects_unsafe_paths() {
         "C:file.txt",
         "a//b.txt",
         "./a.txt",
-        "bad(name).txt",
+        "a<b>.txt",
     ] {
         assert!(report::validate_evidence_file(bad).is_err(), "{bad}");
+    }
+    for good in [
+        "Bank statement (June).pdf",
+        "[draft] notes.txt",
+        "sub dir/a b.pdf",
+    ] {
+        assert!(report::validate_evidence_file(good).is_ok(), "{good}");
     }
 }
 
@@ -523,4 +534,259 @@ fn an_unlistable_pack_directory_stops_the_review() {
                 .unwrap()
                 .contains("pack directory could not be listed")
     );
+}
+
+fn year_end_review_without_bank_accounts(dir: &std::path::Path) {
+    let review = fs::read_to_string(dir.join("self_review.json"))
+        .unwrap()
+        .replace("\"bank_accounts\": [\"100\"],", "");
+    fs::write(dir.join("self_review.json"), review).unwrap();
+}
+
+fn undeclared(pack: &ReadinessPack) -> bool {
+    unverified(pack).iter().any(|f| {
+        f.reason
+            .starts_with("The self-review declares no bank_accounts")
+    })
+}
+
+#[test]
+fn a_year_end_pack_holding_a_bank_account_is_not_ready_without_its_reconciliation() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "year-end-ready", "no-bank-rec");
+    let ready = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(ready.status, "READY", "{:?}", ready.findings);
+
+    // A declared account with no bank_rec.csv has no row.
+    fs::remove_file(dir.join("bank_rec.csv")).unwrap();
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "BLOCKED");
+    let found = unverified(&pack);
+    assert_eq!(found.len(), 1);
+    assert!(found[0].reason.starts_with(
+        "Bank account 100 is unverified at period end: no bank reconciliation row was supplied for it."
+    ));
+    let not_run = pack.controls_not_run.unwrap();
+    assert!(not_run.iter().any(|c| c.slot == "bank_rec"));
+
+    // The example as first shipped: no reconciliation and no declared account.
+    year_end_review_without_bank_accounts(&dir);
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "BLOCKED");
+    assert!(undeclared(&pack));
+    let link = &unverified(&pack)[0].evidence[0];
+    assert_eq!(
+        (link.file.as_str(), link.locator.as_str()),
+        ("self_review.json", "key:bank_accounts")
+    );
+
+    // An empty list declares nothing either.
+    let review = fs::read_to_string(dir.join("self_review.json"))
+        .unwrap()
+        .replace(
+            "\"period_end\": \"2026-06-30\",",
+            "\"period_end\": \"2026-06-30\", \"bank_accounts\": [],",
+        );
+    fs::write(dir.join("self_review.json"), review).unwrap();
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "BLOCKED");
+    assert!(undeclared(&pack));
+}
+
+#[test]
+fn month_end_needs_its_bank_reconciliation_file_and_bas_runs_it_only_when_present() {
+    let tmp = TempDir::new();
+    let month = copy_pack(&tmp, "month-end-ready", "month-no-bank-rec");
+    fs::remove_file(month.join("bank_rec.csv")).unwrap();
+    let pack = engine::review_pack("month_end", &month, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "NOT_READY");
+    assert!(
+        pack.findings
+            .iter()
+            .any(|f| f.code == "MISSING_ARTEFACT" && f.slot == "bank_rec")
+    );
+    assert!(!undeclared(&pack));
+    let bas = engine::review_pack(
+        "bas",
+        &test_support::examples().join("bas-ready"),
+        None,
+        tolerance(),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(bas.status, "READY");
+}
+
+#[test]
+fn an_undeclared_unreconciled_bank_account_blocks_year_end() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "year-end-ready", "second-bank");
+    // A second bank account, 101, which bank_rec.csv does not reconcile.
+    let tb = fs::read_to_string(dir.join("trial_balance.csv"))
+        .unwrap()
+        .replace("0.00,180000.00\n", "0.00,185000.00\n")
+        + "2026-06-30,Varrock Ventures Pty Ltd,Assets,101,Savings Bank,1010,0.00,0.00,5000.00,0.00\n";
+    fs::write(dir.join("trial_balance.csv"), tb).unwrap();
+    year_end_review_without_bank_accounts(&dir);
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "BLOCKED", "{:?}", pack.findings);
+    assert!(undeclared(&pack));
+
+    let review = fs::read_to_string(dir.join("self_review.json"))
+        .unwrap()
+        .replace(
+            "\"period_end\": \"2026-06-30\",",
+            "\"period_end\": \"2026-06-30\", \"bank_accounts\": [\"100\", \"101\"],",
+        );
+    fs::write(dir.join("self_review.json"), review).unwrap();
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "BLOCKED", "{:?}", pack.findings);
+    let found = unverified(&pack);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .reason
+            .starts_with("Bank account 101 is unverified")
+    );
+}
+
+#[test]
+fn a_bank_rec_row_marked_difference_is_not_a_verified_reconciliation() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "month-end-ready", "difference");
+    fs::write(
+        dir.join("bank_rec.csv"),
+        "AccountID,StatementBalance,GLBalance,Status\n100,120000.00,120000.00,DIFFERENCE\n",
+    )
+    .unwrap();
+    let pack = engine::review_pack("month_end", &dir, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "NOT_READY");
+    let found = unverified(&pack);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0]
+            .reason
+            .contains("its bank reconciliation row is marked DIFFERENCE")
+    );
+}
+
+#[test]
+fn a_pack_file_with_spaces_and_parentheses_round_trips_through_view_queue_and_compare() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "bas-ready", "bracketed");
+    let name = "Bank statement (June) [scan].pdf";
+    fs::write(dir.join(name), b"not a pdf").unwrap();
+    let pack = engine::review_pack("bas", &dir, None, tolerance(), &[]).unwrap();
+    let cited: Vec<_> = pack
+        .findings
+        .iter()
+        .filter(|f| f.evidence.iter().any(|e| e.file == name))
+        .map(|f| f.code.as_str())
+        .collect();
+    assert_eq!(cited, ["DAMAGED_ARTEFACT", "UNREFERENCED_EVIDENCE"]);
+    let output = tmp.join("rendered");
+    report::write_review_pack(&pack, &output).unwrap();
+    let verified = viewer::verify_pack(&output).unwrap();
+    assert!(verified.summary.contains(name));
+    let options = crate::queue::Options {
+        status: None,
+        summary: false,
+    };
+    crate::queue::render_queue(std::slice::from_ref(&output), &options).unwrap();
+    crate::comparison::compare_packs(&output, &output).unwrap();
+
+    // A self-review item may cite the same name.
+    let snap_path = tmp.join("self_review.json");
+    fs::write(&snap_path, self_review_citing(name)).unwrap();
+    let snap = SourceSnapshot::capture(&snap_path, "self_review").unwrap();
+    crate::loader::load_self_review(&snap, "bas").unwrap();
+}
+
+#[test]
+fn a_pack_file_no_reader_could_cite_stops_the_review() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "bas-ready", "uncitable");
+    fs::write(dir.join(" leading.txt"), b"stray").unwrap();
+    let error = engine::review_pack("bas", &dir, None, tolerance(), &[]).unwrap_err();
+    assert_eq!(
+        error,
+        "pack file ' leading.txt' cannot be cited as evidence: it must be a safe relative path inside the pack. Rename it."
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_pack_file_is_inspected_as_the_file_it_names() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "bas-ready", "linked");
+    let target = tmp.join("outside.pdf");
+    fs::write(&target, b"not a pdf").unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("linked.pdf")).unwrap();
+    let pack = engine::review_pack("bas", &dir, None, tolerance(), &[]).unwrap();
+    for code in ["DAMAGED_ARTEFACT", "UNREFERENCED_EVIDENCE"] {
+        assert!(
+            pack.findings
+                .iter()
+                .any(|f| f.code == code && f.evidence[0].file == "linked.pdf"),
+            "{code}"
+        );
+    }
+}
+
+fn self_review_citing(artefact: &str) -> String {
+    let escaped = artefact.replace('\\', "\\\\");
+    format!(
+        "{{\"preparer_initials\":\"CD\",\"prepared_on\":\"2026-07-05\",\"engagement_type\":\"bas\",\"period_end\":\"2026-06-30\",\"assertions\":{{\"pack_complete\":true,\"tie_outs_done\":true,\"open_items_listed\":true,\"variances_explained\":true,\"self_reviewed\":true}},\"items\":[{{\"name\":\"n\",\"answer\":false,\"covers\":[\"zz\"],\"requires_artefact\":\"{escaped}\"}}]}}"
+    )
+}
+
+#[test]
+fn the_schema_pattern_for_requires_artefact_accepts_exactly_what_the_loader_accepts() {
+    let schema = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas/self_review.json"),
+    )
+    .unwrap();
+    let schema = pyjson::loads(&schema).unwrap();
+    let pattern = schema
+        .at("properties")
+        .at("items")
+        .at("items")
+        .at("properties")
+        .at("requires_artefact")
+        .at("pattern")
+        .as_pystr()
+        .unwrap()
+        .to_utf8()
+        .unwrap();
+    let pattern = regex_lite::Regex::new(&pattern).unwrap();
+    let tmp = TempDir::new();
+    let path = tmp.join("self_review.json");
+    for (case, accepted) in [
+        ("a.csv", true),
+        ("Bank statement (June).pdf", true),
+        ("[draft] notes.txt", true),
+        (" padded.csv ", true),
+        ("x", true),
+        ("a.", true),
+        (".a", true),
+        ("...", true),
+        ("sub/file.csv", false),
+        ("../x.csv", false),
+        ("a\\b.csv", false),
+        ("/abs.csv", false),
+        ("C:file.csv", false),
+        ("https://example.com/a.pdf", false),
+        ("a<b>.csv", false),
+        (".", false),
+        ("..", false),
+        (" .. ", false),
+        ("", false),
+        ("   ", false),
+    ] {
+        fs::write(&path, self_review_citing(case)).unwrap();
+        let snap = SourceSnapshot::capture(&path, "self_review").unwrap();
+        let loads = crate::loader::load_self_review(&snap, "bas").is_ok();
+        assert_eq!(loads, accepted, "loader on {case:?}");
+        assert_eq!(pattern.is_match(case), accepted, "schema on {case:?}");
+    }
 }
