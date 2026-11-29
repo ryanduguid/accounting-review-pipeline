@@ -119,6 +119,7 @@ australian-accounting-power-bi/
 │   ├── tmdl_integrity.rs                # Asserts TMDL syntax, explicit measure formats, descriptions
 │   ├── powerquery_m.rs                  # Validates embedded Power Query M and fixture widths
 │   ├── pbip_structure.rs                # Validates PBIP layout and report-to-model bindings
+│   ├── pbip_schemas.rs                  # Validates PBIP JSON against vendored Microsoft schemas (tests/schemas)
 │   ├── payday_super_rules.rs            # Verifies Payday Super 7-business-day statutory rules
 │   ├── model_bpa_rules.rs               # Evaluates the Best Practice Analyzer rules against the model
 │   ├── differential/                    # Differential harnesses against the earlier Python release
