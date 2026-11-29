@@ -6,6 +6,25 @@ use super::*;
 use std::{io, process::Command};
 use tempfile::TempDir;
 
+const GENERATION: &str = "0000000A";
+
+fn test_map() -> SessionMap {
+    SessionMap {
+        generation: GENERATION.into(),
+        entries: Vec::new(),
+    }
+}
+
+/// Writes `HOOK_TFN_01` style expectations with a map's generation.
+fn tag(text: &str) -> String {
+    text.replace("HOOK_", &format!("HOOK_{GENERATION}_"))
+}
+
+fn tag_in(session: &Path, text: &str) -> String {
+    let generation = open_session_map(session, false).unwrap().1.generation;
+    text.replace("HOOK_", &format!("HOOK_{generation}_"))
+}
+
 fn ignored_repo() -> TempDir {
     let dir = TempDir::new().unwrap();
     let status = Command::new("git")
@@ -37,7 +56,7 @@ impl io::Write for FailingWriter {
 
 #[test]
 fn failure_mode_1_raw_string_keying_assigns_one_token_across_spellings() {
-    let mut map = SessionMap::default();
+    let mut map = test_map();
     let first = mask_tool_result(
         r#"{"client_tfn":"123456782","abn":"51 824 753 556","medicare":"2123 45670 1/1"}"#,
         &mut map,
@@ -50,12 +69,12 @@ fn failure_mode_1_raw_string_keying_assigns_one_token_across_spellings() {
     .unwrap();
     assert_eq!(
         first,
-        r#"{"client_tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01","medicare":"HOOK_MEDICARE_01"}"#
+        tag(r#"{"client_tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01","medicare":"HOOK_MEDICARE_01"}"#)
     );
     assert_eq!(second, first);
     assert_eq!(map.entries.len(), 3);
     assert_eq!(
-        restore_tool_arguments(r#"{"tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01"}"#, &map).unwrap(),
+        restore_tool_arguments(&tag(r#"{"tfn":"HOOK_TFN_01","abn":"HOOK_ABN_01"}"#), &map).unwrap(),
         RestoreOutcome::Restored(r#"{"tfn":"123456782","abn":"51 824 753 556"}"#.into())
     );
 }
@@ -76,7 +95,7 @@ fn failure_mode_2_unmapped_placeholder_refuses_with_exit_2_and_reread_guidance()
         &mut err,
     );
     assert_eq!(code, 0);
-    assert_eq!(String::from_utf8(out).unwrap(), "TFN HOOK_TFN_01");
+    assert_eq!(String::from_utf8(out).unwrap(), tag_in(&session, "TFN HOOK_TFN_01"));
     assert!(err.is_empty());
 
     let mut pre_out = Vec::new();
@@ -86,30 +105,34 @@ fn failure_mode_2_unmapped_placeholder_refuses_with_exit_2_and_reread_guidance()
         &session,
         None,
         None,
-        r#"{"tfn":"HOOK_TFN_01","other":"HOOK_TFN_99","abn":"HOOK_ABN_02"}"#.as_bytes(),
+        tag_in(
+            &session,
+            r#"{"tfn":"HOOK_TFN_01","other":"HOOK_TFN_99","abn":"HOOK_ABN_02"}"#,
+        )
+        .as_bytes(),
         &mut pre_out,
         &mut pre_err,
     );
     assert_eq!(code, 2);
     assert!(pre_out.is_empty());
     let msg = String::from_utf8(pre_err).unwrap();
-    assert!(msg.contains("HOOK_ABN_02") && msg.contains("HOOK_TFN_99") && msg.contains("re-read the source"));
+    assert!(msg.contains("_ABN_02") && msg.contains("_TFN_99") && msg.contains("re-read the source"));
 }
 
 #[test]
 fn redact_placeholders_pass_through_and_are_never_restored() {
-    let mut map = SessionMap::default();
+    let mut map = test_map();
     let masked = mask_tool_result("TFN_01 is TFN 123456782", &mut map).unwrap();
-    assert_eq!(masked, "TFN_01 is TFN HOOK_TFN_01");
+    assert_eq!(masked, tag("TFN_01 is TFN HOOK_TFN_01"));
     assert_eq!(
-        restore_tool_arguments("TFN_01 and HOOK_TFN_01", &map).unwrap(),
+        restore_tool_arguments(&tag("TFN_01 and HOOK_TFN_01"), &map).unwrap(),
         RestoreOutcome::Restored("TFN_01 and 123456782".into())
     );
 }
 
 #[test]
 fn failure_mode_3_paths_file_extensions_and_scanner_stamps_are_exempt_while_real_ids_mask() {
-    let mut map = SessionMap::default();
+    let mut map = test_map();
     let input = concat!(
         r#"{"win_path":"C:\clients\123456782\return.pdf","#,
         r#""unix_path":"/work/51824753556/tb.csv","#,
@@ -128,15 +151,15 @@ fn failure_mode_3_paths_file_extensions_and_scanner_stamps_are_exempt_while_real
     assert!(masked.contains(r#""scan_tfn":"Scan_123456782.pdf""#), "{masked}");
     assert!(masked.contains(r#""invalid_tfn":"TFN: 123456789""#), "{masked}");
     assert!(masked.contains(r#""email":"demo@example.invalid""#), "{masked}");
-    assert!(masked.contains(r#""real_tfn":"HOOK_TFN_01.""#), "{masked}");
+    assert!(masked.contains(&tag(r#""real_tfn":"HOOK_TFN_01.""#)), "{masked}");
     assert_eq!(map.entries.len(), 1);
 }
 
 #[test]
 fn an_identifier_inside_an_email_address_still_masks() {
-    let mut map = SessionMap::default();
-    let masked = mask_tool_result("123456782@example.technology", &mut map).unwrap();
-    assert_eq!(masked, "HOOK_TFN_01@example.technology");
+    let mut map = test_map();
+    let masked = mask_tool_result("123456782@example.technology 123456782@example.com", &mut map).unwrap();
+    assert_eq!(masked, tag("HOOK_TFN_01@example.technology HOOK_TFN_01@example.com"));
 }
 
 fn vec_args(items: &[&str]) -> Vec<String> {
@@ -176,7 +199,10 @@ fn hook_file_io_round_trip_and_missing_session_error() {
         masked_path.to_str().unwrap(),
     ]);
     assert_eq!(crate::cli::main(&mask_args, &mut Vec::new(), &mut Vec::new()), 0);
-    assert_eq!(fs::read_to_string(&masked_path).unwrap(), "ACN HOOK_ACN_01\n");
+    assert_eq!(
+        fs::read_to_string(&masked_path).unwrap(),
+        tag_in(&session, "ACN HOOK_ACN_01\n")
+    );
 
     let restore_args = vec_args(&[
         "hook",
@@ -209,7 +235,7 @@ fn hook_session_map_persists_ordinals_across_invocations() {
         ),
         0
     );
-    assert_eq!(String::from_utf8(out1).unwrap(), "ACN HOOK_ACN_01");
+    assert_eq!(String::from_utf8(out1).unwrap(), tag_in(&session, "ACN HOOK_ACN_01"));
 
     let mut out2 = Vec::new();
     assert_eq!(
@@ -224,7 +250,7 @@ fn hook_session_map_persists_ordinals_across_invocations() {
         ),
         0
     );
-    assert_eq!(String::from_utf8(out2).unwrap(), "ACN HOOK_ACN_02");
+    assert_eq!(String::from_utf8(out2).unwrap(), tag_in(&session, "ACN HOOK_ACN_02"));
 }
 
 #[test]
@@ -320,15 +346,17 @@ fn hook_rejects_malformed_and_directory_session_maps() {
     for payload in [
         "not json",
         r#"{"schema_version":2,"entries":[]}"#,
-        r#"{"schema_version":1,"entries":"bad"}"#,
-        r#"{"schema_version":1,"entries":[{}]}"#,
-        r#"{"schema_version":1,"entries":[{"kind":"email","normalised":"a","placeholder":"HOOK_TFN_01","value":"a"}]}"#,
+        r#"{"schema_version":1,"entries":[]}"#,
+        r#"{"schema_version":1,"generation":"0000000a","entries":[]}"#,
+        r#"{"schema_version":1,"generation":"0000000A","entries":"bad"}"#,
+        r#"{"schema_version":1,"generation":"0000000A","entries":[{}]}"#,
+        r#"{"schema_version":1,"generation":"0000000A","entries":[{"kind":"email","normalised":"a","placeholder":"HOOK_0000000A_TFN_01","value":"a"}]}"#,
         r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"TFN_01","value":"a"}]}"#,
-        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"a","placeholder":"HOOK_ABN_01","value":"a"}]}"#,
+        r#"{"schema_version":1,"generation":"0000000A","entries":[{"kind":"tfn","normalised":"a","placeholder":"HOOK_0000000A_ABN_01","value":"a"}]}"#,
         // A torn rewrite of a compact map: valid JSON whose entry restores the wrong TFN.
-        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"123456782","placeholder":"HOOK_TFN_01","ceholder":"HOOK_TFN_02","value":"123456715"}]}"#,
+        r#"{"schema_version":1,"generation":"0000000A","entries":[{"kind":"tfn","normalised":"123456782","placeholder":"HOOK_0000000A_TFN_01","ceholder":"HOOK_0000000A_TFN_02","value":"123456715"}]}"#,
         // Valid and consistent, but not the hook's own encoding.
-        r#"{"schema_version":1,"entries":[{"kind":"tfn","normalised":"123456782","placeholder":"HOOK_TFN_01","value":"123456782"}]}"#,
+        r#"{"schema_version":1,"generation":"0000000A","entries":[{"kind":"tfn","normalised":"123456782","placeholder":"HOOK_0000000A_TFN_01","value":"123456782"}]}"#,
     ] {
         write_restricted(&bad_session, payload);
         assert!(open_session_map(&bad_session, false).is_err(), "{payload}");
@@ -377,7 +405,7 @@ fn unix_session_map_is_0600_and_refuses_group_or_world_readable_files() {
 fn a_symlinked_session_map_is_refused_at_open() {
     let tmp = ignored_repo();
     let target = tmp.path().join("target.json");
-    assert_eq!(post_tool(&target, "TFN 123456782"), "TFN HOOK_TFN_01");
+    assert_eq!(post_tool(&target, "TFN 123456782"), tag_in(&target, "TFN HOOK_TFN_01"));
     let link = tmp.path().join("link.json");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     assert!(open_session_map(&link, false).is_err());
@@ -426,6 +454,53 @@ fn a_rewrite_cut_short_at_any_byte_never_loads_a_different_map() {
             assert!(loaded == old || loaded == new, "cut at {k}: {torn}");
         }
     }
+}
+
+#[test]
+fn a_map_that_repeats_a_placeholder_or_an_identifier_is_refused() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("repeat-session.json");
+    let entry = |normalised: &str, placeholder: &str| SessionEntry {
+        kind: "tfn".into(),
+        normalised: normalised.into(),
+        placeholder: tag(placeholder),
+        value: normalised.into(),
+    };
+    for entries in [
+        vec![entry("123456782", "HOOK_TFN_01"), entry("123456715", "HOOK_TFN_01")],
+        vec![entry("123456782", "HOOK_TFN_01"), entry("123456782", "HOOK_TFN_02")],
+    ] {
+        let map = SessionMap {
+            generation: GENERATION.into(),
+            entries,
+        };
+        write_restricted(&session, &encode(&map));
+        assert!(open_session_map(&session, false).unwrap_err().contains("repeats"));
+    }
+}
+
+/// A map lost mid-session (deleted, or wiped by `git clean -X`) starts a new
+/// generation, so a placeholder still in the model's context refuses instead of
+/// restoring the identifier the new map numbered the same.
+#[test]
+fn a_placeholder_from_a_lost_map_is_unmapped_in_its_replacement() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("lost-session.json");
+    let stale = post_tool(&session, "TFN 123456782");
+    fs::remove_file(&session).unwrap();
+    post_tool(&session, "TFN 123456715");
+    let mut err = Vec::new();
+    let code = run_hook_io(
+        "pre-tool",
+        &session,
+        None,
+        None,
+        stale.as_bytes(),
+        &mut Vec::new(),
+        &mut err,
+    );
+    assert_eq!(code, 2, "{stale}");
+    assert!(String::from_utf8(err).unwrap().contains("unmapped"));
 }
 
 type SaveHook = Box<dyn FnOnce(&Path)>;

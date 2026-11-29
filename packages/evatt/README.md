@@ -218,20 +218,24 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
 ```
 
 - `post-tool` replaces each check-digit-valid TFN, ABN, ACN and Medicare number
-  with `HOOK_TFN_01`, `HOOK_ABN_01` and so on. Spellings of one number share a
-  placeholder, because the map is keyed on its digits; Medicare is keyed on its
+  with `HOOK_<generation>_TFN_01`, `HOOK_<generation>_ABN_01` and so on, where
+  the generation is 8 hex digits chosen when the map is created. Spellings of one
+  number share a placeholder, because the map is keyed on its digits; Medicare is keyed on its
   first 10, so the reference digit does not split it. `redact`'s own placeholders,
   such as `TFN_01`, pass through untouched and are never restored.
 - `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder. If
   any placeholder has no entry it writes nothing, names the placeholders and
-  exits 2 with 're-read the source'.
+  exits 2 with 're-read the source'. A placeholder from a lost or deleted map
+  carries the old generation, so it refuses rather than restoring the identifier
+  a new map numbered the same.
 - The session map holds each identifier in clear. It must be a regular file with
   one link that git ignores inside a work tree; evatt checks the file it opened and
   refuses a symlink, a hard link, a directory, a tracked file and, on Unix, any
   mode but owner-only (it writes `0600`). Windows keeps the folder's access
   control; evatt does not check it. `--out` may not name the map. A map that is not
   byte for byte what evatt writes, such as one edited by hand or cut short by a
-  failed write, is refused: delete it and re-read the sources.
+  failed write, or one that repeats a placeholder or an identifier, is refused:
+  delete it and re-read the sources.
 - A number inside a longer match of another kind, such as an email address
   (`123456782@example.com`), is still masked.
 

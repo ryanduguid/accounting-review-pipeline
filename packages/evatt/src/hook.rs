@@ -26,16 +26,29 @@ mod tests;
 const HOOK_KINDS: [&str; 4] = ["tfn", "abn", "acn", "medicare"];
 
 static HOOK_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    fancy_regex::RegexBuilder::new(r"(?<![A-Za-z0-9_])HOOK_(?:TFN|ABN|ACN|MEDICARE)_[0-9]{2,}(?![A-Za-z0-9_])")
-        .backtrack_limit(patterns::BACKTRACK_LIMIT)
-        .build()
-        .expect("valid hook placeholder regex")
+    fancy_regex::RegexBuilder::new(
+        r"(?<![A-Za-z0-9_])HOOK_[0-9A-F]{8}_(?:TFN|ABN|ACN|MEDICARE)_[0-9]{2,}(?![A-Za-z0-9_])",
+    )
+    .backtrack_limit(patterns::BACKTRACK_LIMIT)
+    .build()
+    .expect("valid hook placeholder regex")
 });
 
 /// `HOOK_` keeps these apart from `redact`'s per-document `TFN_01`, so a redacted
-/// document read through the hook can never have its placeholders restored.
-fn placeholder_prefix(kind: &str) -> String {
-    format!("HOOK_{}_", kind.to_ascii_uppercase())
+/// document read through the hook can never have its placeholders restored. The
+/// map's generation keeps them apart from an earlier map's: after a map is lost or
+/// deleted, a placeholder still in the model's context is unmapped, not restored to
+/// whichever identifier the new map numbered the same.
+fn placeholder_prefix(generation: &str, kind: &str) -> String {
+    format!("HOOK_{generation}_{}_", kind.to_ascii_uppercase())
+}
+
+fn fresh_generation() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    format!(
+        "{:08X}",
+        RandomState::new().hash_one(std::time::SystemTime::now()) & 0xFFFF_FFFF
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,9 +59,19 @@ pub struct SessionEntry {
     pub value: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionMap {
+    pub generation: String,
     pub entries: Vec<SessionEntry>,
+}
+
+impl Default for SessionMap {
+    fn default() -> Self {
+        Self {
+            generation: fresh_generation(),
+            entries: Vec::new(),
+        }
+    }
 }
 
 impl SessionMap {
@@ -63,7 +86,7 @@ impl SessionMap {
         if let Some(existing) = self.find_by_key(kind, &normalised) {
             return existing.to_owned();
         }
-        let prefix = placeholder_prefix(kind);
+        let prefix = placeholder_prefix(&self.generation, kind);
         let next = self
             .entries
             .iter()
@@ -103,7 +126,11 @@ impl SessionMap {
                 ])
             })
             .collect();
-        Json::object([("schema_version", Json::int(1)), ("entries", Json::Array(entries))])
+        Json::object([
+            ("schema_version", Json::int(1)),
+            ("generation", Json::str(&self.generation)),
+            ("entries", Json::Array(entries)),
+        ])
     }
 }
 
@@ -123,7 +150,7 @@ fn check_owner_only(file: &fs::File) -> Result<()> {
     Ok(())
 }
 
-fn parse_entry(entry: &Json) -> Result<SessionEntry> {
+fn parse_entry(entry: &Json, generation: &str) -> Result<SessionEntry> {
     let field = |key: &str| {
         entry
             .get(key)
@@ -137,7 +164,7 @@ fn parse_entry(entry: &Json) -> Result<SessionEntry> {
     let placeholder = field("placeholder")?;
     let value = field("value")?;
     if !HOOK_KINDS.contains(&kind.as_str())
-        || !placeholder.starts_with(&placeholder_prefix(&kind))
+        || !placeholder.starts_with(&placeholder_prefix(generation, &kind))
         || normalise_identifier(&kind, &value) != normalised
     {
         return Err("session map entry has unsupported kind, placeholder or key".into());
@@ -191,9 +218,24 @@ pub fn open_session_map(path: &Path, create: bool) -> Result<(fs::File, SessionM
     let Some(Json::Array(items)) = doc.get("entries") else {
         return Err("session map entries must be a list".into());
     };
-    let map = SessionMap {
-        entries: items.iter().map(parse_entry).collect::<Result<Vec<_>>>()?,
-    };
+    let generation = doc
+        .get("generation")
+        .and_then(Json::as_pystr)
+        .and_then(|s| s.to_utf8())
+        .filter(|g| g.len() == 8 && g.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')))
+        .ok_or("session map generation must be 8 uppercase hex digits")?;
+    let entries = items
+        .iter()
+        .map(|item| parse_entry(item, &generation))
+        .collect::<Result<Vec<_>>>()?;
+    let (mut placeholders, mut keys) = (BTreeSet::new(), BTreeSet::new());
+    if !entries
+        .iter()
+        .all(|e| placeholders.insert(&e.placeholder) && keys.insert((&e.kind, &e.normalised)))
+    {
+        return Err("session map repeats a placeholder or an identifier".into());
+    }
+    let map = SessionMap { generation, entries };
     if encode(&map) != text {
         return Err("session map is not in the form the hook writes; delete it and re-read the sources".into());
     }
@@ -248,7 +290,9 @@ fn is_path_or_filename_exempt(text: &str, start: usize, end: usize) -> bool {
         .map_or(text.len(), |(idx, _)| end + idx);
     let prefix = &text[left..start];
     let suffix = &text[end..right];
-    prefix.contains(['/', '\\']) || suffix.contains(['/', '\\']) || has_file_extension(&text[left..right])
+    let token = &text[left..right];
+    // An email address's domain is not a file extension.
+    prefix.contains(['/', '\\']) || suffix.contains(['/', '\\']) || (!token.contains('@') && has_file_extension(token))
 }
 
 fn normalise_identifier(kind: &str, value: &str) -> String {
