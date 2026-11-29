@@ -205,7 +205,7 @@ fn test_a_bundled_file_that_cannot_be_read_is_left_out() {
     std::fs::write(policy.join("kept.json"), b"{}").unwrap();
     let hidden = policy.join("hidden.json");
     std::fs::write(&hidden, b"{}").unwrap();
-    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
     let bundle = Bundle::from_dir(dir.path());
     std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(bundle.files.keys().collect::<Vec<_>>(), ["policy/kept.json"]);
