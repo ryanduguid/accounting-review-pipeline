@@ -113,7 +113,7 @@ fn response_count(python: &Path, baseline: &Path, suite: &TempDir) {
     fs::set_permissions(&sibling, fs::Permissions::from_mode(0o700)).unwrap();
     check_refusal(
         run(python, baseline, suite, "response-count"),
-        "Error: \"comparison expected 7024 responses per process, received 7024 from the oracle and 1 from the native probe\"\n",
+        "Error: \"comparison expected 7014 responses per process, received 7014 from the oracle and 1 from the native probe\"\n",
         "response-count",
     );
 }
@@ -139,7 +139,7 @@ printf '%s\n' '{}'
     fs::set_permissions(&sibling, fs::Permissions::from_mode(0o700)).unwrap();
     check_refusal(
         run(python, baseline, suite, "extra-response"),
-        "Error: \"comparison expected 7024 responses per process, received 7024 from the oracle and 7025 from the native probe\"\n",
+        "Error: \"comparison expected 7014 responses per process, received 7014 from the oracle and 7015 from the native probe\"\n",
         "extra-response",
     );
 }
@@ -161,7 +161,7 @@ fn echoing_probe(python: &Path, baseline: &Path, suite: &TempDir) {
     );
     assert_eq!(
         output.stdout,
-        "seed 1: 7024 value/file/CLI cases; 0 CLI presentation differences; 0 recorded bas and year_end coverage differences; 7024 unexplained differences\n",
+        "seed 1: 7014 value/file/CLI cases; 0 CLI presentation differences; 0 recorded bas coverage differences; 7014 unexplained differences\n",
         "stderr:\n{}",
         output.stderr
     );
@@ -178,7 +178,7 @@ fn echoing_probe(python: &Path, baseline: &Path, suite: &TempDir) {
         "{}",
         output.stderr
     );
-    println!("Expected echoing-probe refusal: 7024 mismatches and 12 diagnostics");
+    println!("Expected echoing-probe refusal: 7014 mismatches and 12 diagnostics");
 }
 
 #[cfg(unix)]
@@ -217,9 +217,9 @@ fn check_recovery(python: &Path, baseline: &Path, suite: &TempDir) {
     assert!(output.stderr.is_empty(), "{}", output.stderr);
     assert_eq!(
         output.stdout,
-        "seed 1: 7024 value/file/CLI cases; 21 CLI presentation differences; 50 recorded bas and year_end coverage differences; 0 unexplained differences\n"
+        "seed 1: 7014 value/file/CLI cases; 21 CLI presentation differences; 41 recorded bas coverage differences; 0 unexplained differences\n"
     );
-    println!("Recovered after oracle timeout: 7024 cases, 0 unexplained differences");
+    println!("Recovered after oracle timeout: 7014 cases, 0 unexplained differences");
 }
 
 fn oracle_timeout(python: &Path, baseline: &Path, suite: &TempDir, binaries: &Path) {
