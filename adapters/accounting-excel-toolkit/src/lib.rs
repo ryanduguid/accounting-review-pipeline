@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn a_line_on_a_closed_stream_reports_the_error() {
         assert_eq!(
-            line(&mut &mut [][..], format_args!("text")),
+            line(&mut &mut [0u8; 0][..], format_args!("text")),
             Err("failed to write whole buffer".into())
         );
     }
