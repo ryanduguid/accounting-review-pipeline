@@ -903,13 +903,12 @@ mod tests {
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
             let error = source_safe("--input", &locked, &temp.join("out"), &[]);
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-            // A superuser can still list the folder.
-            if let Err(error) = error {
-                assert!(
-                    error.starts_with("review-ready: input error: cannot inspect --input: "),
-                    "{error}"
-                );
-            }
+            // The test assumes a user the folder's mode binds, as CI runs.
+            let error = error.unwrap_err();
+            assert!(
+                error.starts_with("review-ready: input error: cannot inspect --input: "),
+                "{error}"
+            );
         }
     }
 }
