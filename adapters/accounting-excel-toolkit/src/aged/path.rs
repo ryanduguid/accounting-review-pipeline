@@ -357,6 +357,19 @@ mod tests {
             resolve(&root.join("dangling"), true),
             Err(ResolveError::NotFound)
         ));
+        // Dropping the fixture leaves a symlink swapped in for its root, and the target, alone.
+        let link = fixture.root.clone();
+        let target = PathBuf::from(format!("{}-target", link.display()));
+        fs::create_dir(&target).unwrap();
+        fs::remove_dir_all(&link).unwrap();
+        symlink(&target, &link).unwrap();
+        drop(fixture);
+        assert!(target.is_dir());
+        fs::remove_file(&link).unwrap();
+        fs::remove_dir(target).unwrap();
+        // A fixture left as created is removed on drop.
+        drop(Fixture::new());
+        assert!(!link.exists());
     }
 
     #[cfg(windows)]

@@ -1066,6 +1066,12 @@ mod tests {
     #[test]
     fn malformed_tokens_and_delimiters_are_refused() {
         for text in [
+            "",
+            "[",
+            "\"abc",
+            "\"abc\\",
+            r#""\u12g4""#,
+            r#""\ud800\u12g4""#,
             "-",
             "1ex",
             "1e+x",
@@ -1085,7 +1091,17 @@ mod tests {
         assert_eq!(repr(&Json::Float(f64::INFINITY)), "inf");
         assert_eq!(repr(&Json::Float(f64::NEG_INFINITY)), "-inf");
         assert_eq!(repr(&Json::str("text")), "'text'");
+        assert_eq!(
+            repr(&loads(r#"{"a": [1], "b": {}}"#).unwrap()),
+            "{'a': [1], 'b': {}}"
+        );
         assert_eq!(float_repr(0.0), "0.0");
+    }
+
+    #[test]
+    #[should_panic(expected = "key a checked present")]
+    fn indexing_an_absent_key_panics() {
+        Json::Null.at("a");
     }
 
     #[test]
