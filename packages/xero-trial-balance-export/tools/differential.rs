@@ -911,6 +911,7 @@ mod tests {
 
     #[test]
     fn dropping_a_process_without_its_worker_still_reaps_the_child() {
+        // nosemgrep: rust.lang.security.current-exe.current-exe
         let child = Command::new(env::current_exe().unwrap())
             .arg("--list")
             .stdout(Stdio::null())

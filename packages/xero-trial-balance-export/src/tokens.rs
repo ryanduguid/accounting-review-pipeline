@@ -499,11 +499,8 @@ mod tests {
         std::fs::write(&path, b"synthetic cache").unwrap();
         let session = TokenSession::new(&path).unwrap();
         let _hook = crate::faults::install(|point, _| {
-            if point == "lock_write" {
-                Err(std::io::Error::other("injected"))
-            } else {
-                Ok(())
-            }
+            assert_eq!(point, "lock_write");
+            Err(std::io::Error::other("injected"))
         });
         let failure = session.lock().unwrap_err();
         assert!(
