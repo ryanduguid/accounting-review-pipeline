@@ -147,6 +147,83 @@ fn redact_placeholders_pass_through_and_are_never_restored() {
     }
 }
 
+/// Round 6 M1: a checked identifier that starts in a `redact` placeholder's digits
+/// keeps its first digit masked, whatever digits, decimals, dates or file names
+/// follow it; the placeholder is left whole only when no identifier starts in it.
+#[test]
+fn an_identifier_starting_in_a_redact_placeholder_is_masked_whatever_follows() {
+    for (input, identifier) in [
+        ("TFN_123 456 782.50", "123 456 782"),
+        ("TFN_123 456 782 2024.pdf", "123 456 782"),
+        ("TFN_123-456-782-2024.pdf", "123-456-782"),
+        ("TFN_123 456 782 2026-06-30", "123 456 782"),
+        ("ABN_51 824 753 556 001", "51 824 753 556"),
+        ("ABN_51 824 753 556.50", "51 824 753 556"),
+        ("ABN_51-824-753-556-001", "51-824-753-556"),
+        ("ENTITY_51 824 753 556 001", "51 824 753 556"),
+        ("ACN_004 085 616 2024", "004 085 616"),
+        ("PERSON_123 456 782.50", "123 456 782"),
+        ("TFN_123 456 782 30/06/2026", "123 456 782"),
+        ("TFN_123 456 782,450.00", "123 456 782"),
+        ("TFN_123456782 12345678", "123456782"),
+        ("TFN_123456782.50", "123456782"),
+        ("MEDICARE_2123 45670 1 2024", "2123 45670 1"),
+        ("TFN_123 456 782 51 824 753 556", "123 456 782"),
+        ("TFN_123 456 782 51 824 753 556", "51 824 753 556"),
+        ("TFN_01 123 456 782 2024.pdf", "123 456 782"),
+        ("TFN_123 456 782 HOOK_0000000B_TFN_01", "123 456 782"),
+    ] {
+        let mut map = test_map();
+        let masked = mask_tool_result(input, &mut map).unwrap();
+        let at = input.find(identifier).unwrap();
+        assert!(
+            inside(&covered(input, &masked, &map), (at, at + identifier.len())),
+            "{input:?} -> {masked:?}"
+        );
+        let restored = restore_tool_arguments(&masked, &map).unwrap();
+        // The one held placeholder is another map's, so restoring it is refused.
+        if !input.contains("HOOK_") {
+            assert_eq!(restored, RestoreOutcome::Restored(input.into()), "{input:?}");
+        }
+    }
+    // The control rows: the identifier alone, and a placeholder no identifier starts in.
+    for (input, want) in [
+        ("TFN_123 456 782", "TFN_HOOK_TFN_01"),
+        ("TFN_01 123 456 782 2024.pdf", "TFN_01 HOOK_NUMBER_01.pdf"),
+    ] {
+        assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), tag(want), "{input}");
+    }
+}
+
+/// Round 6 S1: a placeholder already in the text is read whole even when markup
+/// opens straight before it, so a generation in decimal digits is never masked.
+#[test]
+fn a_placeholder_behind_markup_is_never_read_as_digits() {
+    let mut map = SessionMap {
+        generation: "12345678".into(),
+        entries: Vec::new(),
+    };
+    assert_eq!(
+        mask_tool_result("TFN 123456782", &mut map).unwrap(),
+        "TFN HOOK_12345678_TFN_01"
+    );
+    for input in [
+        "TFN: <HOOK_12345678_TFN_01>",
+        "TFN: </HOOK_12345678_TFN_01>",
+        "TFN: <xHOOK_12345678_TFN_01>",
+        "ABN <HOOK_12345678_TFN_01@example.com>",
+        "TFN: HOOK_12345678_TFN_01",
+        "<a href=\"HOOK_12345678_TFN_01\">TFN</a>",
+    ] {
+        assert_eq!(mask_tool_result(input, &mut map).unwrap(), input);
+        assert_eq!(map.entries.len(), 1, "{input}");
+    }
+    assert_eq!(
+        mask_tool_result("TFN: <HOOK_12345678_TFN_01> 123 456 715", &mut map).unwrap(),
+        "TFN: <HOOK_12345678_TFN_01> HOOK_12345678_TFN_02"
+    );
+}
+
 #[test]
 fn paths_file_names_and_labelled_numbers_failing_their_check_mask_and_restore() {
     let mut map = test_map();

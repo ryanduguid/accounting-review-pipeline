@@ -306,6 +306,11 @@ pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
     }
     let mut found = outside(text, found, &held);
     found.extend(reader::identifiers(text, &held)?);
+    let ordinals = redact_placeholders(text)?;
+    let mut found = found
+        .into_iter()
+        .map(|span| after_redact_placeholder(text, span, &ordinals))
+        .collect::<Result<Vec<_>>>()?;
     found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
     let mut merged: Vec<(usize, usize, &str)> = Vec::new();
     for span in found {
@@ -318,12 +323,10 @@ pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
             _ => merged.push(span),
         }
     }
-    let ordinals = redact_placeholders(text)?;
     let mut assigner = Assigner::new(map);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
     for (start, end, kind) in merged {
-        let (start, kind) = after_redact_placeholder(text, (start, end, kind), &ordinals)?;
         let value = &text[start..end];
         let digits = patterns::digits(value);
         let kind = match kind {
@@ -394,29 +397,38 @@ fn redact_placeholders(text: &str) -> Result<Vec<(usize, usize)>> {
     Ok(found)
 }
 
-/// Where a masked span starts and its kind, once a `redact` placeholder it starts
-/// inside is left whole: the span starts after the placeholder when 8 or more
-/// digits follow it and the placeholder's digits complete no checked identifier.
+/// One found span, before the merge, with a `redact` placeholder it starts inside
+/// left whole: the span then starts after the placeholder, its kind left to the
+/// merge, when 8 or more digits follow it and no window of 9 to 11 digits that
+/// starts in the placeholder's digits passes a check. A checked identifier thus
+/// keeps its first digit, whatever follows it.
 fn after_redact_placeholder<'k>(
     text: &str,
     (start, end, kind): (usize, usize, &'k str),
     ordinals: &[(usize, usize)],
-) -> Result<(usize, &'k str)> {
+) -> Result<(usize, usize, &'k str)> {
     let Some(&(s, e)) = ordinals.get(ordinals.partition_point(|&(_, e)| e <= start)) else {
-        return Ok((start, kind));
+        return Ok((start, end, kind));
     };
     let rest = &text[e.min(end)..end];
-    if s < start
-        && patterns::digits(rest).len() >= 8
-        && redact::checked_kind(&patterns::digits(&text[start..end]))?.is_none()
-    {
-        let first = rest
-            .char_indices()
-            .find(|&(_, c)| pytext::is_digit(c as u32))
-            .map_or(0, |(at, _)| at);
-        return Ok((e + first, ""));
+    if s >= start || patterns::digits(rest).chars().count() < 8 {
+        return Ok((start, end, kind));
     }
-    Ok((start, kind))
+    let digits: Vec<char> = patterns::digits(&text[start..end]).chars().collect();
+    for from in 0..patterns::digits(&text[start..e]).chars().count() {
+        for width in 9..=11 {
+            if let Some(window) = digits.get(from..from + width)
+                && redact::checked_kind(&window.iter().collect::<String>())?.is_some()
+            {
+                return Ok((start, end, kind));
+            }
+        }
+    }
+    let first = rest
+        .char_indices()
+        .find(|&(_, c)| pytext::is_digit(c as u32))
+        .map_or(0, |(at, _)| at);
+    Ok((e + first, end, ""))
 }
 
 #[derive(Debug, PartialEq, Eq)]

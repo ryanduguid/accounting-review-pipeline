@@ -264,7 +264,8 @@ struct Reading {
 
 impl Reading {
     /// Reads `text` once; `decimal` as `atom_at` takes it. Each placeholder range in
-    /// `held` (sorted) reads as one `Other` character.
+    /// `held` (sorted) reads as one `Other` character, and every atom ends where the
+    /// next one starts (`<HOOK_...` is `<`, then the placeholder), so none is read.
     fn new(text: &str, held: &[(usize, usize)], decimal: bool) -> Self {
         let mut reading = Self {
             groups: Vec::new(),
@@ -273,10 +274,12 @@ impl Reading {
         let (mut at, mut held) = (0, held.iter().peekable());
         let (mut open, mut in_tag, mut after_cr) = (false, false, false);
         while at < text.len() {
-            while held.next_if(|&&(start, _)| start < at).is_some() {}
             let (atom, length) = match held.next_if(|&&(start, _)| start == at) {
                 Some(&(_, end)) => (Atom::Class(Class::Other), end - at),
-                None => atom_at(&text[at..], &mut in_tag, decimal),
+                None => {
+                    let (atom, length) = atom_at(&text[at..], &mut in_tag, decimal);
+                    (atom, held.peek().map_or(length, |&&(start, _)| length.min(start - at)))
+                }
             };
             let class = match atom {
                 Atom::Digit(value) => {

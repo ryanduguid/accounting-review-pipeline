@@ -240,16 +240,22 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
   set a host's hook timeout well above these. A result over the limit is refused
   in 0.01 s.
 - `pre-tool` puts the first spelling seen back for every `HOOK_` placeholder,
-  including one glued to other text (`CHOOK_..._TFN_01`). If any placeholder has
+  including one glued to other text (`CHOOK_..._TFN_01`). A digit written
+  straight after a placeholder is read as part of its number: below 100 of a
+  kind the longer number is refused (`HOOK_..._TFN_015`), but from 100 of a kind
+  `HOOK_..._TFN_10` then `0` restores the 100th. `post-tool` never writes a digit
+  straight after a placeholder. If any placeholder has
   no entry it writes nothing, names the placeholders and exits 2 with 're-read
   the source'. A placeholder from a lost or deleted map carries the old
   generation, so it refuses rather than restoring the identifier a new map
   numbered the same. `redact`'s own placeholders, such as `TFN_01`, pass through
   untouched and are never restored, and so does a `HOOK_` placeholder already in
-  the text. Beside a number, `post-tool` leaves `TFN_01` whole when 8 or more
-  digits follow it and its digits complete no checked identifier
-  (`TFN_01 123456782` gives `TFN_01 HOOK_..._TFN_01`); otherwise its digits go
-  into the placeholder (`TFN_12 345 678` gives `TFN_HOOK_..._NUMBER_01`).
+  the text, even inside markup (`<HOOK_..._TFN_01>`). Beside a number,
+  `post-tool` leaves `TFN_01` whole when 8 or more digits follow it and no
+  checked identifier starts in its digits (`TFN_01 123456782` gives
+  `TFN_01 HOOK_..._TFN_01`); otherwise its digits go into the placeholder
+  (`TFN_12 345 678` gives `TFN_HOOK_..._NUMBER_01`, and `TFN_123 456 782.50`
+  masks from its `1`), whatever follows the identifier.
 - Until the first `post-tool` makes the map, `pre-tool` reads it as empty: tool
   arguments with no placeholder pass unchanged and one with a placeholder is
   refused (exit 2). Nothing is created.
