@@ -531,4 +531,33 @@ mod tests {
             "{choice}"
         );
     }
+
+    #[test]
+    fn malformed_probe_requests_are_answered_with_their_error() {
+        for (request, error) in [
+            (r#"{"op":5}"#, "probe requires a string"),
+            (
+                r#"{"op":"parse_pack_json","hex":"zz"}"#,
+                "invalid probe hex",
+            ),
+            (r#"{"op":"cli","args":[5]}"#, "probe requires a string"),
+            (
+                r#"{"op":"review_pack","pack":"p","profile":"bas","tolerance":"x"}"#,
+                "invalid probe tolerance",
+            ),
+        ] {
+            assert_eq!(
+                evaluate(request).unwrap(),
+                pyjson::canonical(&Json::object([("error", Json::str(error))])),
+                "{request}"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_stops_at_a_request_line_that_is_not_utf8() {
+        let mut output = Vec::new();
+        assert_eq!(serve(&b"\xff\n"[..], &mut output), 1);
+        assert!(output.is_empty());
+    }
 }

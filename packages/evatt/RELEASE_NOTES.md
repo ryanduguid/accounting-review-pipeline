@@ -1,5 +1,8 @@
 # v1.0.0 (unreleased)
 
+- New `hook post-tool` and `hook pre-tool` mask TFNs, ABNs, ACNs and Medicare
+  numbers (labelled, or passing their check digit) in tool results and restore them in tool arguments,
+  through an owner-only, git-ignored session map ('Hook mode' in the README).
 - evatt is a standalone Rust binary, built with `cargo build --locked --release`.
   It uses local files and git only, with no installed Python and no dependency
   its network denylist names. The Python release caller has been removed; a Rust release path

@@ -1,0 +1,410 @@
+# keyed values: spacing, quoting, case, punctuation
+passwo|rd = hunter|22abc => passwo|rd = {1}
+passwo|rd =hunter|22abc => passwo|rd ={1}
+passwo|rd= hunter|22abc => passwo|rd= {1}
+PASSWO|RD=Hunter|22abc => PASSWO|RD={1}
+PassWo|rd: Hunter|22abc => PassWo|rd: {1}
+Passwo|rd : hunter|22abc => Passwo|rd : {1}
+passwo|rd="hunter|22abc" => passwo|rd="{1}"
+passwo|rd='hunter|22abc' => passwo|rd='{1}'
+"passwo|rd": "hunter|22abc" => "passwo|rd": "{1}"
+"passwo|rd":"hunter|22abc" => "passwo|rd":"{1}"
+{"client|_secre|t":"hunter|22abcD|EF"} => {"client|_secre|t":"{1}"}
+Passwo|rd: 'hunter|22abc' => Passwo|rd: '{1}'
+Passwo|rd: P@ssw0rd!2026 => Passwo|rd: {1}
+Passwo|rd=P@ssw0rd!2026; => Passwo|rd={1};
+Pwd=My$ecret#1; => Pwd={1};
+passwo|rd=Tr0ub4|dor&3xtra => passwo|rd={1}
+Passwo|rd: correct horse battery staple => Passwo|rd: {1}
+passwo|rd is hunter|22abc => passwo|rd is {1}
+pass: hunter|22abc => pass: {1}
+passph|rase: hunter|22abc => passph|rase: {1}
+api-key: abcd12|34efgh => api-key: {1}
+x-api-key: abcd12|34efgh => x-api-key: {1}
+apiKey=abcd12|34efgh => apiKey={1}
+api_key=abcd12|34efgh => api_key={1}
+API_KEY: abcd12|34efgh => API_KEY: {1}
+client-secret=abcd12|34efgh => client-secret={1}
+secret|_key=abcd12|34efgh => secret|_key={1}
+aws_se|cret_a|ccess_|key=wJalrX|UtnFEM|IKK7MD|ENGbPx|RfiCYE|XAMPLE|KEYab => aws_se|cret_a|ccess_|key={1}
+access|_key=abcd12|34efgh => access|_key={1}
+auth_t|oken=abcd12|34efgh => auth_t|oken={1}
+db_pas|sword=abcd12|34efgh => db_pas|sword={1}
+DB_PAS|SWORD=abcd12|34efgh => DB_PAS|SWORD={1}
+user:pass creds admin:hunter|22abc
+&passwo|rd=hunter|22abc&x=1 => &passwo|rd={1}&x=1
+?token=abcd12|34efgh => ?token={1}
+passwo|rd%3Dhunt|er22ab|c => passwo|rd%3D{1}
+passwo|rd:hunter|22abc => passwo|rd:{1}
+Passwo|rd:hunter|22abc => Passwo|rd:{1}
+token:abcd12|34efgh => token:{1}
+# bearer / basic (an Authorization header is replaced whole, scheme included)
+Bearer abcdef|ghijkl|mno
+Bearer "Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1" => Bearer "{1}"
+Author|izatio|n: Bas|ic dXNlcj|podW50|ZXIyMm|FiYw== => Author|izatio|n: {1}
+Author|izatio|n: Token abcd12|34efgh|5678 => Author|izatio|n: {1}
+BEARER Zq7Lm2|Xv9Rt4|Kp8Wn3 => BEARER {1}
+bearer=Zq7Lm2|Xv9Rt4|Kp8Wn3
+# url passwords
+https:/|/ledger:hunter2@db.example/x => https:/|/ledger:{1}@db.example/x
+postgr|es:/|/user:pa/ss@host/db
+postgr|es:/|/user:pa#ss@host/db
+postgr|es:/|/user:p@ss:word@host/db => postgr|es:/|/user:{1}@host/db
+https:/|/user:pass@host and https:/|/b:c@d => https:/|/user:{1}@host and https:/|/b:{2}@d
+user:hunter|22abc@db.example
+//user:hunter|22abc@db.example/x
+https:/|/example.com:8080/path?email=a@b.com
+see https:/|/example.com: email bob@example.com
+https:/|/example.com/a?x=1 then mail jo:blogs@example.com
+mongo|db+srv:/|/ledger:Hunter|22abc@cluste|r0.example.net/db => mongo|db+srv:/|/ledger:{1}@cluste|r0.example.net/db
+# unicode look-alikes and separators
+Passwo|rd： hunter|22abc
+Pаssword: hunter|22abc
+Bearer Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1 => Bearer {1}
+Zq7Lm2|Xv9Rt4|Kp8W\u{200b}n3Hs6J|d1Fb5G|c0Ya
+Zq7Lm2|Xv9Rt4|Kp8W,n3Hs6J|d1Fb5G|c0Ya
+Zq7Lm2|Xv9Rt4|Kp8W n3Hs6J|d1Fb5G|c0Ya
+# provider prefixes
+sk_liv|e_abcd|efghij|kl => {1}
+sk_tes|t_4eC3|9HqLyj|WDarjt|T1zdp7|dc => {1}
+sk-proj-abcdef|ghij12|345678|90
+sk-ant-api03-abcdef|ghij12|34
+ghp_ab|cdefgh|ijklmn|op => {1}
+ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => {1}
+(ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789) => ({1})
+key:ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => key:{1}
+token/ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => token/{1}
+AIzaSy|A12345|67890a|bcdefg|hijklm|nopqrs|tuvw => {1}
+xoxb-12345-67890
+shpat_|012345|6789ab|cdef01|234567|89abcd|ef => {1}
+whsec_|abcdef|ghijkl|mnopqr|stuvwx|yzABCD|EF
+npm_ab|cdefgh|ijklmn|opqrst|uvwxyz|ABCDEF|GHIJ
+SG.abcdef|ghijkl|mnopqr|stuv.abcdef|ghijkl|mnopqr|stuvwx|yzABCD|EFGHIJ|KLMNOP|Q
+-----BEGIN PRI|VATE KEY----- MIIEvQ|IBADAN|Bgkqhk|iG9w0B|AQEFAA|SCBKcw|ggSjAg|EAAoIB|AQC7 -----END PRI|VATE KEY----- => -----BEGIN PRI|VATE KEY----- {1} -----END PRI|VATE KEY-----
+wJalrX|UtnFEM|I/K7MDENG/bPxRfi|CYEXAM|PLEKEY => {1}
+abcdef|ghijkl|mnopqr|stuvwx|yzabcd|efghij
+ABCDEF|GHIJKL|MNOPQR|STUVWX|YZ2345|67ABCD|EFGH
+012345|678901|234567|890123|456789|012345|6789
+# hex
+9f86d0|81884c|7d659a|2feaa0|c55ad0|1
+9F86D0|81884C|7D659A|2FEAA0|C55AD0|15 => {1}
+0x9f86|d08188|4c7d65|9a2fea|a0c55a|d0159f|86d081 => {1}
+9f86d0|81884c|7d65-9a2fea|a0c55a|d015 => {1}
+9f86d0|81 884c7d|65 9a2fea|a0 c55ad0|15
+abcdef|abcdef|abcdef|abcdef|abcdef|ab
+# accounting data that should stay
+ABN 518247|53556
+ABN: 51 824 753 556
+BS|B 062-000 Acct 123456|78
+062000 123456|78
+INV-2026-000123/A
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+{8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc}
+TXN_8d|1a8f4e-1b2c-4d3e-9f40-123456|789abc
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc.
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc/1
+https:/|/go.xero.com/Accoun|tsRece|ivable/View.aspx?Invoic|eID=8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+https:/|/go.xero.com/organi|sation|login/default.aspx?shortc|ode=!abc12&redire|cturl=/Bank/ViewTr|ansact|ion.aspx?bankTr|ansact|ionID=8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+1,234,567.89
+-1234567.89
+$1,234.50
+(1,234.50)
+WPACAU|2SXXXN|202607|040000|000000|01234
+NPP 202607|04WPAC|AU2S12|345678|90ABCD|EF12
+ch_3Mq|LiJLkd|IwHu7i|x0snN0|B15
+pi_3Mt|wBwLkd|IwHu7i|x28a3t|qPa_se|cret_Y|rKJUKr|ibcBjc|G8HVhf|ZluoGH => {1}
+Token: INV-000123 => Token: {1}
+Secret: Santa gift for staff => Secret: {1}
+Gift token: 150.00 voucher => Gift token: {1}
+Parking token: 2026-07-04 => Parking token: {1}
+Refres|h_toke|n: 12345 => Refres|h_toke|n: {1}
+sig=1234 => sig={1}
+Passwo|rd reset: comple|ted by client
+2026-07-04T10:15:30.123456+10:00
+Payment-refere|nce-2026-07-04-Invoice-INV000|1234-Lumbri|dge
+PO1234|567890|123456|789012|345678|9012
+AU1234|567890|123456|789012|345678|9012
+1A2B3C|4D5E6F|7A8B9C|0D1E2F|3A4B5C|6D => {1}
+Lot2Un|it14Ki|ngGeor|geSqua|reBris|baneQL|D4000 => {1}
+QLD400|0NSW20|00VIC3|000SA5|000WA6|000TAS|7000 => {1}
+Emp001-Jul26-Wk1-Ord38h-OT2h-Allow15-Super1|2pc
+jane.citizen+invoic|es2026@example-accoun|ting.com.au
+C:/Users/Client/Docume|nts/Exports/FY2026-27/July/TrialB|alance|_v2_FI|NAL.csv
+Macqua|rie-CMA-182512-000123|456-Stmt-31Jul2|026-Pg3of7
+# provider prefix not at word start, realistic entropy
+GITLAB=glpat-Xy7Kp2|LmQ9Rt|4Vw8Zb|3N => GITLAB={1}
+auth=xoxb-123456|78901-abcdef|ghijkl => auth={1}
+https:/|/hooks.example/servic|es/ghp_Ab1
+x/sk_liv|e_4eC3|9HqLyj|WDarj => x/{1}
+# keyed, CSV-decoded JSON pasted in a memo
+{"access|_token": "ya29.a0AfH6|SMBx", "expire|s_in": 3599} => {"access|_token": "{1}", "expire|s_in": 3599}
+token = "abcd12|34efgh" => token = "{1}"
+api_key: "abcd12|34efgh" => api_key: "{1}"
+Passwo|rd:hunter|22abc!x => Passwo|rd:{1}
+secret=abc
+Passwo|rd: abc
+client|_secre|t=abcd,next => client|_secre|t={1}
+ACCESS|_TOKEN=abcd12|34 => ACCESS|_TOKEN={1}
+X-Amz-Signat|ure=abcd12|34abcd|1234 => X-Amz-Signat|ure={1}
+Signat|ure=abcd12|34abcd|1234 => Signat|ure={1}
+Accoun|tKey=abcd12|34abcd==;Endpoi|ntSuff|ix=core.windows.net => Accoun|tKey={1};Endpoi|ntSuff|ix=core.windows.net
+Shared|Access|Signat|ure=sv%3D2026%26sig%3Dabcd|1234ab|cd => Shared|Access|Signat|ure={1}%26sig%3D{2}
+passwo|rd%3Ahunt|er22ab|c => passwo|rd%3A{1}
+# trailing dot handling
+Passwo|rd: hunter|22. => Passwo|rd: {1}.
+Bearer Zq7Lm2|Xv9Rt4|Kp8W.... => Bearer {1}....
+9f86d0|81884c|7d659a|2feaa0|c55ad0|15.pdf => {1}.pdf
+# amounts and codes near keys
+Token: 1,250.00 => Token: {1}
+Secret: 4-1200 => Secret: {1}
+token: AUD
+PWD: 2026-27 => PWD: {1}
+sig: J.Smith => sig: {1}
+# long accounting refs
+Stmt-2026-07-Acct-182512-Page-3-of-7
+INV000|1234-INV000|1235-INV000|1236-CR02
+Rent-Jul26-Unit4B-12King|St-Lot22-SP1234|56
+BPAY-Biller-123456-CRN-123456|789012|345678|9
+DEFT-Ref-400012|345678|9-Jul2026-Qtr1-BAS
+SuperS|tream-PRN-202607|041234|56789-USI-ABC000|1AU
+ABC000|1AU-STA010|0AU-HOS000|1AU-AMP000|1AU
+# added with the fixes: compound and camel-case keys, value ends, pieces, GUIDs and paths
+client|Secret=abcd12|34efgh => client|Secret={1}
+dbPass|word: hunter|22abc => dbPass|word: {1}
+Refres|hToken=abcd12|34efgh => Refres|hToken={1}
+x_pwd=abcd12|34 => x_pwd={1}
+passwd=hunter|22abc => passwd={1}
+Shared|Access|Key=abcd12|34abcd== => Shared|Access|Key={1}
+privat|e_key: "abcd12|34efgh" => privat|e_key: "{1}"
+PASSWO|RD:  "  spaced value  " => PASSWO|RD:  "{1}"
+passwo|rd = 'Tr0ub4|dor&3xtra' traili|ng => passwo|rd = '{1}' traili|ng
+passwo|rd=hunter|22abc host=db.example dbname=ledger => passwo|rd={1} host=db.example dbname=ledger
+host=db passwo|rd=hunter|22abc dbname=ledger => host=db passwo|rd={1} dbname=ledger
+Passwo|rd: hunter|22abc, Userna|me: ledger => Passwo|rd: {1}, Userna|me: ledger
+user=ledger;passwo|rd=hunter|22abc;Server=db => user=ledger;passwo|rd={1};Server=db
+Passwo|rd: correct horse: battery => Passwo|rd: {1}
+Passwo|rd=Hunter|22abc&Passwo|rd=Hunter|22abc => Passwo|rd={1}&Passwo|rd={1}
+token=abcd12|34efgh&token=efgh12|34abcd => token={1}&token={2}
+passwo|rd=""
+passwo|rd=
+token: "ab"
+Secret Santa gift
+Token count 12
+Signat|ure: J.Smith 2026-07-04 => Signat|ure: {1}
+Accoun|tsRece|ivable/Invoic|eID=9f86d0|81884c|7d659a|2feaa0|c55ad0|15 => Accoun|tsRece|ivable/Invoic|eID={1}
+auth=eyJhbG|ciOiJI|UzI1Ni|J9.eyJzdW|IiOiJ4|In0.c2ln => auth={1}
+https:/|/files.example/a/AKIAQ7|XRDW3M|FB2LZK|5T/b => https:/|/files.example/a/{1}/b
+note=ghp_ab|cdefgh|ijklmn|opqrst|uvwxyz|012345|6789 => note={1}
+9f86d0|81884c|7d659a|2feaa0|c55ad0|15/receipt.pdf => {1}/receipt.pdf
+8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc-9f86d0|81
+e-8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+9f86d0|81884c|7d659a|2feaa0|c55ad0|15-8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc => {1}
+/home/ledger/Docume|nts/Reports/Monthly/July20|26
+Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1|Fb5Gc0|Ya+/Rk9vT2|mQ8xLp|4ZsW7n|Bc== => {1}
+Rk9vT2|mQ8xLp|4/ZsW7nB|c1YdF6|hJg3uK|e0aPq5|oVi8Xt|N2r => {1}
+Bearer 'Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1' => Bearer '{1}'
+Paid INV-2041 by EFT; ref 2026-07-04, Lumbri|dge
+2026-27 BAS lodged; GST 1,234.50; PAYG 2,000.00
+Passwo|rd:\nhunte|r22abc => Passwo|rd:\n{1}
+Bearer\nZq7Lm|2Xv9Rt|4Kp8Wn|3Hs6Jd|1 => Bearer\n{1}
+Zq7Lm2|Xv9Rt4|Kp8W\nn3Hs6|Jd1Fb5|Gc0Ya
+Passwo|rd:\thunte|r22abc => Passwo|rd:\t{1}
+# round 3: key names by their meaning-bearing word, anywhere in the name
+PGPASS|WORD=hunter|22abc => PGPASS|WORD={1}
+DBPass|word=Tr0ub4|dor99x => DBPass|word={1}
+SMTPPa|ssword=Zebra7|7quokka => SMTPPa|ssword={1}
+DBPASS|WORD=hunter|22abc => DBPASS|WORD={1}
+dbpass|word=hunter|22abc => dbpass|word={1}
+userpa|ssword: hunter|22abc => userpa|ssword: {1}
+APITok|en=abcd12|34efgh => APITok|en={1}
+APISec|ret=abcd12|34efgh => APISec|ret={1}
+authto|ken: abcd12|34efgh => authto|ken: {1}
+access|token=abcd12|34efgh => access|token={1}
+client|secret=abcd12|34efgh => client|secret={1}
+secret|Access|Key=wJalrX|UtnFEM|I/K7MDENG/bPxRfi|CYEXAM|PLEKEY => secret|Access|Key={1}
+Secret|Access|Key=wJalrX|UtnFEM|I/K7MDENG/bPxRfi|CYEXAM|PLEKEY => Secret|Access|Key={1}
+awsSec|retKey=abcd12|34efgh => awsSec|retKey={1}
+AWSSEC|RETKEY=abcd12|34efgh => AWSSEC|RETKEY={1}
+client|Privat|eKey=abcd12|34efgh => client|Privat|eKey={1}
+creden|tials=abcd12|34efgh => creden|tials={1}
+client_creden|tial: abcd12|34efgh => client_creden|tial: {1}
+Auth: abcd12|34efgh => Auth: {1}
+auth_code=123456 => auth_code={1}
+x-auth-tok|en: abcd12|34efgh => x-auth-tok|en: {1}
+Sessio|nToken=abcd12|34efgh => Sessio|nToken={1}
+passwo|rds=hunter|22abc => passwo|rds={1}
+secrets: hunter|22abc => secrets: {1}
+API-KEY=abcd12|34efgh => API-KEY={1}
+secret_question_answer=fluffy|kitten => secret_question_answer={1}
+oauth=abcd12|34efgh => oauth={1}
+Ocp-Apim-Subscription-Key: abcd12|34efgh
+# round 3: Authorization headers with any scheme
+Author|izatio|n: Bearer short1|2 => Author|izatio|n: {1}
+Proxy-|Author|izatio|n: Basic dXNlcj|podW50|ZXIyMm|FiYw== => Proxy-|Author|izatio|n: {1}
+author|ization=Basic dXNlcj|podW50|ZXIyMm|FiYw== => author|ization={1}
+"Author|izatio|n": "Basic dXNlcj|podW50|ZXIyMm|FiYw==" => "Author|izatio|n": "{1}"
+Author|izatio|n: Digest userna|me="ledger", respon|se="6629fa|e49393|a05397|450978|507c4e|f1" => Author|izatio|n: {1}, respon|se="{2}"
+Author|izatio|n:Basic dXNlcj|podW50|ZXIyMm|FiYw== => Author|izatio|n:{1}
+Author|izatio|n: Basic dXNlcj|podW50|ZXIyMm|FiYw==\r\nHost: api.example => Author|izatio|n: {1}\r\nHost: api.example
+# round 3: percent-encoded and double-encoded separators and names
+%26pas|sword%3Dhunter|22abc => %26pas|sword%3D{1}
+passwo|rd%253Dhunter|22abc => passwo|rd%253D{1}
+passwo|rd%25253Dhunter|22abc => passwo|rd%25253D{1}
+?q=1%26tok|en%3Dabcd12|34efgh%26x%3D1 => ?q=1%26tok|en%3D{1}%26x%3D1
+%70assword=hunter|22abc => %70assword={1}
+pass%77ord%3Ahunter|22abc => pass%77ord%3A{1}
+redirect=%2Flogin%3Fuser%3Dledger%26password%3Dhunter|22abc => redirect=%2Flogin%3Fuser%3Dledger%26password%3D{1}
+https:/|/example.com.au/invoices/2026/july%20rent%20statement
+# round 3: connection strings
+Server=db.example;Database=ledger;User Id=sa;Passwo|rd=Hunt|er22abc;Encrypt=true => Server=db.example;Database=ledger;User Id=sa;Passwo|rd={1};Encrypt=true
+Host=db;Username=ledger;Pwd=Hunt|er22;Port=5432 => Host=db;Username=ledger;Pwd={1};Port=5432
+DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=abcd12|34abcd==;EndpointSuffix=core.windows.net => DefaultEndpointsProtocol=https;AccountName=acct;AccountKey={1};EndpointSuffix=core.windows.net
+Endpoint=sb://ns.example/;SharedAccessKeyName=Root;SharedAccessKey=abcd12|34abcd= => Endpoint=sb://ns.example/;SharedAccessKeyName=Root;SharedAccessKey={1}
+Data Source=db;Initial Catalog=ledger;Integrated Security=True
+mysql:/|/root:hunter|22abc@localhost:3306/ledger => mysql:/|/root:{1}@localhost:3306/ledger
+redis:/|/:hunter|22abc@cache:6379 => redis:/|/:{1}@cache:6379
+ftp:/|/upload:pass|word123@ftp.example/in => ftp:/|/upload:{1}@ftp.example/in
+https:/|/admin:S3cr|etPass@host.example/path => https:/|/admin:{1}@host.example/path
+https:/|/ledger@host.example/path
+# round 3: cloud signature parameters
+https:/|/b.example/f.pdf?X-Amz-Credential=AKIAQ7|XRDW3M|FB2LZK|5T%2F20261129%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Signature=9f86d0|81884c|7d659a|2feaa0|c55ad0|15 => https:/|/b.example/f.pdf?X-Amz-Credential={1}&X-Amz-Signature={2}
+?sv=2026-01-01&ss=b&sig=Zq7Lm|2Xv9Rt%2BKp8|Wn3Hs6%3D => ?sv=2026-01-01&ss=b&sig={1}
+GoogleAccessId=svc@proj.example&Expires=1&Signature=abc%2Fdef|ghij12|34 => GoogleAccessId=svc@proj.example&Expires=1&Signature={1}
+X-Goog-Signature=9f86d0|81884c|7d659a|2feaa0|c55ad0|15&x=1 => X-Goog-Signature={1}&x=1
+&se=2026-12-01&sp=r&sig=abcd12|34abcd => &se=2026-12-01&sp=r&sig={1}
+# round 3: JWTs
+eyJhbG|ciOiJS|UzI1Ni|IsInR5|cCI6Ik|pXVCJ9.eyJzdW|IiOiIx|MjM0NT|Y3ODkw|In0.dozjgN|ryP4J3|jVmNHl|0w5N_X|gL0n3I|9PlFUP|0THsR8U => {1}
+id_tok|en=eyJhbG|ciOiJS|UzI1Ni|J9.eyJzdW|IiOiIx|In0.c2ln => id_tok|en={1}
+{"jwt": "eyJhbG|ciOiJS|UzI1Ni|IsInR5|cCI6Ik|pXVCJ9.eyJzdW|IiOiIx|MjM0NT|Y3ODkw|In0.dozjgN|ryP4J3|jVmNHl|0w5N_X"} => {"jwt": "{1}"}
+# round 3: PEM private keys across lines
+-----BEGIN PRI|VATE KEY-----\nMIIEow|IBAAKC|AQEA0Z|3VS5JJ|cds3xf|n/ygWe|p4PAtG|oSo\nhnaH|Ab\n-----END PRI|VATE KEY----- => -----BEGIN PRI|VATE KEY-----\n{1}\n-----END PRI|VATE KEY-----
+-----BEGIN RSA PRI|VATE KEY-----\r\nMIIEow|IBAAKC\r\nab12\r\n-----END RSA PRI|VATE KEY-----\r\nnext => -----BEGIN RSA PRI|VATE KEY-----\r\n{1}\r\n-----END RSA PRI|VATE KEY-----\r\nnext
+-----BEGIN OPENSSH PRI|VATE KEY-----\nb3Blbn|NzaC1r\nshort => -----BEGIN OPENSSH PRI|VATE KEY-----\n{1}
+-----BEGIN CERT|IFICATE-----\nMIIBsz|CCAVmg\n-----END CERT|IFICATE-----
+-----BEGIN PRI|VATE KEY-----\n\n-----END PRI|VATE KEY-----
+-----BEGIN
+# round 3: marker text already in the input is quoted, never a marker
+[REDACTED credential 1] => [quoted REDACTED credential 1]
+See [REDACTED credential 2] and token=abcd12|34efgh => See [quoted REDACTED credential 2] and token={1}
+# round 3: GUIDs alone are kept; a long token joined to one is not
+Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1|Fb5Gc0|Ya_8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc => {1}
+Zq7Lm2|Xv9Rt4|Kp8Wn3|Hs6Jd1|Fb5Gc0|Ya-8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc => {1}
+Invoic|e_8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc_v2
+# round 3: no-break space and white space around separators
+Passwo|rd\u{a0}: hunter|22abc => Passwo|rd\u{a0}: {1}
+Passwo|rd:\u{a0}hunter|22abc => Passwo|rd:\u{a0}{1}
+# round 3: prose and accounting text kept
+Token deposits held 1,250.00
+Token deposits: 1,250.00
+Authorised by: J Smith
+Authorised_by: J Smith
+Auth code 123456
+Passwords reset for 3 users: done
+Secretary: Jane Citizen
+Tokenisation fee: 12.00
+Signature on file: yes
+Signatory: J Smith
+Design: new logo
+Consignment: 12 pallets
+Authority: ATO
+Author: J Smith
+Keys: 4 sets
+C:\Users\Client\Documents\Exports\FY2026-27\July\TB.csv
+\\fileserver\finance\2026\July\bank.csv
+INV-2026-000123
+Contact ID 8d1a8f|4e-1b2c-4d3e-9f40-123456|789abc
+# round 3: prose after a key name is replaced by design
+password: changed on request by the client => password: {1}
+Secret: Santa gift for staff party => Secret: {1}
+# round 3: forms not recognised (README)
+--password hunter|22abc => --password {1}
+<password>hunter|22abc</password>
+Bearer short1|234
+https:/|/user:pa/ss@host/db
+# round 4: names a person types, with or without `=` or `:`
+Westpac login - PW: Wombat77|plum => Westpac login - PW: {1}
+Passwo|rd is Wombat77|plum => Passwo|rd is {1}
+passwo|rd was Hunter|22abc until June => passwo|rd was {1} until June
+PASSWO|RD=Hunter|22abc => PASSWO|RD={1}
+Passwo|rds: Wombat77|plum, Numbat55|fig => Passwo|rds: {1}
+pw Wombat77|plum => pw {1}
+PIN 48|21 => PIN {1}
+PIN is 48|21 => PIN is {1}
+card pin: 48|21 => card pin: {1}
+Passco|de 9041|7733 => Passco|de {1}
+MYOB passco|de - 9041|7733 => MYOB passco|de - {1}
+API Key = Qk4vTz81|mBx2 => API Key = {1}
+Xero api key:Qk4vTz81|mBx2 => Xero api key:{1}
+(PW: Wombat77|plum) => (PW: {1})
+[passwo|rd=Hunter|22abc] => [passwo|rd={1}]
+"passwo|rd": "Hunter|22abc" => "passwo|rd": "{1}"
+login 'admin' passwo|rd 'Hunter|22abc' => login 'admin' passwo|rd '{1}'
+Passwo|rd:\nWombat77|plum => Passwo|rd:\n{1}
+user admin / pass Numbat55|fig => user admin / pass {1}
+Token: abcd12|34efgh => Token: {1}
+bank feed token is Zq7Lm2|Xv => bank feed token is {1}
+Pass word: Hunter|22abc => Pass word: {1}
+Pin: 12|34 (temp) => Pin: {1}
+{passwo|rd: Hunter|22abc} => {passwo|rd: {1}}
+auth token=abcd12|34efgh => auth token={1}
+passwo|rd — Hunter|22abc => passwo|rd — {1}
+API key: Qk4vTz81|mBx2 => API key: {1}
+Secret key: Dingo88|lime => Secret key: {1}
+Access key: Dingo88|lime => Access key: {1}
+Private key: Dingo88|lime => Private key: {1}
+Api Key = Dingo88|lime => Api Key = {1}
+Xero API key: Qk4vTz81|mBx2 => Xero API key: {1}
+PW: Wombat77|plum => PW: {1}
+passco|de: 9041|7733 => passco|de: {1}
+PIN: 48|21 => PIN: {1}
+pass: Numbat55|fig => pass: {1}
+https://ledger:hunter|22abc@db.example/x => https://ledger:{1}@db.example/x
+# round 4: replaced by design after `pass` or a name and a space
+Boarding pass: QF401 => Boarding pass: {1}
+EFTPOS auth A12B34 => EFTPOS auth {1}
+# round 4: stated limits (README 'Not recognised')
+Pin No: 48|21
+Secret Key (Stripe): Qk4vTz81|mBx2
+Passwo|rd\nWombat77|plum
+pass: 48|21
+Passwo|rdWombat77|plum
+password is hunter
+PW is 9041|7733
+# round 4: prose and accounting text kept
+Pass: through to tenant
+Password is reset monthly
+Password reset fees: 1200.00
+PIN pad: 1200.00
+Bypass: 4821abcd
+Spin class: 4821
+Chopin Abc123 recital
+Token deposits held 2026
+Auth code: 123456
+Pre-auth hold: 250.00
+# round 5: a header's token on the next line, continued values, escapes, Unicode spaces and dashes
+Authorization: Bearer\nZq7Lm2|Xv9Rt4|Kp8Wn3 => Authorization: Bearer\n{1}
+authorization: basic \r\nZGVtbzpk|ZW1v => authorization: basic \r\n{1}
+Authorization: Bearer => Authorization: {1}
+Authorization: Approved\nNext line kept => Authorization: {1}\nNext line kept
+passwo|rd=\nHunter|22abc => passwo|rd=\n{1}
+passwo|rd: \ \nHunter|22abc => passwo|rd: \ \n{1}
+passwo|rd: >-\n  Hunter|22abc => passwo|rd: >-\n  {1}
+passwo|rd: >\nHunter|22abc => passwo|rd: >\n{1}
+passwo|rd: > Hunter|22abc => passwo|rd: {1}
+{\"passwo|rd\": \"Hunter|22abc\", \"user\": \"admin\"} => {\"passwo|rd\": \"{1}\", \"user\": \"admin\"}
+{\'passwo|rd\':\'Hunter|22abc\'} => {\'passwo|rd\':\'{1}\'}
+https:\/\/ledger:hunter|22abc@db.example\/x => https:\/\/ledger:{1}@db.example\/x
+Passwo|rd\u{2009}: Hunter|22abc => Passwo|rd\u{2009}: {1}
+Passwo|rd\u{202f}= Hunter|22abc => Passwo|rd\u{202f}= {1}
+Passwo|rd\u{3000}:\u{3000}Hunter|22abc => Passwo|rd\u{3000}:\u{3000}{1}
+PIN\u{3000}is\u{3000}48|21 => PIN\u{3000}is\u{3000}{1}
+PIN\u{2009}48|21 => PIN\u{2009}{1}
+PIN \u{2010} 48|21 => PIN \u{2010} {1}
+PIN \u{2212} 48|21 => PIN \u{2212} {1}
+PIN \u{2015} 48|21 => PIN \u{2015} {1}
+passwo|rd \u{ff0d} Hunter|22abc => passwo|rd \u{ff0d} {1}
+# round 5: stated limits and identifiers kept
+https%3A|%2F%2Fuser%3Ahunter|22abc%40host
+TFN 123 45|6 782
+Payee TFN: 1234|56782
+PIN\u{2028}48|21

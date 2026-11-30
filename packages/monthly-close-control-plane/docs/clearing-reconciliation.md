@@ -124,6 +124,19 @@ ledger balance. Opening ledger balance plus current movements must equal the
 closing ledger balance. Debit balances are positive; credit balances are negative.
 There is no rounding tolerance and no balancing plug.
 
+A nonzero difference that is a multiple of 9 cents, such as `18.00` when a
+balance of 120 was keyed as 102, gets a hint in `review.html` and in a
+`hints` key in `reconciliation.json`, which appears only when there is one:
+swapping 2 digits of an amount leaves such a difference, so a transposition
+is one possible cause. It is a lead to check, not a conclusion; any other
+error can leave the same difference.
+
+[`examples/clearing-processor.csv`](../examples/clearing-processor.csv) is a
+payment-processor clearing account: 2 card sales, the processor's fee and the
+payout to the bank that settle them under one reference, and a sale on the
+last day whose payout lands next month. Accepting the payout group leaves
+that sale as the period's timing difference, and REVIEW.
+
 Any difference gives BLOCKED and suppresses carry-forward. Agreement with remaining
 items gives REVIEW; agreement with no remaining items gives PASS. Exit codes are
 0 for PASS, 2 for REVIEW or BLOCKED, and 1 for malformed input or an output error.
