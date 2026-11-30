@@ -740,7 +740,6 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
         })
 }
 
-#[expect(clippy::too_many_lines, reason = "validates every self-review field")]
 /// What the gate reads from xero-trial-balance-export's manifest: the SHA-256 of the
 /// CSV it describes, and the organisation's currency and GST basis, which a manifest
 /// written before the exporter read them lacks.
@@ -780,6 +779,7 @@ pub fn load_tb_manifest(snapshot: &SourceSnapshot) -> Result<TbManifest> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "validates every self-review field")]
 pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<SelfReview> {
     let path = pypath::text(&snapshot.path);
     let value = json(snapshot, false)?;

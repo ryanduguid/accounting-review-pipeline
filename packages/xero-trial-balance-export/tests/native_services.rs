@@ -257,10 +257,8 @@ fn service_reply(request: Request, cache: &Path, refresh: bool, cash: bool) -> S
 /// A fabricated Organisation reply whose names, numbers and address must not leave it.
 const ORGANISATION: &str = r#"{"Organisations":[{"Name":"Fabricated Display Name","LegalName":"Fabricated Legal Name Pty Ltd","TaxNumber":"00 000 000 000","RegistrationNumber":"000 000 000","BaseCurrency":"AUD","CountryCode":"AU","SalesTaxBasis":"INVOICE","SalesTaxPeriod":"QUARTERLY1","Addresses":[{"AddressLine1":"1 Fabricated Street"}]}]}"#;
 
-fn assert_published(path: &Path, cash: bool) {
-    let bytes = fs::read(path).unwrap();
-    assert_eq!(bytes, EXPECTED_CSV.as_bytes());
-    let text = fs::read_to_string(publication::manifest_path(path)).unwrap();
+/// The fabricated names, numbers, address and period must not leave the reply.
+fn assert_private(text: &str) {
     for private in [
         "Fabricated Display",
         "Legal Name",
@@ -270,6 +268,13 @@ fn assert_published(path: &Path, cash: bool) {
     ] {
         assert!(!text.contains(private), "{private}");
     }
+}
+
+fn assert_published(path: &Path, cash: bool) {
+    let bytes = fs::read(path).unwrap();
+    assert_eq!(bytes, EXPECTED_CSV.as_bytes());
+    let text = fs::read_to_string(publication::manifest_path(path)).unwrap();
+    assert_private(&text);
     let manifest = pyjson::loads(&text).unwrap();
     assert_eq!(
         pyjson::canonical(manifest.at("organisation")),
@@ -362,14 +367,7 @@ fn native_export(refresh: bool, cash: bool) {
     assert!(stdout.contains("Balance check OK: movement debits = credits = 1.00; YTD = 1.00"));
     assert!(stdout.contains("Wrote manifest "));
     assert_published(&path, cash);
-    for private in [
-        "Fabricated Display",
-        "Legal Name",
-        "00 000",
-        "Fabricated Street",
-    ] {
-        assert!(!stdout.contains(private), "{private}");
-    }
+    assert_private(&stdout);
     if refresh {
         assert_ne!(fs::read(&cache).unwrap(), before);
         assert!(
