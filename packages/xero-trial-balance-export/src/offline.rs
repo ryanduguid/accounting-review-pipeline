@@ -425,5 +425,13 @@ mod tests {
                 stderr: "the fabricated sample has malformed CSV\n".into(),
             }
         );
+        // The header row is held to the same limit, and that fails before any data row.
+        assert_eq!(
+            summary(&"a".repeat(131_073))
+                .err()
+                .expect("the oversized header field must be refused")
+                .stderr,
+            "the fabricated sample has malformed CSV\n"
+        );
     }
 }

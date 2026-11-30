@@ -312,6 +312,15 @@ pub fn run() {
 mod regression {
     use super::*;
 
+    #[test]
+    fn a_non_decimal_amount_is_refused() {
+        let values = Json::Array(vec![Json::str("not a decimal"); 4]);
+        assert_eq!(
+            amounts(&values).err().unwrap().stderr.trim_end(),
+            "invalid internal decimal"
+        );
+    }
+
     fn compare_captured_cases(captured: &Json) -> std::result::Result<(), String> {
         let Some(Json::Array(cases)) = captured.get("cases") else {
             return Err("case array".to_owned());
