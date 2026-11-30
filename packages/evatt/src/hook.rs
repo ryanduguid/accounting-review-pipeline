@@ -5,6 +5,15 @@
 //! Reversible identifier placeholders at the agent tool seam:
 //! - `post-tool` masks identifiers into an owner-only session map;
 //! - `pre-tool` restores placeholders in tool arguments and refuses unmapped ones.
+//!
+//! A found span is cut only around a `HOOK_` placeholder already in the text, so
+//! every other digit it covers ends inside a placeholder. `redact`'s own
+//! placeholders (`TFN_01`) get no exception: their digits are read like any
+//! others, so an identifier starting in them is masked from its first digit
+//! (`TFN_12 345 678 2024` masks from its `1`). They stay in clear when the reader
+//! joins them to no other digits (the letters and `_` before them never join),
+//! and a placeholder beside an unrelated number can be masked with it
+//! (`TFN_01 123456782`).
 use crate::{
     files, oserror,
     patterns::{self, Result},
@@ -305,13 +314,7 @@ pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
         found.push((a.digit_start, a.end, kind));
     }
     let mut found = outside(text, found, &held);
-    let (read, checked) = reader::identifiers(text, &held)?;
-    found.extend(read);
-    let ordinals = redact_placeholders(text)?;
-    let mut found: Vec<_> = found
-        .into_iter()
-        .map(|span| after_redact_placeholder(text, span, &ordinals, &checked))
-        .collect();
+    found.extend(reader::identifiers(text, &held)?);
     found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
     let mut merged: Vec<(usize, usize, &str)> = Vec::new();
     for span in found {
@@ -380,50 +383,6 @@ fn outside<'k>(
         }
     }
     kept
-}
-
-/// The byte ranges of `redact`'s own placeholders (`TFN_01`) in `text`, sorted:
-/// those with an ordinal of 2 or 3 digits, as `redact` numbers its first 999.
-fn redact_placeholders(text: &str) -> Result<Vec<(usize, usize)>> {
-    let mut found = Vec::new();
-    for item in patterns::pattern("PLACEHOLDER").find_iter(text) {
-        let m = item.map_err(patterns::runtime)?;
-        if m.as_str()
-            .rsplit_once('_')
-            .is_some_and(|(_, ordinal)| ordinal.len() <= 3)
-        {
-            found.push((m.start(), m.end()));
-        }
-    }
-    Ok(found)
-}
-
-/// One found span, before the merge, with a `redact` placeholder it starts inside
-/// left whole: the span then starts after the placeholder, its kind left to the
-/// merge, when 8 or more digits follow it and no identifier the reader checked
-/// (`checked`, sorted starts) starts in it. Such an identifier keeps its first
-/// digits masked, whatever follows it.
-fn after_redact_placeholder<'k>(
-    text: &str,
-    (start, end, kind): (usize, usize, &'k str),
-    ordinals: &[(usize, usize)],
-    checked: &[usize],
-) -> (usize, usize, &'k str) {
-    let Some(&(s, e)) = ordinals.get(ordinals.partition_point(|&(_, e)| e <= start)) else {
-        return (start, end, kind);
-    };
-    let rest = &text[e.min(end)..end];
-    let identifier = checked
-        .get(checked.partition_point(|&at| at < s))
-        .is_some_and(|&at| at < e);
-    if s >= start || identifier || patterns::digits(rest).chars().count() < 8 {
-        return (start, end, kind);
-    }
-    let first = rest
-        .char_indices()
-        .find(|&(_, c)| pytext::is_digit(c as u32))
-        .map_or(0, |(at, _)| at);
-    (e + first, end, "")
 }
 
 #[derive(Debug, PartialEq, Eq)]

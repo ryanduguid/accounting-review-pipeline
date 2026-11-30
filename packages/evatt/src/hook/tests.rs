@@ -128,14 +128,22 @@ fn redact_placeholders_pass_through_and_are_never_restored() {
         restore_tool_arguments(&tag("TFN_01 and HOOK_TFN_01"), &map).unwrap(),
         RestoreOutcome::Restored("TFN_01 and 123456782".into())
     );
-    // Round 5 N5: beside a number, too, unless its digits complete an identifier
-    // or the number is too short to stand alone.
+    // No exception: digits the reader joins to the placeholder's go into one
+    // placeholder with them; joined to none, the placeholder is left whole.
     for (input, want) in [
-        ("TFN_01 123456782", "TFN_01 HOOK_TFN_01"),
-        ("TFN_01 12345678 x", "TFN_01 HOOK_NUMBER_01 x"),
+        ("TFN_01 123456782", "TFN_HOOK_NUMBER_01"),
+        ("TFN_01 12345678 x", "TFN_HOOK_NUMBER_01 x"),
         ("ABN_51 824 753 556", "ABN_HOOK_ABN_01"),
         ("TFN_12 345 678", "TFN_HOOK_NUMBER_01"),
+        ("TFN_12 345 678 2024", "TFN_HOOK_NUMBER_01"),
         ("TFN_123456782", "TFN_HOOK_TFN_01"),
+        ("TFN_01 TFN_02 123456782", "TFN_01 TFN_HOOK_NUMBER_01"),
+        ("TFN_01", "TFN_01"),
+        ("TFN_01 TFN_02", "TFN_01 TFN_02"),
+        ("TFN 123456782 TFN_01", "TFN HOOK_TFN_01 TFN_01"),
+        // A letter, or 2 separators, ends the reader's run.
+        ("TFN_01 x 123456782", "TFN_01 x HOOK_TFN_01"),
+        ("TFN_01, 123456782", "TFN_01, HOOK_TFN_01"),
     ] {
         let mut map = test_map();
         let masked = mask_tool_result(input, &mut map).unwrap();
@@ -145,14 +153,64 @@ fn redact_placeholders_pass_through_and_are_never_restored() {
             RestoreOutcome::Restored(input.into())
         );
     }
+    let held = "TFN_01 HOOK_0000000B_TFN_01";
+    assert_eq!(mask_tool_result(held, &mut test_map()).unwrap(), held);
+}
+
+/// Masks each input on a fresh map: its identifier must lie inside one placeholder
+/// and the text restore exactly, unless it holds another map's placeholder.
+fn assert_identifiers_masked(rows: &[(&str, &str)]) {
+    for &(input, identifier) in rows {
+        let mut map = test_map();
+        let masked = mask_tool_result(input, &mut map).unwrap();
+        let at = input.find(identifier).unwrap();
+        assert!(
+            inside(&covered(input, &masked, &map), (at, at + identifier.len())),
+            "{input:?} -> {masked:?}"
+        );
+        let restored = restore_tool_arguments(&masked, &map).unwrap();
+        if !input.contains("HOOK_") {
+            assert_eq!(restored, RestoreOutcome::Restored(input.into()), "{input:?}");
+        }
+    }
+}
+
+/// Round 7 M1: a checked identifier that starts in a `redact` placeholder's digits
+/// keeps its first digit masked in a grouping the table does not list, and when the
+/// reader's group runs past the placeholder through a zero-width character, soft
+/// hyphen, reference or escape.
+#[test]
+fn an_identifier_in_any_grouping_starting_in_a_redact_placeholder_is_masked() {
+    assert_identifiers_masked(&[
+        ("ABN_51 824753556 001", "51 824753556"),
+        ("ABN_51 8247 53556 2024.pdf", "51 8247 53556"),
+        ("ABN_51-824753556-001", "51-824753556"),
+        ("ENTITY_51 824753556 001 ABN", "51 824753556"),
+        ("TFN_12 3456 782 2024", "12 3456 782"),
+        ("TFN_123 456782 2024", "123 456782"),
+        ("TFN_123 456782 30/06/2026", "123 456782"),
+        ("TFN_12-3456-782-2024.pdf", "12-3456-782"),
+        ("client TFN PERSON_123 456782 2024", "123 456782"),
+        ("PERSON_123 456782 2024 (TFN)", "123 456782"),
+        ("ACN_004 085616 2024", "004 085616"),
+        ("MEDICARE_21 2345 6701 2024", "21 2345 6701"),
+        ("MEDICARE_212 3456701 1", "212 3456701"),
+        ("TFN_12\u{200b}3456782000", "12\u{200b}3456782"),
+        ("TFN_12\u{ad}3456782\u{ad}2024", "12\u{ad}3456782"),
+        ("TFN_12&#51;456782000", "12&#51;456782"),
+        ("TFN_12\x5cu0033456782000", "12\x5cu0033456782"),
+        ("TFN_123456782000", "123456782"),
+        ("ABN_51\u{200b}824753556001", "51\u{200b}824753556"),
+        ("PERSON_12\u{200b}3456782000", "12\u{200b}3456782"),
+    ]);
 }
 
 /// Round 6 M1: a checked identifier that starts in a `redact` placeholder's digits
 /// keeps its first digit masked, whatever digits, decimals, dates or file names
-/// follow it; the placeholder is left whole only when no identifier starts in it.
+/// follow it.
 #[test]
 fn an_identifier_starting_in_a_redact_placeholder_is_masked_whatever_follows() {
-    for (input, identifier) in [
+    assert_identifiers_masked(&[
         ("TFN_123 456 782.50", "123 456 782"),
         ("TFN_123 456 782 2024.pdf", "123 456 782"),
         ("TFN_123-456-782-2024.pdf", "123-456-782"),
@@ -176,24 +234,12 @@ fn an_identifier_starting_in_a_redact_placeholder_is_masked_whatever_follows() {
         ("TFN_12&#51; 456 782.50", "12&#51; 456 782"),
         ("TFN_12\u{200b}3 456 782.50", "12\u{200b}3 456 782"),
         ("TFN_123\n456 782 2024", "123\n456 782"),
-    ] {
-        let mut map = test_map();
-        let masked = mask_tool_result(input, &mut map).unwrap();
-        let at = input.find(identifier).unwrap();
-        assert!(
-            inside(&covered(input, &masked, &map), (at, at + identifier.len())),
-            "{input:?} -> {masked:?}"
-        );
-        let restored = restore_tool_arguments(&masked, &map).unwrap();
-        // The one held placeholder is another map's, so restoring it is refused.
-        if !input.contains("HOOK_") {
-            assert_eq!(restored, RestoreOutcome::Restored(input.into()), "{input:?}");
-        }
-    }
-    // The control rows: the identifier alone, and a placeholder no identifier starts in.
+    ]);
+    // The control rows: the identifier alone, and a placeholder no identifier starts
+    // in, masked with the number it is joined to.
     for (input, want) in [
         ("TFN_123 456 782", "TFN_HOOK_TFN_01"),
-        ("TFN_01 123 456 782 2024.pdf", "TFN_01 HOOK_NUMBER_01.pdf"),
+        ("TFN_01 123 456 782 2024.pdf", "TFN_HOOK_NUMBER_01.pdf"),
     ] {
         assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), tag(want), "{input}");
     }
@@ -1192,7 +1238,7 @@ fn random_rows_restore_exactly_and_never_cut_an_amount() {
 #[test]
 fn the_reader_reads_a_megabyte_of_whole_numbers() {
     let csv = "123456789,".repeat(110_000);
-    assert!(reader::identifiers(&csv, &[]).unwrap().0.is_empty());
+    assert!(reader::identifiers(&csv, &[]).unwrap().is_empty());
 }
 
 #[test]

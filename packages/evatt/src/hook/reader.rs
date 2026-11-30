@@ -14,9 +14,6 @@ use crate::{
 };
 use std::borrow::Cow;
 
-/// A byte range to mask and its kind.
-pub type Span = (usize, usize, &'static str);
-
 /// Each kind's usual printed groupings, as digit counts. One space-like character,
 /// tab, hyphen or wrapped line break joins the groups.
 pub const GROUPINGS: [(&str, &[usize]); 4] = [
@@ -509,9 +506,8 @@ fn embeds_identifier(digits: &str) -> Result<bool> {
 /// every real reference and escape decoded, once with a `\u` escape written
 /// wholly in decimal digits (`\u1234`) read as the digits it shows, so
 /// decoding never hides an identifier. `held` are the `HOOK_` placeholders already in the
-/// text, sorted: read as `Other`, never as a label. Also returns, sorted, where each
-/// window that passed a check starts.
-pub fn identifiers(text: &str, held: &[(usize, usize)]) -> Result<(Vec<Span>, Vec<usize>)> {
+/// text, sorted: read as `Other`, never as a label.
+pub fn identifiers(text: &str, held: &[(usize, usize)]) -> Result<Vec<(usize, usize, &'static str)>> {
     let mut label_text = Cow::Borrowed(text);
     if !held.is_empty() {
         let mut bytes = text.as_bytes().to_vec();
@@ -520,20 +516,13 @@ pub fn identifiers(text: &str, held: &[(usize, usize)]) -> Result<(Vec<Span>, Ve
         }
         label_text = Cow::Owned(String::from_utf8(bytes).expect("whole ASCII placeholders were blanked"));
     }
-    let (mut spans, mut checked) = (Vec::new(), Vec::new());
+    let mut spans = Vec::new();
     for decimal in [true, false] {
         let reading = Reading::new(text, held, decimal);
         let found = reading.windows(&label_text)?;
-        checked.extend(
-            found
-                .iter()
-                .filter(|&&(_, _, kind)| kind != "number")
-                .map(|&(first, _, _)| reading.groups[first].start),
-        );
         spans.extend(reading.widen(found));
     }
-    checked.sort_unstable();
-    Ok((spans, checked))
+    Ok(spans)
 }
 
 /// Whether 3 groups are a valid `yyyy-mm-dd`, `dd-mm-yyyy` or `dd-mm-yy` date.
