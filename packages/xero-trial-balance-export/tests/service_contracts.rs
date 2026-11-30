@@ -383,7 +383,7 @@ impl Http for OrganisationEndpoint {
         assert!(query.is_empty());
         Ok(Response {
             status: self.statuses.borrow_mut().remove(0),
-            body: r#"{"Organisations":[{"Name":"Fabricated","BaseCurrency":"AUD","SalesTaxBasis":"INVOICE","CountryCode":"AU"}]}"#.into(),
+            body: r#"{"Organisations":[{"Name":"Fabricated","BaseCurrency":"AUD","SalesTaxBasis":"CASH","CountryCode":"AU"}]}"#.into(),
             retry_after: None,
         })
     }
@@ -403,7 +403,7 @@ fn organisation_read_names_the_missing_scope_instead_of_a_bare_refusal() {
         (
             vec![401, 200],
             1,
-            Ok(r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"INVOICE"}"#.to_owned()),
+            Ok(r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"CASH"}"#.to_owned()),
         ),
     ] {
         let scratch = Scratch::new();

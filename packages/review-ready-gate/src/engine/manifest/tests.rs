@@ -48,8 +48,8 @@ fn codes(pack: &ReadinessPack) -> Vec<&str> {
 #[test]
 fn a_manifest_holds_the_pack_to_an_aud_ledger_with_a_recorded_gst_basis() {
     for (member, status, expected) in [
-        (organisation("AUD", "INVOICE"), "READY", vec![]),
-        (organisation("AUD", "PAYMENTS"), "READY", vec![]),
+        (organisation("AUD", "CASH"), "READY", vec![]),
+        (organisation("AUD", "ACCRUALS"), "READY", vec![]),
         (
             organisation("NZD", "INVOICE"),
             "BLOCKED",
@@ -66,7 +66,7 @@ fn a_manifest_holds_the_pack_to_an_aud_ledger_with_a_recorded_gst_basis() {
             vec!["TB_MANIFEST_STALE"],
         ),
         (
-            r#","organisation":{"base_currency":" ","gst_basis":"INVOICE"}"#.to_owned(),
+            r#","organisation":{"base_currency":" ","gst_basis":"ACCRUALS"}"#.to_owned(),
             "NOT_READY",
             vec!["TB_MANIFEST_STALE"],
         ),
@@ -98,7 +98,7 @@ fn a_manifest_holds_the_pack_to_an_aud_ledger_with_a_recorded_gst_basis() {
 fn a_manifest_for_another_file_blocks_the_pack() {
     let tmp = TempDir::new();
     let zeros = "0".repeat(64);
-    let result = review(&pack(&tmp, &organisation("AUD", "INVOICE"), Some(&zeros)));
+    let result = review(&pack(&tmp, &organisation("AUD", "ACCRUALS"), Some(&zeros)));
     assert_eq!(result.status, "BLOCKED");
     assert_eq!(codes(&result), ["TB_MANIFEST_MISMATCH"]);
 }

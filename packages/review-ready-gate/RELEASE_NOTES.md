@@ -1,3 +1,17 @@
+# v1.2.0 (unreleased)
+
+## Added
+
+- A pack may carry the exporter's `trial_balance.csv.manifest.json`, and the
+  gate then checks it: a SHA-256 that is not the trial balance's is `BLOCKED`
+  with `TB_MANIFEST_MISMATCH`; a base currency other than AUD is `BLOCKED` with
+  `TB_CURRENCY`; a manifest without a base currency or a recognised GST basis,
+  as every manifest written before the exporter read Xero's organisation
+  settings is, is `NOT_READY` with `TB_MANIFEST_STALE`. A manifest that is not
+  JSON, or not an `xero-source-manifest.v1` from `xero-trial-balance-export`
+  with an `export.sha256`, is malformed input and exits `1`. A pack without a
+  manifest is checked as before.
+
 # v1.1.0
 
 ## Added

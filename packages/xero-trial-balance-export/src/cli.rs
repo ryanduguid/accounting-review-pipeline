@@ -49,7 +49,7 @@ const OPTIONS: [(&str, Option<&str>, &str); 8] = [
     (
         "--no-manifest",
         None,
-        "Do not write the <out>.manifest.json that records the tenant, basis and SHA-256 of the export",
+        "Do not write the <out>.manifest.json that records the tenant, basis, SHA-256 of the export and the organisation's base currency, GST basis and country code, and skip the Xero Organisation request that reads them",
     ),
     (
         "--token-file",

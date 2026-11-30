@@ -5,7 +5,7 @@
 //! Publish complete bytes, retaining recovery files after flush and rename failures.
 use crate::{
     Failure, Result, paths,
-    pyjson::{self, Json},
+    pyjson::{self, Json, PyStr},
     pypath, report,
 };
 use sha2::{Digest, Sha256};
@@ -310,8 +310,9 @@ pub fn manifest(
     date: &str,
     basis: &str,
     generated_at: &str,
+    organisation: Option<&Json>,
 ) -> Json {
-    Json::object([
+    let head = [
         ("schema_version", Json::str("xero-source-manifest.v1")),
         ("mode", Json::str("live")),
         ("source_system", Json::str("xero-trial-balance-export")),
@@ -322,6 +323,10 @@ pub fn manifest(
                 ("tenant_name", tenant.at("tenantName").clone()),
             ]),
         ),
+    ];
+    // After entity_ref: which currency and GST basis the figures are in.
+    let organisation = organisation.map(|value| ("organisation", value.clone()));
+    let tail = [
         (
             "report",
             Json::object([
@@ -342,7 +347,14 @@ pub fn manifest(
                 ("generated_at", Json::str(generated_at)),
             ]),
         ),
-    ])
+    ];
+    Json::Object(
+        head.into_iter()
+            .chain(organisation)
+            .chain(tail)
+            .map(|(key, value)| (PyStr::from(key), value))
+            .collect(),
+    )
 }
 
 pub fn write_manifest(
@@ -357,11 +369,15 @@ pub fn write_manifest(
     let generated_at = jiff::Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%:z")
         .to_string();
-    let mut document = manifest(path, digest, tenant, date, basis, &generated_at);
-    if let Json::Object(members) = &mut document {
-        // After entity_ref: which currency and GST basis the figures are in.
-        members.insert(4, ("organisation".into(), organisation.clone()));
-    }
+    let document = manifest(
+        path,
+        digest,
+        tenant,
+        date,
+        basis,
+        &generated_at,
+        Some(organisation),
+    );
     let payload = format!("{}\n", pyjson::pretty(&document)).into_bytes();
     let manifest = manifest_path(path);
     let directory = path.parent().unwrap();

@@ -254,10 +254,11 @@ fn service_reply(request: Request, cache: &Path, refresh: bool, cash: bool) -> S
     )]))
 }
 
-/// A fabricated Organisation reply whose names, numbers and address must not leave it.
-const ORGANISATION: &str = r#"{"Organisations":[{"Name":"Fabricated Display Name","LegalName":"Fabricated Legal Name Pty Ltd","TaxNumber":"00 000 000 000","RegistrationNumber":"000 000 000","BaseCurrency":"AUD","CountryCode":"AU","SalesTaxBasis":"INVOICE","SalesTaxPeriod":"QUARTERLY1","Addresses":[{"AddressLine1":"1 Fabricated Street"}]}]}"#;
+/// A fabricated Organisation reply whose names, numbers, address, phone, year end
+/// and keys must not leave it.
+const ORGANISATION: &str = r#"{"Organisations":[{"APIKey":"FABRICATEDAPIKEY0000","Name":"Fabricated Display Name","LegalName":"Fabricated Legal Name Pty Ltd","ShortCode":"!Fab01","TaxNumber":"00 000 000 000","RegistrationNumber":"000 000 000","BaseCurrency":"AUD","CountryCode":"AU","SalesTaxBasis":"ACCRUALS","SalesTaxPeriod":"QUARTERLY1","FinancialYearEndDay":30,"FinancialYearEndMonth":6,"Phones":[{"PhoneType":"MOBILE","PhoneNumber":"0400 000 001","PhoneAreaCode":"","PhoneCountryCode":"61"}],"Addresses":[{"AddressLine1":"1 Fabricated Street"}]}]}"#;
 
-/// The fabricated names, numbers, address and period must not leave the reply.
+/// The reply's private values and member names must not leave it.
 fn assert_private(text: &str) {
     for private in [
         "Fabricated Display",
@@ -265,6 +266,12 @@ fn assert_private(text: &str) {
         "00 000",
         "Fabricated Street",
         "QUARTERLY1",
+        "FABRICATEDAPIKEY",
+        "!Fab01",
+        "Phone",
+        "FinancialYearEnd",
+        "APIKey",
+        "ShortCode",
     ] {
         assert!(!text.contains(private), "{private}");
     }
@@ -273,12 +280,13 @@ fn assert_private(text: &str) {
 fn assert_published(path: &Path, cash: bool) {
     let bytes = fs::read(path).unwrap();
     assert_eq!(bytes, EXPECTED_CSV.as_bytes());
+    assert_private(EXPECTED_CSV);
     let text = fs::read_to_string(publication::manifest_path(path)).unwrap();
     assert_private(&text);
     let manifest = pyjson::loads(&text).unwrap();
     assert_eq!(
         pyjson::canonical(manifest.at("organisation")),
-        r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"INVOICE"}"#
+        r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"ACCRUALS"}"#
     );
     assert!(
         manifest

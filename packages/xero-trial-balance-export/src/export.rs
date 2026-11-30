@@ -472,22 +472,42 @@ mod tests {
         )
     }
 
-    /// Fabricated names, numbers and an address that must never leave the response.
-    const PRIVATE: [&str; 5] = [
+    /// Fabricated names, numbers, an address, a phone, keys and a tax period that
+    /// must never leave the response.
+    const PRIVATE: [&str; 8] = [
         "Synthetic Display Name",
         "Synthetic Legal Name Pty Ltd",
         "00 000 000 000",
         "1 Synthetic Street",
         "QUARTERLY1",
+        "0400 000 001",
+        "SYNTHETICAPIKEY0000",
+        "!Syn01",
+    ];
+
+    /// Member names of the reply's private fields, none of which may be echoed.
+    const PRIVATE_KEYS: [&str; 5] = [
+        "Phone",
+        "FinancialYearEnd",
+        "APIKey",
+        "ShortCode",
+        "Address",
     ];
 
     /// An Organisations reply holding the private fields plus `fields`.
     fn organisation_with(fields: &str) -> Json {
         crate::pyjson::loads(&format!(
-            r#"{{"Organisations":[{{"Name":"{}","LegalName":"{}","TaxNumber":"{}","Addresses":[{{"AddressLine1":"{}"}}],"SalesTaxPeriod":"{}"{fields}}}]}}"#,
-            PRIVATE[0], PRIVATE[1], PRIVATE[2], PRIVATE[3], PRIVATE[4]
+            r#"{{"Organisations":[{{"Name":"{}","LegalName":"{}","TaxNumber":"{}","Addresses":[{{"AddressLine1":"{}"}}],"SalesTaxPeriod":"{}","Phones":[{{"PhoneType":"MOBILE","PhoneNumber":"{}"}}],"FinancialYearEndDay":30,"FinancialYearEndMonth":6,"APIKey":"{}","ShortCode":"{}"{fields}}}]}}"#,
+            PRIVATE[0], PRIVATE[1], PRIVATE[2], PRIVATE[3], PRIVATE[4], PRIVATE[5], PRIVATE[6], PRIVATE[7]
         ))
         .unwrap()
+    }
+
+    /// None of the private values or member names appears in `text`.
+    fn assert_private(text: &str) {
+        for private in PRIVATE.iter().chain(&PRIVATE_KEYS) {
+            assert!(!text.contains(private), "{private}");
+        }
     }
 
     fn organisation_response(currency: &str, basis: &str) -> Json {
@@ -497,7 +517,7 @@ mod tests {
     }
 
     fn organisation() -> Json {
-        organisation_fields(&organisation_response("AUD", "INVOICE")).unwrap()
+        organisation_fields(&organisation_response("AUD", "CASH")).unwrap()
     }
 
     #[test]
@@ -519,10 +539,9 @@ mod tests {
         });
         result.unwrap();
         let text = fs::read_to_string(publication::manifest_path(&path)).unwrap();
-        for private in PRIVATE {
-            for written in [&text, &stdout, &stderr] {
-                assert!(!written.contains(private), "{private}");
-            }
+        let csv = fs::read_to_string(&path).unwrap();
+        for written in [&text, &csv, &stdout, &stderr] {
+            assert_private(written);
         }
         let manifest = crate::pyjson::loads(&text).unwrap();
         assert!(manifest.has_exact_keys(&[
@@ -556,7 +575,7 @@ mod tests {
         }
         let complete = [
             ("BaseCurrency", r#""AUD""#),
-            ("SalesTaxBasis", r#""INVOICE""#),
+            ("SalesTaxBasis", r#""ACCRUALS""#),
             ("CountryCode", r#""AU""#),
         ];
         for (field, _) in complete {
@@ -579,9 +598,7 @@ mod tests {
             message,
             "error: Xero reported SalesTaxBasis 'QUARTERLY', which is not one of its documented values.\n"
         );
-        for private in PRIVATE {
-            assert!(!message.contains(private));
-        }
+        assert_private(&message);
     }
 
     #[test]
