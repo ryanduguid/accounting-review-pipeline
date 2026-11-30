@@ -4,14 +4,17 @@
 
 //! A bank statement's lines tied out: each running balance against the one
 //! before it plus the line, each page's closing balance against its last
-//! line, and each page's opening balance against the page before.
+//! line, each page's opening balance against the page before, and the
+//! statement's first and last balances against any stated apart from it.
+//! A statement that ties can be written as a Xero CSV bank statement.
 use crate::{
     Result,
     decimal::{self, Decimal},
     isodate::Date,
     loader::{self, SourceSnapshot},
+    publication, pycsv,
     pyjson::Json,
-    pytext, reconciliation,
+    pypath, pytext, reconciliation, report,
 };
 use std::path::Path;
 
@@ -26,14 +29,42 @@ pub const COLUMNS: [&str; 8] = [
     "Currency",
 ];
 pub const BOUNDARY: &str = "Review evidence only. A statement whose lines tie shows that its own figures are arithmetically consistent, not that it is genuine, complete or reconciled to the ledger.";
+pub const XERO_FILE: &str = "xero-statement.csv";
+/// Xero Central, 'Import a bank statement in CSV format' (read 30 November
+/// 2026): a CSV bank statement of more than 100,000 rows cannot be imported.
+const XERO_ROWS: usize = 100_000;
 
 struct Row {
     number: usize,
     page: u32,
     kind: String,
     date: Date,
+    description: String,
     amount: Option<Decimal>,
     balance: Decimal,
+}
+
+/// The opening and closing balances stated apart from the statement's pages,
+/// such as the balances on its cover or in the bank's records.
+#[derive(Default)]
+struct Stated {
+    opening: Option<Decimal>,
+    closing: Option<Decimal>,
+}
+
+/// `-0.00` is not a figure a statement prints; refuse it rather than guess its sign.
+fn negative_zero(raw: &str, amount: &Decimal) -> bool {
+    amount.is_zero() && pytext::strip(raw).starts_with('-')
+}
+
+fn stated_balance(flag: &str, raw: Option<&str>) -> Result<Option<Decimal>> {
+    let Some(raw) = raw else { return Ok(None) };
+    match reconciliation::money(raw, flag, Path::new(flag), 0) {
+        Ok(amount) if !negative_zero(raw, &amount) => Ok(Some(amount)),
+        _ => Err(format!(
+            "{flag} must be an amount below 10^15 with at most two decimal places, such as 1000.00 or -25.50, and not a negative zero."
+        )),
+    }
 }
 
 fn load(source: &SourceSnapshot, currency: &str) -> Result<(String, Vec<Row>)> {
@@ -63,12 +94,15 @@ fn parse(row: &loader::CsvRow, path: &str, source: &SourceSnapshot, currency: &s
     // The shared bound check names the field but not the row; name the row here.
     let money = |raw: &str, field: &str| {
         let prefix = format!("{path}: {field} ");
-        reconciliation::money(raw, field, &source.path, row.number).map_err(|error| {
-            match error.strip_prefix(&prefix) {
-                Some(rest) => format!("{path}: row {} {field} {rest}", row.number),
-                None => error,
-            }
-        })
+        let rest = match reconciliation::money(raw, field, &source.path, row.number) {
+            Ok(amount) if !negative_zero(raw, &amount) => return Ok(amount),
+            Ok(_) => "is a negative zero; give it as 0.00.".to_owned(),
+            Err(error) => match error.strip_prefix(&prefix) {
+                Some(rest) => rest.to_owned(),
+                None => return Err(error),
+            },
+        };
+        Err(format!("{path}: row {} {field} {rest}", row.number))
     };
     if text("Currency")? != currency {
         return refuse(format!(
@@ -99,17 +133,93 @@ fn parse(row: &loader::CsvRow, path: &str, source: &SourceSnapshot, currency: &s
         page,
         kind,
         date: row.date("Date")?,
+        description: text("Description")?,
         amount,
         balance: money(&text("Balance")?, "Balance")?,
     })
 }
 
-pub fn statement_tie_out(path: &Path, currency: &str) -> Result<Json> {
+/// Ties out the statement at `path`. With `output`, which must be a new
+/// directory outside version control whatever the result, a statement that
+/// passes and has lines is also written there as a Xero CSV bank statement,
+/// and `xero_csv_note` says why any other is not.
+pub fn statement_tie_out(
+    path: &Path,
+    currency: &str,
+    opening: Option<&str>,
+    closing: Option<&str>,
+    output: Option<&Path>,
+) -> Result<Json> {
     if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err("Declare a three-letter currency, such as AUD.".into());
     }
-    let source = SourceSnapshot::capture(path, "Statement")?;
-    decimal::with_precision(40, || review(&source, currency))
+    decimal::with_precision(40, || {
+        let stated = Stated {
+            opening: stated_balance("--opening", opening)?,
+            closing: stated_balance("--closing", closing)?,
+        };
+        if let Some(output) = output {
+            publication::require_new_output(output)?;
+        }
+        let source = SourceSnapshot::capture(path, "Statement")?;
+        let (mut result, rows) = review(&source, currency, &stated)?;
+        if let Some(output) = output {
+            let (written, note) = if !result.at("status").is_str("PASS") {
+                (
+                    Json::Null,
+                    Some("The statement lists findings, so no file was written."),
+                )
+            } else if let Some(csv) = xero_csv(&rows)? {
+                let directory =
+                    publication::write_new_files(output, || Ok(vec![(XERO_FILE.into(), csv)]))?;
+                (Json::str(&pypath::text(&directory.join(XERO_FILE))), None)
+            } else {
+                (
+                    Json::Null,
+                    Some(
+                        "The statement has no lines, so Xero has nothing to import and no file was written.",
+                    ),
+                )
+            };
+            result.set("xero_csv", written);
+            result.set("xero_csv_note", note.map_or(Json::Null, Json::str));
+        }
+        Ok(result)
+    })
+}
+
+/// The statement's lines as a Xero CSV bank statement: a header row, then one
+/// row per line with its date as DD/MM/YYYY and its signed amount. Opening and
+/// closing balances and the account are left out, as Xero asks. `None` when
+/// the statement has no lines, as Xero has nothing to import.
+fn xero_csv(rows: &[Row]) -> Result<Option<Vec<u8>>> {
+    let lines: Vec<_> = rows
+        .iter()
+        .filter_map(|row| Some((row, row.amount.as_ref()?)))
+        .collect();
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    if lines.len() >= XERO_ROWS {
+        return Err(format!(
+            "The statement has {} lines, and Xero imports at most {XERO_ROWS} rows including the header; tie out and write it in shorter statements.",
+            lines.len()
+        ));
+    }
+    let mut csv = pycsv::write_record(&["Date", "Amount", "Description"]);
+    for (row, amount) in lines {
+        let date = format!(
+            "{:02}/{:02}/{:04}",
+            row.date.day, row.date.month, row.date.year
+        );
+        let description = report::csv_safe(&row.description);
+        csv.push_str(&pycsv::write_record(&[
+            &date,
+            &reconciliation::fixed(amount),
+            &description,
+        ]));
+    }
+    Ok(Some(csv.into_bytes()))
 }
 
 fn break_json(code: &str, row: &Row, expected: &Decimal, reason: String) -> Json {
@@ -223,7 +333,36 @@ impl Walk {
     }
 }
 
-fn review(source: &SourceSnapshot, currency: &str) -> Result<Json> {
+/// The statement's first and last balances against those stated apart from it.
+/// The walk has refused a statement that does not start with page 1's OPENING
+/// row or end with its last page's CLOSING row, which carries `closing`.
+fn against_stated(stated: &Stated, rows: &[Row], closing: &Decimal, findings: &mut Vec<Json>) {
+    let (first, last) = (&rows[0], &rows[rows.len() - 1]);
+    if let Some(opening) = &stated.opening
+        && first.balance != *opening
+    {
+        let reason = format!(
+            "The statement opens at {}, but --opening states {}.",
+            reconciliation::fixed(&first.balance),
+            reconciliation::fixed(opening)
+        );
+        let finding = break_json("STATEMENT_STATED_OPENING_BREAK", first, opening, reason);
+        findings.insert(0, finding);
+    }
+    if let Some(expected) = &stated.closing
+        && closing != expected
+    {
+        let reason = format!(
+            "The statement closes at {}, but --closing states {}.",
+            reconciliation::fixed(closing),
+            reconciliation::fixed(expected)
+        );
+        let finding = break_json("STATEMENT_STATED_CLOSING_BREAK", last, expected, reason);
+        findings.push(finding);
+    }
+}
+
+fn review(source: &SourceSnapshot, currency: &str, stated: &Stated) -> Result<(Json, Vec<Row>)> {
     let (account, rows) = load(source, currency)?;
     let mut walk = Walk {
         path: crate::pypath::text(&source.path),
@@ -240,12 +379,13 @@ fn review(source: &SourceSnapshot, currency: &str) -> Result<Json> {
             rows[rows.len() - 1].number
         ));
     };
+    against_stated(stated, &rows, closing, &mut walk.findings);
     let status = if walk.findings.is_empty() {
         "PASS"
     } else {
         "REVIEW"
     };
-    Ok(Json::object([
+    let result = Json::object([
         ("schema_version", Json::int(1)),
         ("status", Json::str(status)),
         ("account", Json::str(&account)),
@@ -266,7 +406,8 @@ fn review(source: &SourceSnapshot, currency: &str) -> Result<Json> {
             Json::str(&reconciliation::fixed(closing)),
         ),
         ("findings", Json::Array(walk.findings)),
-    ]))
+    ]);
+    Ok((result, rows))
 }
 
 #[cfg(test)]
@@ -277,6 +418,15 @@ mod tests {
 
     /// `(page, kind, date, amount, balance)` rows for one account in AUD.
     fn run(rows: &[(&str, &str, &str, &str, &str)]) -> Result<Json> {
+        run_stated(rows, None, None).map(|(result, _)| result)
+    }
+
+    /// `run` with `--opening` and `--closing`, also returning the parsed rows.
+    fn run_stated(
+        rows: &[(&str, &str, &str, &str, &str)],
+        opening: Option<&str>,
+        closing: Option<&str>,
+    ) -> Result<(Json, Vec<Row>)> {
         let mut text = HEADER.to_owned();
         for (page, kind, date, amount, balance) in rows {
             text.push_str(&format!(
@@ -284,7 +434,13 @@ mod tests {
             ));
         }
         let source = SourceSnapshot::new(Path::new("statement.csv"), text.into_bytes());
-        decimal::with_precision(40, || review(&source, "AUD"))
+        decimal::with_precision(40, || {
+            let stated = Stated {
+                opening: stated_balance("--opening", opening)?,
+                closing: stated_balance("--closing", closing)?,
+            };
+            review(&source, "AUD", &stated)
+        })
     }
 
     fn codes(result: &Json) -> Vec<(String, String)> {
@@ -481,7 +637,9 @@ mod tests {
             + "B,1,CLOSING,2026-09-01,,,1.00,AUD\n";
         let source = SourceSnapshot::new(Path::new("statement.csv"), other_account.into_bytes());
         assert_eq!(
-            decimal::with_precision(40, || review(&source, "AUD")).unwrap_err(),
+            decimal::with_precision(40, || review(&source, "AUD", &Stated::default())
+                .map(|_| ()))
+            .unwrap_err(),
             "statement.csv: row 3 is for a second account; a statement must be for one account, so tie out each account separately."
         );
         let source = SourceSnapshot::new(
@@ -489,12 +647,133 @@ mod tests {
             (HEADER.to_owned() + "A,1,OPENING,2026-09-01,,,1.00,NZD\n").into_bytes(),
         );
         assert_eq!(
-            decimal::with_precision(40, || review(&source, "AUD")).unwrap_err(),
+            decimal::with_precision(40, || review(&source, "AUD", &Stated::default())
+                .map(|_| ()))
+            .unwrap_err(),
             "statement.csv: row 2 is not in the declared --currency 'AUD'."
         );
         assert_eq!(
-            statement_tie_out(Path::new("missing.csv"), "aud").unwrap_err(),
+            statement_tie_out(Path::new("missing.csv"), "aud", None, None, None).unwrap_err(),
             "Declare a three-letter currency, such as AUD."
+        );
+    }
+
+    #[test]
+    fn stated_opening_and_closing_balances_must_match_the_statement() {
+        let (result, _) = run_stated(&TIES, Some("1,000.00"), Some("800")).unwrap();
+        assert!(result.at("status").is_str("PASS"), "{:?}", codes(&result));
+        let mut rows = TIES;
+        rows[1].4 = "751.00"; // a running break between the 2 stated ones
+        let (result, _) = run_stated(&rows, Some("999.99"), Some("800.01")).unwrap();
+        assert!(result.at("status").is_str("REVIEW"));
+        assert_eq!(
+            codes(&result),
+            [
+                ("STATEMENT_STATED_OPENING_BREAK".into(), "0.01".into()),
+                ("STATEMENT_RUNNING_BREAK".into(), "1.00".into()),
+                ("STATEMENT_RUNNING_BREAK".into(), "-1.00".into()),
+                ("STATEMENT_STATED_CLOSING_BREAK".into(), "-0.01".into()),
+            ]
+        );
+        let findings = result.at("findings").as_array().unwrap();
+        let text = |f: &Json, key| f.at(key).as_pystr().unwrap().to_utf8().unwrap();
+        assert_eq!(
+            text(&findings[0], "reason"),
+            "The statement opens at 1000.00, but --opening states 999.99."
+        );
+        assert_eq!(findings[0].at("row").as_plain_int(), Some(&2.into()));
+        assert_eq!(text(&findings[0], "expected"), "999.99");
+        assert_eq!(
+            text(&findings[3], "reason"),
+            "The statement closes at 800.00, but --closing states 800.01."
+        );
+        assert_eq!(findings[3].at("row").as_plain_int(), Some(&8.into()));
+        assert_eq!(text(&findings[3], "stated"), "800.00");
+    }
+
+    #[test]
+    fn negative_zero_and_malformed_stated_balances_are_refused() {
+        let flag = |name: &str| {
+            format!(
+                "{name} must be an amount below 10^15 with at most two decimal places, such as 1000.00 or -25.50, and not a negative zero."
+            )
+        };
+        for raw in [
+            "-0",
+            "-0.00",
+            " -$0.00",
+            "1.234",
+            "abc",
+            "",
+            "1000000000000000",
+        ] {
+            let error = run_stated(&TIES, Some(raw), None).map(|_| ()).unwrap_err();
+            assert_eq!(error, flag("--opening"), "{raw:?}");
+            let error = run_stated(&TIES, None, Some(raw)).map(|_| ()).unwrap_err();
+            assert_eq!(error, flag("--closing"), "{raw:?}");
+        }
+        assert_eq!(
+            refused(|rows| rows[1].3 = "-0.00"),
+            "statement.csv: row 3 Amount is a negative zero; give it as 0.00."
+        );
+        assert_eq!(
+            refused(|rows| rows[0].4 = "-$0"),
+            "statement.csv: row 2 Balance is a negative zero; give it as 0.00."
+        );
+        let zero = [
+            ("1", "OPENING", "2026-09-01", "", "0.00"),
+            ("1", "LINE", "2026-09-02", "0.00", "0"),
+            ("1", "CLOSING", "2026-09-30", "", "0.00"),
+        ];
+        let (result, _) = run_stated(&zero, Some("0"), Some("0.00")).unwrap();
+        assert!(result.at("status").is_str("PASS"), "{:?}", codes(&result));
+    }
+
+    fn line(description: &str, amount: &str) -> Row {
+        Row {
+            number: 2,
+            page: 1,
+            kind: "LINE".into(),
+            date: Date {
+                year: 2026,
+                month: 1,
+                day: 5,
+            },
+            description: description.into(),
+            amount: Some(Decimal::parse(amount).unwrap()),
+            balance: Decimal::parse("0").unwrap(),
+        }
+    }
+
+    #[test]
+    fn the_xero_csv_holds_each_line_and_no_balance() {
+        let (_, rows) = run_stated(&TIES, None, None).unwrap();
+        assert_eq!(
+            String::from_utf8(xero_csv(&rows).unwrap().unwrap()).unwrap(),
+            "Date,Amount,Description\r\n02/09/2026,-250.00,Item\r\n03/09/2026,100.50,Item\r\n20/09/2026,-50.50,Item\r\n"
+        );
+        let rows = [
+            line("=HYPERLINK(\"x\")", "-1.5"),
+            line("Fee, monthly", "12"),
+        ];
+        assert_eq!(
+            String::from_utf8(xero_csv(&rows).unwrap().unwrap()).unwrap(),
+            "Date,Amount,Description\r\n05/01/2026,-1.50,\"'=HYPERLINK(\"\"x\"\")\"\r\n05/01/2026,12.00,\"Fee, monthly\"\r\n"
+        );
+    }
+
+    #[test]
+    fn a_statement_with_no_lines_is_not_written_for_xero() {
+        assert_eq!(xero_csv(&[]).unwrap(), None);
+    }
+
+    #[test]
+    fn a_statement_too_long_for_one_xero_import_is_refused() {
+        let rows: Vec<_> = (0..XERO_ROWS).map(|_| line("Item", "1.00")).collect();
+        assert!(xero_csv(&rows[1..]).is_ok());
+        assert_eq!(
+            xero_csv(&rows).unwrap_err(),
+            "The statement has 100000 lines, and Xero imports at most 100000 rows including the header; tie out and write it in shorter statements."
         );
     }
 }

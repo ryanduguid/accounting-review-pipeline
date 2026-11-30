@@ -29,9 +29,7 @@ pub fn os_error(error: &io::Error, filename: Option<&Path>, other: Option<&Path>
     let code = error.raw_os_error();
     let mut message = error.to_string();
     if code.is_some() {
-        if let Some(at) = message.rfind(" (os error ") {
-            message.truncate(at);
-        }
+        message.truncate(message.rfind(" (os error ").unwrap_or(message.len()));
         if cfg!(windows) {
             message.truncate(message.trim_end_matches(|c: char| c == '.' || c.is_whitespace()).len());
         }
@@ -392,10 +390,13 @@ fn write_staged_by_path(
     }
     let (temporary, mut file) = temporary.ok_or_else(|| fail("no unique staging name".into()))?;
     let result = (|| -> Result<()> {
-        file.write_all(&text_mode_json(payload))
+        let written = file
+            .write_all(&text_mode_json(payload))
             .and_then(|()| file.flush())
-            .and_then(|()| file.sync_all())
-            .map_err(|e| fail(os_error(&e, None, None)))?;
+            .and_then(|()| file.sync_all());
+        #[cfg(test)]
+        let written = crate::faults::check("write", &temporary).and(written);
+        written.map_err(|e| fail(os_error(&e, None, None)))?;
         let destination = match crate::pypath::file_id(output) {
             Ok(id) => Some(id),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -498,6 +499,29 @@ mod tests {
                 if message.contains("[WinError 3] ") && message.ends_with(&root)),
             "{outcome:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_staged_write_refuses_the_output_and_removes_the_partial_file() {
+        let temp = crate::tests::TempDir::new();
+        let output = temp.path().join("validation.json");
+        let _hook = crate::faults::install(|point, path| {
+            assert_eq!(point, "write");
+            assert!(path.is_file(), "{path:?}");
+            Err(io::Error::other("disk full"))
+        });
+
+        let outcome = write_validation_by_path(&Json::Null, &output, &[]);
+
+        let expected = format!(
+            "validation output cannot be written to {}: disk full.",
+            pypath::text(&output)
+        );
+        assert!(
+            matches!(&outcome, Err(Failure::Gateway(message)) if *message == expected),
+            "{outcome:?}"
+        );
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 
     #[test]

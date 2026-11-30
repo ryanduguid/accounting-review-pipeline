@@ -110,6 +110,7 @@ ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebi
 2026-06-30,Varrock Ventures Pty Ltd,Equity,900,Retained Earnings,3000,0.00,100.00,0.00,120000.00
 2026-06-30,Varrock Ventures Pty Ltd,Expenses,550,Clearing Movement,5500,50.00,0.00,0.00,0.00
 2026-06-30,Varrock Ventures Pty Ltd,Expenses,551,Clearing Offset,5501,0.00,50.00,0.00,0.00
+2026-06-30,Varrock Ventures Pty Ltd,Expenses,552,Dormant Clearing,5502,0.00,0.00,0.00,0.00
 ";
     fs::write(dir.join("trial_balance.csv"), tb).unwrap();
     let review = r#"{
@@ -124,14 +125,16 @@ ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebi
     "variances_explained": true,
     "self_reviewed": true
   },
-  "items": [{"name": "clearing", "answer": false, "covers": ["5500"]}]
+  "items": [{"name": "clearing", "answer": false, "covers": ["5500", "5502"]}]
 }"#;
     fs::write(dir.join("self_review.json"), review).unwrap();
     let pack = engine::review_pack("month_end", &dir, None, tolerance(), &[]).unwrap();
     assert!(
         pack.findings
             .iter()
-            .any(|f| f.code == "SELF_REVIEW_CONTRADICTION" && f.reason.contains("5500=50.00"))
+            .any(|f| f.code == "SELF_REVIEW_CONTRADICTION"
+                && f.reason.contains("5500=50.00")
+                && !f.reason.contains("5502"))
     );
 }
 
@@ -789,4 +792,37 @@ fn the_schema_pattern_for_requires_artefact_accepts_exactly_what_the_loader_acce
         assert_eq!(loads, accepted, "loader on {case:?}");
         assert_eq!(pattern.is_match(case), accepted, "schema on {case:?}");
     }
+}
+
+#[test]
+fn bank_coverage_without_a_trial_balance_cites_no_trial_balance_evidence() {
+    let tmp = TempDir::new();
+    let dir = bank_pack(&tmp, "year-end-ready", "");
+    fs::remove_file(dir.join("trial_balance.csv")).unwrap();
+    let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
+    let found = unverified(&pack);
+    assert!(!found.is_empty());
+    assert!(found.iter().all(|f| f.evidence.is_empty()), "{found:?}");
+}
+
+#[test]
+fn a_cited_pdf_is_checked_without_an_unreferenced_finding_and_folders_are_skipped() {
+    let tmp = TempDir::new();
+    let dir = copy_pack(&tmp, "bas-ready", "cited");
+    fs::write(
+        dir.join("self_review.json"),
+        self_review_citing("cited.pdf"),
+    )
+    .unwrap();
+    fs::write(dir.join("cited.pdf"), b"not a pdf").unwrap();
+    fs::create_dir(dir.join("folder")).unwrap();
+    let pack = engine::review_pack("bas", &dir, None, tolerance(), &[]).unwrap();
+    let cites = |code: &str, file: &str| {
+        pack.findings
+            .iter()
+            .any(|f| f.code == code && f.evidence.iter().any(|e| e.file == file))
+    };
+    assert!(cites("DAMAGED_ARTEFACT", "cited.pdf"));
+    assert!(!cites("UNREFERENCED_EVIDENCE", "cited.pdf"));
+    assert!(!pack.findings.iter().any(|f| f.reason.contains("folder")));
 }

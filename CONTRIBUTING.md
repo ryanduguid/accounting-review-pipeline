@@ -97,7 +97,7 @@ changed component and of the components whose tests or builds read it
 A leg that is not selected runs no step, and the coverage upload then expects
 reports from the selected components only.
 
-Run `python -m unittest tests.test_ci_paths -v` for selector changes. The joined
-and standard-library workflows run this regression suite before selecting work.
+Run `cargo test --all-features` in `tools/xtask` for selector changes. The `ci.yml`
+changes job runs that suite before selecting work.
 Keep existing required contexts until the replacement checks have reported on
 a reviewed revision, then migrate branch protection in the same maintenance window.

@@ -142,11 +142,20 @@ fn render_html_with_notes(pack: &Json, end: i32, notes: &NoteIndex<'_>) -> Resul
             .map(|(_, v)| text(v))
             .collect::<Vec<_>>()
             .join(" / ");
-        let blocked = if pack.at("status").is_str("BLOCKED") {
+        let mut blocked = if pack.at("status").is_str("BLOCKED") {
             "<p class='notice'>Balance checks failed. Resolve the differences before carrying items forward. This run has no carry-forward file.</p>"
         } else {
             ""
-        };
+        }
+        .to_owned();
+        for hint in pack
+            .get("hints")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            blocked.push_str(&format!("<p class='notice'>{}</p>", escaped(&text(hint))));
+        }
         let carried = pack.get("carried_over").map_or_else(String::new, |ids| {
             let ids = ids.as_array().unwrap().iter().map(text).collect::<Vec<_>>();
             format!(

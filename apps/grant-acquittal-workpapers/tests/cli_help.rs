@@ -210,3 +210,23 @@ fn colour_overrides_have_python_precedence_on_both_streams() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_empty_program_name_falls_back_to_the_command_name() {
+    use std::os::unix::process::CommandExt;
+    let mut command = child_profile::command(env!("CARGO_BIN_EXE_grant-workpaper"));
+    for name in COLOUR_ENV.into_iter().chain(["LINES", "PYTHONUNBUFFERED"]) {
+        command.env_remove(name);
+    }
+    let output = command
+        .arg0("")
+        .arg("--help")
+        .env("COLUMNS", "80")
+        .env("PYTHON_COLORS", "0")
+        .env("LINES", "24")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(plain(&output.stdout), HELP80);
+}

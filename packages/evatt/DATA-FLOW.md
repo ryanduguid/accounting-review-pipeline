@@ -82,6 +82,20 @@ shipped file only satisfies it here.
 that can be anywhere, so no rule the package could name would cover it. Keeping
 that path out of a commit is the operator's responsibility.
 
+`hook post-tool` writes each identifier it masks, in clear, to the session map
+named by `--session`; evatt refuses a map git does not ignore, a symlinked or
+hard-linked map and, on Unix, one that is not owner-only. `hook pre-tool --out` writes restored identifiers and,
+like `restore --out`, is not guarded.
+
+The hook masks TFNs, ABNs, ACNs and Medicare numbers only. Names, addresses,
+dates of birth, email addresses, phone numbers, BSBs, bank account numbers and
+anything in an image or binary output reach the model in clear; the package
+README's 'What reaches the model in clear' gives the full list. On a non-zero
+exit the hook writes nothing to standard output, and the wrapper must withhold
+the tool result: a host that keeps the result when a hook fails or times out,
+as Claude Code does for a `PostToolUse` hook, passes it to the model unmasked
+(the README's 'Hook mode').
+
 ## 6. Limits
 
 Detection is by regular expression and check digit for structured identifiers,

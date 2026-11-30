@@ -10,9 +10,6 @@ use std::{
 };
 
 pub(super) fn linked(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -20,7 +17,7 @@ pub(super) fn linked(metadata: &fs::Metadata) -> bool {
             return true;
         }
     }
-    false
+    metadata.file_type().is_symlink()
 }
 
 fn local_prefix(text: &str) -> bool {

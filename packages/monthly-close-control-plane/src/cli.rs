@@ -239,7 +239,13 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
         "rules" => (&[], &["action"]),
         "payroll" => (&["--register"], &["--register"]),
         "statement" => (
-            &["--statement", "--currency"],
+            &[
+                "--statement",
+                "--currency",
+                "--opening",
+                "--closing",
+                "--output",
+            ],
             &["--statement", "--currency"],
         ),
         "overdue" => (
@@ -884,6 +890,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
                     "statement" => statement::statement_tie_out(
                         &args.path("--statement"),
                         args.raw("--currency"),
+                        args.optional_literal("--opening")?.as_deref(),
+                        args.optional_literal("--closing")?.as_deref(),
+                        args.optional_path("--output").as_deref(),
                     )?,
                     "fixed-assets" => fixed_assets::fixed_assets(
                         &args.path("--register"),
@@ -928,11 +937,7 @@ fn run(command: &str, args: &Arguments) -> i32 {
                 })
             }
             "reconcile" => {
-                let destination =
-                    publication::require_output_outside_repository(&args.path("--output"))?;
-                if destination.exists() {
-                    return Err("Output already exists; use a new directory for each run.".into());
-                }
+                let destination = publication::require_new_output(&args.path("--output"))?;
                 let identity = |flag, field| {
                     loader::json_input_text(
                         &Json::Str(PyStr::from_os_text(args.raw(flag))),

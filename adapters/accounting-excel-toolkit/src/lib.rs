@@ -8,6 +8,8 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 pub mod aged;
+#[cfg(test)]
+mod faults;
 pub mod transactions;
 
 fn line(stream: &mut dyn Write, text: std::fmt::Arguments<'_>) -> Result<(), String> {
@@ -120,9 +122,10 @@ fn walk(directory: &Path, targets: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in entries {
         let entry = entry.map_err(|e| format!("cannot list {}: {e}", directory.display()))?;
         let path = entry.path();
-        let kind = entry
-            .file_type()
-            .map_err(|e| format!("cannot list {}: {e}", directory.display()))?;
+        let kind = entry.file_type();
+        #[cfg(test)]
+        let kind = faults::check("file_type", &path).and(kind);
+        let kind = kind.map_err(|e| format!("cannot list {}: {e}", directory.display()))?;
         if kind.is_dir() {
             walk(&path, targets)?;
         } else if path.is_file()
@@ -214,4 +217,45 @@ pub fn run(
         out,
         format_args!("{} file(s) pass: pure ASCII, CRLF, no BOM", targets.len()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_entry_type_names_the_folder_being_listed() {
+        // A test-owned folder, removed below.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let folder = std::env::temp_dir().join(format!("vba-walk-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("Module.bas"),
+            "Attribute VB_Name = \"Module\"\r\n",
+        )
+        .unwrap();
+        let _hook = faults::install(|point, path| {
+            assert_eq!(point, "file_type");
+            assert!(path.ends_with("Module.bas"), "{path:?}");
+            Err(std::io::Error::other("entry vanished"))
+        });
+
+        let mut targets = Vec::new();
+        let outcome = walk(&folder, &mut targets);
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(
+            outcome,
+            Err(format!("cannot list {}: entry vanished", folder.display()))
+        );
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn a_line_on_a_closed_stream_reports_the_error() {
+        assert_eq!(
+            line(&mut &mut [0u8; 0][..], format_args!("text")),
+            Err("failed to write whole buffer".into())
+        );
+    }
 }
