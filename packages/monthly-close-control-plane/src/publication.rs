@@ -256,10 +256,11 @@ const EXISTING_OUTPUT: &str =
 
 /// The resolved `output`, refused when it lies inside a version-control
 /// checkout or already exists, a dangling symlink included, so a run never
-/// shares its directory with an earlier run's files.
+/// shares its directory with an earlier run's files. Trailing separators are
+/// dropped before the link check, which would otherwise follow the link.
 pub fn require_new_output(output: &Path) -> Result<PathBuf> {
     let resolved = require_output_outside_repository(output)?;
-    if resolved.exists() || fs::symlink_metadata(output).is_ok() {
+    if resolved.exists() || fs::symlink_metadata(output.components().as_path()).is_ok() {
         return Err(EXISTING_OUTPUT.into());
     }
     Ok(resolved)
@@ -290,6 +291,7 @@ fn write_new_with(
             // name is reserved (refusing any file already there) and the
             // written file renamed over the reservation, so an interrupted
             // run never leaves a partly written file under its final name.
+            // A run killed between reserving and renaming leaves it empty.
             let path = output.join(name);
             let staged = partial(&path)?;
             created.push(staged.clone());
@@ -851,6 +853,29 @@ mod tests {
         assert_eq!(inventory(&output), ["report.txt"]);
     }
     #[test]
+    fn new_directory_members_are_written_under_a_temporary_name() {
+        let temp = TempDir::new();
+        let output = temp.0.join("pack");
+        write_new_with(
+            &output,
+            || Ok(vec![("first".into(), b"first".to_vec())]),
+            &mut |file, bytes| {
+                let names = inventory(&output);
+                assert!(!output.join("first").exists());
+                assert_eq!(names.len(), 1, "{names:?}");
+                assert!(
+                    names[0].starts_with("first.") && names[0].ends_with(".partial"),
+                    "{names:?}"
+                );
+                file.write_all(bytes)
+            },
+        )
+        .unwrap();
+        assert_eq!(inventory(&output), ["first"]);
+        assert_eq!(fs::read(output.join("first")).unwrap(), b"first");
+    }
+
+    #[test]
     fn new_directory_write_failure_removes_only_created_members() {
         let temp = TempDir::new();
         let output = temp.0.join("pack");
@@ -1039,6 +1064,18 @@ mod tests {
             require_output_outside_repository(&temp.0.join("link/output"))
                 .unwrap_err()
                 .contains("which holds .git")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_with_a_trailing_separator_is_refused() {
+        let temp = TempDir::new();
+        let link = temp.0.join("link");
+        std::os::unix::fs::symlink(temp.0.join("missing"), &link).unwrap();
+        assert_eq!(
+            require_new_output(&link.join("")).unwrap_err(),
+            EXISTING_OUTPUT
         );
     }
 }

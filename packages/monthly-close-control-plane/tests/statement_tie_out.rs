@@ -119,6 +119,7 @@ fn a_tied_statement_is_written_for_xero_and_exits_0() {
     let result = pyjson::loads(&String::from_utf8(first.stdout).unwrap()).unwrap();
     assert_eq!(text(&result, "status"), "PASS");
     assert!(text(&result, "xero_csv").ends_with("xero-statement.csv"));
+    assert!(matches!(result.at("xero_csv_note"), Json::Null));
     assert_eq!(
         std::fs::read_to_string(output.join("xero-statement.csv")).unwrap(),
         "Date,Amount,Description\r\n03/10/2026,120.00,Customer receipt\r\n14/10/2026,-170.00,\"Fee, monthly\"\r\n"
@@ -158,6 +159,10 @@ fn a_statement_that_does_not_tie_writes_nothing_and_exits_2() {
         let result = pyjson::loads(&String::from_utf8(run.stdout).unwrap()).unwrap();
         assert_eq!(text(&result, "status"), "REVIEW");
         assert!(matches!(result.at("xero_csv"), Json::Null));
+        assert_eq!(
+            text(&result, "xero_csv_note"),
+            "The statement lists findings, so no file was written."
+        );
         assert!(!output.exists());
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -231,7 +236,7 @@ fn an_output_inside_a_checkout_or_on_a_file_is_refused_whatever_the_result() {
 }
 
 #[test]
-fn a_missing_output_parent_is_created_and_a_statement_with_no_lines_is_not_written() {
+fn a_missing_output_parent_is_created_and_a_statement_with_no_lines_passes_unwritten() {
     let dir = tied_statement("parents");
     let nested = dir.join("missing/deeper/out");
     let run = run_into(&dir, "450.00", &nested);
@@ -250,7 +255,16 @@ fn a_missing_output_parent_is_created_and_a_statement_with_no_lines_is_not_writt
     )
     .unwrap();
     let empty = dir.join("empty");
-    assert_refused(&run_into(&dir, "500.00", &empty), "nothing to import");
+    let run = run_into(&dir, "500.00", &empty);
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    let result = pyjson::loads(&String::from_utf8(run.stdout).unwrap()).unwrap();
+    assert_eq!(text(&result, "status"), "PASS");
+    assert_eq!(result.at("line_count").as_plain_int(), Some(&0.into()));
+    assert!(matches!(result.at("xero_csv"), Json::Null));
+    assert_eq!(
+        text(&result, "xero_csv_note"),
+        "The statement has no lines, so Xero has nothing to import and no file was written."
+    );
     assert!(!empty.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

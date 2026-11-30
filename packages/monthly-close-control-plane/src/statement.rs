@@ -141,8 +141,8 @@ fn parse(row: &loader::CsvRow, path: &str, source: &SourceSnapshot, currency: &s
 
 /// Ties out the statement at `path`. With `output`, which must be a new
 /// directory outside version control whatever the result, a statement that
-/// passes is also written there as a Xero CSV bank statement; one that does
-/// not is not.
+/// passes and has lines is also written there as a Xero CSV bank statement,
+/// and `xero_csv_note` says why any other is not.
 pub fn statement_tie_out(
     path: &Path,
     currency: &str,
@@ -164,15 +164,25 @@ pub fn statement_tie_out(
         let source = SourceSnapshot::capture(path, "Statement")?;
         let (mut result, rows) = review(&source, currency, &stated)?;
         if let Some(output) = output {
-            let written = if result.at("status").is_str("PASS") {
-                let csv = xero_csv(&rows)?;
+            let (written, note) = if !result.at("status").is_str("PASS") {
+                (
+                    Json::Null,
+                    Some("The statement lists findings, so no file was written."),
+                )
+            } else if let Some(csv) = xero_csv(&rows)? {
                 let directory =
                     publication::write_new_files(output, || Ok(vec![(XERO_FILE.into(), csv)]))?;
-                Json::str(&pypath::text(&directory.join(XERO_FILE)))
+                (Json::str(&pypath::text(&directory.join(XERO_FILE))), None)
             } else {
-                Json::Null
+                (
+                    Json::Null,
+                    Some(
+                        "The statement has no lines, so Xero has nothing to import and no file was written.",
+                    ),
+                )
             };
             result.set("xero_csv", written);
+            result.set("xero_csv_note", note.map_or(Json::Null, Json::str));
         }
         Ok(result)
     })
@@ -180,17 +190,15 @@ pub fn statement_tie_out(
 
 /// The statement's lines as a Xero CSV bank statement: a header row, then one
 /// row per line with its date as DD/MM/YYYY and its signed amount. Opening and
-/// closing balances and the account are left out, as Xero asks.
-fn xero_csv(rows: &[Row]) -> Result<Vec<u8>> {
+/// closing balances and the account are left out, as Xero asks. `None` when
+/// the statement has no lines, as Xero has nothing to import.
+fn xero_csv(rows: &[Row]) -> Result<Option<Vec<u8>>> {
     let lines: Vec<_> = rows
         .iter()
         .filter_map(|row| Some((row, row.amount.as_ref()?)))
         .collect();
     if lines.is_empty() {
-        return Err(
-            "The statement has no lines, so Xero has nothing to import; run it without --output."
-                .into(),
-        );
+        return Ok(None);
     }
     if lines.len() >= XERO_ROWS {
         return Err(format!(
@@ -211,7 +219,7 @@ fn xero_csv(rows: &[Row]) -> Result<Vec<u8>> {
             &description,
         ]));
     }
-    Ok(csv.into_bytes())
+    Ok(Some(csv.into_bytes()))
 }
 
 fn break_json(code: &str, row: &Row, expected: &Decimal, reason: String) -> Json {
@@ -741,7 +749,7 @@ mod tests {
     fn the_xero_csv_holds_each_line_and_no_balance() {
         let (_, rows) = run_stated(&TIES, None, None).unwrap();
         assert_eq!(
-            String::from_utf8(xero_csv(&rows).unwrap()).unwrap(),
+            String::from_utf8(xero_csv(&rows).unwrap().unwrap()).unwrap(),
             "Date,Amount,Description\r\n02/09/2026,-250.00,Item\r\n03/09/2026,100.50,Item\r\n20/09/2026,-50.50,Item\r\n"
         );
         let rows = [
@@ -749,17 +757,14 @@ mod tests {
             line("Fee, monthly", "12"),
         ];
         assert_eq!(
-            String::from_utf8(xero_csv(&rows).unwrap()).unwrap(),
+            String::from_utf8(xero_csv(&rows).unwrap().unwrap()).unwrap(),
             "Date,Amount,Description\r\n05/01/2026,-1.50,\"'=HYPERLINK(\"\"x\"\")\"\r\n05/01/2026,12.00,\"Fee, monthly\"\r\n"
         );
     }
 
     #[test]
     fn a_statement_with_no_lines_is_not_written_for_xero() {
-        assert_eq!(
-            xero_csv(&[]).unwrap_err(),
-            "The statement has no lines, so Xero has nothing to import; run it without --output."
-        );
+        assert_eq!(xero_csv(&[]).unwrap(), None);
     }
 
     #[test]

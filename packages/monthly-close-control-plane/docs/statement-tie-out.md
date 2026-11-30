@@ -79,11 +79,17 @@ the statement is read, whatever the result, so an existing directory (an
 earlier run's included), a file or a link at that path, or a directory inside
 a checkout, exits `1` and nothing is reviewed. A statement that lists any
 finding is not written, and the JSON's `xero_csv` is `null`; otherwise
-`xero_csv` names the file. The file is written under a temporary name and
-renamed into place, so an interrupted run leaves no partial
-`xero-statement.csv`. A statement with no lines, or with 100,000 lines or more
-(Xero imports at most 100,000 rows), is refused with exit `1` and nothing
-written.
+`xero_csv` names the file. A statement with no lines is reviewed as usual and
+exits by its result, but nothing is written, as Xero has nothing to import.
+Whenever no file is written, `xero_csv_note` says why; otherwise it is
+`null`. A statement with 100,000 lines or more (Xero imports at most 100,000
+rows) is refused with exit `1` and nothing written.
+
+The file is written under a temporary name and renamed into place, so an
+interrupted run never leaves a partly written `xero-statement.csv`. A run
+killed between the 2 steps can leave an empty `xero-statement.csv` beside the
+temporary file; the directory then exists, so the next run into it is
+refused.
 
 ## Limits
 
