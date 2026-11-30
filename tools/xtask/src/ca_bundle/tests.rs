@@ -152,6 +152,29 @@ fn a_reworded_notice_is_an_error() {
 }
 
 #[test]
+fn curl_runs_without_curlrc_or_globbing_over_https_only() {
+    assert_eq!(
+        curl_args("https://fixture.example/[1]"),
+        [
+            "--disable",
+            "--globoff",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-time",
+            "60",
+            "--",
+            "https://fixture.example/[1]",
+        ]
+    );
+}
+
+#[test]
 fn fetch_requires_https() {
     assert_eq!(
         fetch("http://fixture.example/wheel.whl"),

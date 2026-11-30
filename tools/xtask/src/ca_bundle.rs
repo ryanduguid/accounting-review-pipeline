@@ -60,12 +60,12 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     fetch_with("curl", url)
 }
 
-/// Fetch `url` over HTTPS only with `curl` (a parameter so a test can name a missing program).
-fn fetch_with(curl: &str, url: &str) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://") {
-        return Err(format!("refusing a URL that is not HTTPS: {url}"));
-    }
-    let args = [
+/// The `curl` arguments: `--disable` leads (curl reads it only as the first argument, so no `.curlrc`
+/// applies) and `--globoff` stops `{}` and `[]` in the URL from being expanded.
+fn curl_args(url: &str) -> Vec<&str> {
+    vec![
+        "--disable",
+        "--globoff",
         "--fail",
         "--silent",
         "--show-error",
@@ -74,12 +74,19 @@ fn fetch_with(curl: &str, url: &str) -> Result<Vec<u8>, String> {
         "=https",
         "--proto-redir",
         "=https",
-    ];
-    let output = Command::new(curl)
-        .args(args)
-        .args(["--max-time", "60", "--", url])
-        .stdin(Stdio::null())
-        .output();
+        "--max-time",
+        "60",
+        "--",
+        url,
+    ]
+}
+
+/// Fetch `url` over HTTPS only with `curl` (a parameter so a test can name a missing program).
+fn fetch_with(curl: &str, url: &str) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("refusing a URL that is not HTTPS: {url}"));
+    }
+    let output = Command::new(curl).args(curl_args(url)).stdin(Stdio::null()).output();
     let output = output.map_err(|error| format!("{curl}: {error}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     output
