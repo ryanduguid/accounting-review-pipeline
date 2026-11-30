@@ -469,7 +469,7 @@ fn dangling_output_links_publish_only_beneath_the_working_directory() {
             .unwrap();
         let before = fs::read(&cache).unwrap();
         let server_cache = cache.clone();
-        let proxy = Proxy::new(2, move |request| {
+        let proxy = Proxy::new(3, move |request| {
             service_reply(request, &server_cache, false, false)
         });
         let output = run(export_command(
@@ -862,7 +862,7 @@ fn assert_token_selection(selection: TokenSelection) {
         })
         .collect();
     let server_cache = caches[selected].clone();
-    let proxy = Proxy::new(2, move |request| {
+    let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)
     });
     let output = run(selection_command(&layout, selection, &proxy));
@@ -943,7 +943,7 @@ fn native_refresh_transport_failure_preserves_cache_and_recovers() {
     assert_eq!(cache_snapshot(&cache), before);
     assert_eq!(owned_inventory(&layout.root.0), inventory);
     let server_cache = cache.clone();
-    let proxy = Proxy::new(3, move |request| {
+    let proxy = Proxy::new(4, move |request| {
         service_reply(request, &server_cache, true, false)
     });
     let cmd = selection_command(&layout, TokenSelection::BlankFlag, &proxy);
@@ -985,7 +985,7 @@ fn assert_empty_root_refusal(layout: &TokenLayout, cache: &Path, key: &str, empt
 
 fn assert_valid_roots_recover(layout: &TokenLayout, cache: &Path) {
     let server_cache = cache.to_path_buf();
-    let proxy = Proxy::new(2, move |request| {
+    let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)
     });
     let output = run(selection_command(layout, TokenSelection::BlankFlag, &proxy));
