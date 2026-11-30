@@ -1572,5 +1572,9 @@ fn main() -> Result<()> {
         .name("readiness-differential".into())
         .stack_size(32 * 1024 * 1024)
         .spawn(move || run(args))?;
-    worker.join().map_err(|_| "differential command panicked")?
+    finish_worker(worker.join())
+}
+
+fn finish_worker(joined: thread::Result<Result<()>>) -> Result<()> {
+    joined.map_err(|_| "differential command panicked")?
 }

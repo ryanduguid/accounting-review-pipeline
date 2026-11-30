@@ -4019,6 +4019,73 @@ fn with_faulty_file_named(request: &Json, expected: &Json) -> Option<Json> {
     )]))
 }
 
+/// The text of a file the oracle returned as hex.
+fn unhex(raw: &Json) -> Result<String> {
+    let raw = raw
+        .as_pystr()
+        .and_then(PyStr::to_utf8)
+        .ok_or("Invalid oracle file.")?;
+    let bytes: Vec<u8> = (0..raw.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16))
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(String::from_utf8(bytes)?)
+}
+
+/// The Python reference predates the transposition hints, which appear only
+/// when a balance difference is a nonzero multiple of 9 cents: added to its
+/// `reconcile` result, and to the `reconciliation.json` and BLOCKED notice it
+/// renders, they are the native output.
+fn with_transposition_hints(request: &Json, expected: &Json) -> Result<Option<Json>> {
+    use monthly_close_control_plane::reconciliation::transposition_hints;
+    let operation = request.at("op");
+    let Some(result) = expected
+        .get("ok")
+        .filter(|_| operation.is_str("reconcile") || operation.is_str("reconcile_render"))
+    else {
+        return Ok(None);
+    };
+    let rendered = operation.is_str("reconcile_render");
+    let mut pack = if rendered {
+        pyjson::loads(&unhex(result.at("reconciliation.json"))?)
+            .ok()
+            .ok_or("Invalid oracle reconciliation JSON.")?
+    } else {
+        result.clone()
+    };
+    let hints = transposition_hints(&pack);
+    if hints.is_empty() {
+        return Ok(None);
+    }
+    let paragraphs: String = hints
+        .iter()
+        .map(|hint| {
+            format!(
+                "<p class='notice'>{}</p>",
+                hint.as_pystr().unwrap().to_utf8().unwrap()
+            )
+        })
+        .collect();
+    pack.set("hints", Json::Array(hints));
+    let result = if rendered {
+        let mut files = result.clone();
+        let notice = "This run has no carry-forward file.</p>";
+        let html =
+            unhex(files.at("review.html"))?.replacen(notice, &format!("{notice}{paragraphs}"), 1);
+        files.set("review.html", Json::str(&hex(html.as_bytes())));
+        files.set(
+            "reconciliation.json",
+            Json::str(&hex((pyjson::pretty_utf8(&pack)? + "\n").as_bytes())),
+        );
+        files
+    } else {
+        pack
+    };
+    let mut expected = expected.clone();
+    expected.set("ok", result);
+    Ok(Some(expected))
+}
+
 fn with_licence_notices(request: &Json, expected: &Json) -> Result<Option<Json>> {
     const CLI_NOTICE: &str = concat!(
         "\nCopyright 2026 Ryan Duguid. No warranty.\n",
@@ -4089,11 +4156,14 @@ fn run_batch(corpus: &Corpus, python: &Path, root: &Path, executable: &Path) -> 
     for (index, ((name, actual), expected)) in names.iter().zip(&actual).zip(&expected).enumerate()
     {
         let value = probe::decode(expected)?;
-        let licensed = with_licence_notices(&corpus.0[index], &value)?;
-        let amended = with_faulty_file_named(&corpus.0[index], licensed.as_ref().unwrap_or(&value))
-            .or(licensed);
+        let hinted = with_transposition_hints(&corpus.0[index], &value)?;
+        let current = hinted.as_ref().unwrap_or(&value);
+        let licensed = with_licence_notices(&corpus.0[index], current)?;
+        let amended =
+            with_faulty_file_named(&corpus.0[index], licensed.as_ref().unwrap_or(current))
+                .or(licensed);
         if probe::encode(&probe::decode(actual)?)
-            != probe::encode(amended.as_ref().unwrap_or(&value))
+            != probe::encode(amended.as_ref().unwrap_or(current))
         {
             mismatches += 1;
             if mismatches <= 12 {

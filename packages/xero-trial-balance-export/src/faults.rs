@@ -3,8 +3,9 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Test-only failure injection at operating-system calls no test can make
-//! fail: reading a directory entry's type, finding the running executable and
-//! reading the clock. Compiled into test builds only.
+//! fail: socket set-up (socket, reuse_address, nonblocking), random bytes,
+//! the runtime, the home folder, spawning git, try_wait and lock_write.
+//! Compiled into test builds only.
 
 use std::cell::RefCell;
 use std::path::Path;
