@@ -6,7 +6,7 @@
 - **Repository**: https://github.com/ryanduguid/accounting-review-pipeline/tree/main/packages/evatt
 - **Distribution name**: `evatt`
 - **Runtime**: standalone Rust binary; no Python import or installed Python
-- **CLI command**: `evatt`, with the subcommands `redact`, `restore`, `verify`, `disclosure-record` and `disclosure-check`
+- **CLI command**: `evatt`, with the subcommands `redact`, `restore`, `verify`, `disclosure-record`, `disclosure-check` and `hook`
 - **Domain**: Local pseudonymisation of Australian client data in markdown, so a document can be handed to an external model without the identifiers in it.
 - **Release state**: 1.0.0 is an unreleased Rust binary. Build with `cargo build --locked --release`; there is no release caller until a Rust release path is approved. The prior Python release is 0.2.0 and was never on PyPI.
 
@@ -17,7 +17,9 @@
 - `src/redact.rs`: The 3 passes. Structured identifiers by check digit, then known entities from the map, then a residual sweep that halts rather than guessing.
 - `src/verify.rs`: Reverses the entity map over a model's answer. Named entities only.
 - `src/verify.rs`: Re-scans an already sanitised file and reports every reason it is not clean, naming finding kinds and line numbers without printing detected values.
-- `src/cli.rs` and `src/commands.rs`: `redact`, `restore`, `verify`, `disclosure-record` and `disclosure-check`, and the question every command asks git about the map before it runs.
+- `src/cli.rs` and `src/commands.rs`: `redact`, `restore`, `verify`, `disclosure-record`, `disclosure-check` and `hook`, and the question every command asks git about the map before it runs.
+- `src/hook.rs`: `hook post-tool` and `hook pre-tool`, which mask identifiers in tool results and restore them in tool arguments through a git-ignored session map.
+- `src/hook/reader.rs`: how `hook post-tool` reads numbers (the README's 'How the hook reads numbers').
 
 ## Architectural boundaries
 1. **No network step.** evatt's code has no HTTP, API or model call, and `tests/no_network.rs` checks that with a denylist, not a proof. Evatt reads the map locally and has no step that sends it anywhere. Dependencies, FFI, subprocesses and transfers by other tools have not been fully excluded.

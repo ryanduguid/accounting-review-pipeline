@@ -7,7 +7,7 @@ use crate::{
     Result, isodate,
     loader::{self, SourceSnapshot},
     pyjson::{self, Json, LoadError, PyStr},
-    pytext,
+    pypath, pytext,
     viewer::{self, VerifiedPack},
 };
 use std::{
@@ -202,8 +202,9 @@ fn responses(
         let message = match error {
             LoadError::Invalid => diagnostic.unwrap(),
             LoadError::DuplicateKey(key) => format!(
-                "close-review-pack.json: member {} appears more than once",
-                pytext::repr_code_points(&key.0)
+                "{}: member {} appears more than once",
+                pypath::text(Path::new(source.path.file_name().unwrap_or_default())),
+                pytext::repr_os(&crate::redact::credentials(&key.os_text()))
             ),
             LoadError::Crash(reason) => reason,
         };
@@ -253,10 +254,26 @@ fn responses(
             );
         }
         seen.insert(key.clone());
-        result.push(row.clone());
+        result.push(Json::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), redacted_response(name, value)))
+                .collect(),
+        ));
     }
     result.sort_by_key(|row| row.at("query_id").as_pystr().unwrap().clone());
     Ok((result, Some(source.sha256)))
+}
+/// A response's free text with its credential-shaped values replaced.
+fn redacted_response(name: &PyStr, value: &Json) -> Json {
+    if ["explanation", "evidence_reference", "reviewer"]
+        .iter()
+        .any(|key| name.is(key))
+    {
+        Json::Str(value.as_pystr().expect("checked response field").redacted())
+    } else {
+        value.clone()
+    }
 }
 pub fn compare_packs(config: &CompareConfig) -> Result<Json> {
     compare_with(
@@ -284,6 +301,8 @@ pub fn compare_with(
         current_pack,
         capture(&config.current_tb, "Comparison trial balance")?,
     )?;
+    crate::drivers::unredacted_keys(&previous.document)?;
+    crate::drivers::unredacted_keys(&current.document)?;
     if previous.tenant != current.tenant {
         return Err("Compared packs must belong to the same tenant.".into());
     }
@@ -486,5 +505,35 @@ mod tests {
             scope_changes(&previous, &pack("2026-09-30", "2026-10-31", "b")),
             vec!["gst_mapping"]
         );
+    }
+
+    #[test]
+    fn response_free_text_is_redacted_and_its_keys_kept() {
+        let token = concat!("Zq7Lm2Xv9Rt4Kp8Wn3", "Hs6Jd1Fb5Gc0Ya");
+        let value = Json::str(&format!("Bearer {token}"));
+        let text = |name: &str| {
+            let read = redacted_response(&PyStr::from(name), &value);
+            read.as_pystr().and_then(PyStr::to_utf8).unwrap()
+        };
+        crate::redact::begin();
+        for name in ["explanation", "evidence_reference", "reviewer"] {
+            assert_eq!(text(name), "Bearer [REDACTED credential 1]", "{name}");
+        }
+        assert_eq!(text("query_id"), format!("Bearer {token}"));
+        // Half an emoji beside a credential (no UTF-8 form) is still redacted.
+        let beside = PyStr(
+            [0xD83D]
+                .into_iter()
+                .chain(PyStr::from(format!(" token={token}").as_str()).0)
+                .collect(),
+        );
+        let expected = PyStr(
+            [0xD83D]
+                .into_iter()
+                .chain(PyStr::from(" token=[REDACTED credential 1]").0)
+                .collect(),
+        );
+        let read = redacted_response(&PyStr::from("reviewer"), &Json::Str(beside));
+        assert_eq!(read.as_pystr(), Some(&expected));
     }
 }

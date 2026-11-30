@@ -346,7 +346,7 @@ fn native_headless_authorisation_saves_tokens_then_exports_a_balanced_report() {
     assert!(saved.at("refresh_token").is_str("fabricated-refresh"));
     let before = fs::read(&cache).unwrap();
     let server_cache = cache.clone();
-    let proxy = Proxy::new(2, move |request| {
+    let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)
     });
     let path = layout.work.join("export/tb.csv");

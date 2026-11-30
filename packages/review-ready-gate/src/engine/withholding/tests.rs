@@ -345,3 +345,73 @@ PAYGW_OPENING,100.00
         ]
     );
 }
+
+/// The ias-ready statement with the instalment labels `extra` appended.
+fn instalment(extra: &str) -> Vec<String> {
+    let statement = format!("Label,Amount\nW1,24000\nW2,5200\nW5,5200\n4,5200\n{extra}");
+    reasons(&review("ias", &[(STATEMENT, &statement)]))
+}
+
+#[test]
+fn the_instalment_at_5a_is_t1_times_the_rate_with_the_cents_dropped() {
+    // The ATO's example: 20,100 at 1.7% is 341.70, and 341 is reported.
+    assert!(instalment("T1,20100\nT2,1.7\n5A,341\n").is_empty());
+    // The varied rate at T3 replaces T2.
+    assert!(instalment("T1,20100\nT2,1.7\nT3,2\n5A,402\n").is_empty());
+    // Nil income, and a rate of nil, give a nil instalment.
+    assert!(instalment("T1,0\nT2,1.7\n5A,0\n").is_empty());
+    assert!(instalment("T1,20100\nT2,0\n5A,0\n").is_empty());
+    // 10,050 at 1% is 100.50: the cents are dropped, never rounded up.
+    assert!(instalment("T1,10050\nT2,1\n5A,100\n").is_empty());
+    // An instalment reported in cents must be the exact figure.
+    assert!(instalment("T1,10050\nT2,1\n5A,100.50\n").is_empty());
+    assert_eq!(
+        instalment("T1,10050\nT2,1\n5A,100.40\n"),
+        [
+            "TIEOUT_BREAK activity_statement Activity statement 5A (100.40) is not T1 x T2 (10050 x 1% = 100.50) with the cents dropped."
+        ]
+    );
+}
+
+#[test]
+fn an_instalment_that_is_not_t1_times_the_rate_names_both_figures() {
+    assert_eq!(
+        instalment("T1,10050\nT2,1\n5A,101\n"),
+        [
+            "TIEOUT_BREAK activity_statement Activity statement 5A (101) is not T1 x T2 (10050 x 1% = 100.50) with the cents dropped."
+        ]
+    );
+    assert_eq!(
+        instalment("T1,20100\nT2,1.7\nT3,2\n5A,341\n"),
+        [
+            "TIEOUT_BREAK activity_statement Activity statement 5A (341) is not T1 x T3 (20100 x 2% = 402.00) with the cents dropped."
+        ]
+    );
+    assert_eq!(
+        instalment("T1,0\nT2,1.7\n5A,5\n"),
+        [
+            "TIEOUT_BREAK activity_statement Activity statement 5A (5) is not T1 x T2 (0 x 1.7% = 0.000) with the cents dropped."
+        ]
+    );
+}
+
+#[test]
+fn the_instalment_amount_option_and_a_statement_without_instalments_are_not_tied() {
+    assert!(instalment("").is_empty());
+    assert!(instalment("5A,999\n").is_empty());
+    assert!(instalment("T7,500\n5A,999\n").is_empty());
+    assert!(instalment("T7,500\nT8,4000\nT9,450\nT4,25\n5A,999\nT1,1\nT2,1\n").is_empty());
+}
+
+#[test]
+fn a_rate_option_statement_missing_a_label_cannot_be_tied() {
+    let untied = "TIEOUT_BREAK activity_statement Activity statement reports the PAYG instalment rate option but is missing T1, a rate at T2 or T3, or 5A, so 5A cannot be tied to T1 x the rate.";
+    for extra in [
+        "T1,20100\n5A,341\n",
+        "T1,20100\nT2,1.7\n",
+        "T2,1.7\n5A,341\n",
+        "T3,2\n",
+    ] {
+        assert_eq!(instalment(extra), [untied], "{extra}");
+    }
+}

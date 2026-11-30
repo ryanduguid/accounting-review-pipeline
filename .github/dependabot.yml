@@ -82,6 +82,15 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
 
+  # The CI helpers the workflows run.
+  - package-ecosystem: "cargo"
+    directory: "/tools/xtask"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+
   - package-ecosystem: "cargo"
     directory: "/adapters/accounting-excel-toolkit"
     schedule:
@@ -192,6 +201,7 @@ updates:
       - "/packages/review-ready-gate"
       - "/packages/xero-trial-balance-export"
       - "/tests/joined-conformance"
+      - "/tools/xtask"
     schedule:
       interval: "weekly"
     cooldown:
