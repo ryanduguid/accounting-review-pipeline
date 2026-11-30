@@ -691,6 +691,12 @@ pub fn int_cmp(value: &BigInt, bound: i64) -> Ordering {
 mod tests {
 
     #[test]
+    #[should_panic(expected = "key a checked present")]
+    fn indexing_an_absent_key_panics() {
+        super::Json::Null.at("a");
+    }
+
+    #[test]
     fn equality_keeps_different_json_types_distinct() {
         for (left, right) in [
             ("1", r#""1""#),

@@ -39,6 +39,13 @@ impl PyStr {
         self.0.iter().map(|&cp| char::from_u32(cp)).collect()
     }
 
+    /// The text with credential-shaped values replaced. Text holding a lone
+    /// surrogate (half of an emoji cut at a UTF-16 boundary) has no UTF-8
+    /// form, so it is redacted in its carried form and read back.
+    pub fn redacted(&self) -> PyStr {
+        PyStr::from_os_text(&crate::redact::credentials(&self.os_text()))
+    }
+
     pub fn is(&self, text: &str) -> bool {
         self.0.iter().copied().eq(text.chars().map(|ch| ch as u32))
     }

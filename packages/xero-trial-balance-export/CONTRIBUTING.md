@@ -54,9 +54,9 @@ also be run on demand. To move it to a newer certifi release:
    The freshness check reads the version and SHA-256 from that paragraph, so
    keep its wording.
 4. Run the local verification above, then from the repository root
-   `python -m unittest tests.test_ci_ca_bundle` and
-   `python -I .github/ci/check_ca_bundle.py`, which downloads the current
-   certifi release and must report a match.
+   `cargo test --all-features --manifest-path tools/xtask/Cargo.toml` and
+   `cargo run --manifest-path tools/xtask/Cargo.toml --features ca-bundle -- check-ca-bundle`,
+   which downloads the current certifi release and must report a match.
 
 ## Pull requests
 

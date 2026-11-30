@@ -7,6 +7,14 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 - `apps/grant-acquittal-workpapers/examples/setup_utility.rs` (`[[example]]` target `setup_utility`): Rust port of `apps/grant-acquittal-workpapers/setup_utility.py`, which it replaced. Uses the crate's existing `pyjson`, `oserror` and `argtheme` modules with zero new `Cargo.lock` dependencies, enforces workspace and `--summary` isolation, invokes the Rust `utility_workflows` example when present in the target pipeline checkout and falls back to `utility_workflows.py` when replaying older pipeline commits.
 - `packages/monthly-close-control-plane/examples/utility_results.rs` and `packages/monthly-close-control-plane/examples/utility_workflows.rs` (`[[example]]` target `utility_workflows`): Rust port of `examples/utility_results.py` and `examples/utility_workflows.py`. Reuses the crate's `pyjson`, `pypath`, `decimal` and `sha2` helpers with zero new `Cargo.lock` dependencies, kills each timed-out or failed subprocess with its descendants (a POSIX session and `killpg` on Unix, a job object on Windows) and preserves the source mutation guard and provenance checks.
 
+## Ported CI helpers
+
+- `tools/xtask` (`xtask select-paths`, and `xtask check-ca-bundle` behind the `ca-bundle` feature): Rust port of `.github/ci/select_paths.py` and `.github/ci/check_ca_bundle.py`, which it replaced with their tests `tests/test_ci_paths.py` and `tests/test_ci_ca_bundle.py`. Path selection uses the standard library alone; the CA bundle check adds `serde_json`, `sha2` and `miniz_oxide` and fetches through `curl`. The workflows build it with the runner image's stable Rust, and the `ci.yml` changes job runs its tests before every selection. A `CI_PATHS` pattern with a `[` character class is refused rather than approximated. The dependency-audit step tests moved unchanged to `tests/test_ci_audit.py` (see Differential oracles and test suites).
+
+## Ported test suites
+
+- `packages/monthly-close-control-plane/tests/fuzz_cli.rs` replays the committed `fuzz/corpus` through `close-control-fuzz` and refuses a missing corpus. It replaced `tests/test_fuzz_harness.py`, which built the same binary from Python.
+
 ## Retained `.py` entrypoints (outside callers)
 
 - `packages/monthly-close-control-plane/examples/utility_results.py`
@@ -34,13 +42,11 @@ CI in this repository runs the Rust `setup_utility` and `utility_workflows` exam
 
 These generator scripts read CPython's frozen `unicodedata` database, internal `re._parser` AST and 0.2.0 test records to emit deterministic Rust lookup tables and test fixtures.
 
-### Constraint 3: CI workflow helpers without a Rust build step
+### Canonical copy: the aggregate gate check
 
-- `.github/ci/check_ca_bundle.py`
 - `.github/ci/check_gates.py`
-- `.github/ci/select_paths.py`
 
-These scripts execute directly in GitHub Actions workflows using the runner's preinstalled Python without compiling a Rust binary first.
+This file is a byte-for-byte copy of the checker in `ryanduguid/release-policy` (`tests/test_ci_gates.py` pins its digest), so it changes there first. That repository now has a native `release-policy check-gates`; the gate jobs switch to its released binary, and this copy and its tests go, once a release-policy release includes that subcommand (0.6.0 does not).
 
 ### Differential oracles and test suites (`tests/`)
 

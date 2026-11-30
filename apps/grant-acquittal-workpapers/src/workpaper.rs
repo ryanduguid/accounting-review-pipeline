@@ -1057,12 +1057,11 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let shown = oserror::path_text(path);
     #[cfg(test)]
     faults::check("write", path).map_err(|e| Failure::Error(file_error(&e, &shown)))?;
-    let mut file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|e| Failure::Error(file_error(&e, &shown)))?;
-    file.write_all(bytes)
+        .and_then(|mut file| file.write_all(bytes))
         .map_err(|e| Failure::Error(file_error(&e, &shown)))
 }
 
@@ -1416,11 +1415,8 @@ pub fn write(result: &Json, output_raw: &str, cwd: &Path) -> Result<()> {
     }
     let tables = validated_tables(result)?;
     let report = markdown_report(result)?;
-    let parent = output
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| cwd.to_path_buf());
-    mkdir_parents(&parent).map_err(|(error, at)| {
+    let parent = output.parent().unwrap_or(cwd);
+    mkdir_parents(parent).map_err(|(error, at)| {
         let shown = at
             .strip_prefix(cwd)
             .map(oserror::path_text)
@@ -1428,7 +1424,7 @@ pub fn write(result: &Json, output_raw: &str, cwd: &Path) -> Result<()> {
         Failure::Error(os_error(&error, &shown, None))
     })?;
     let temporary =
-        temporary_directory(&parent).map_err(|e| Failure::Error(os_error(&e, &oserror::path_text(&parent), None)))?;
+        temporary_directory(parent).map_err(|e| Failure::Error(os_error(&e, &oserror::path_text(parent), None)))?;
     let outcome = (|| -> Result<()> {
         let staged = temporary.join("complete");
         std::fs::create_dir(&staged).map_err(|e| Failure::Error(os_error(&e, &oserror::path_text(&staged), None)))?;

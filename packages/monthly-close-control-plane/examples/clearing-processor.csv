@@ -1,0 +1,6 @@
+Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit
+Synthetic,CLEAR,AUD,sale-1,2026-09-03,PO-0905,Card sales gross,500.00,0
+Synthetic,CLEAR,AUD,sale-2,2026-09-04,PO-0905,Card sales gross,250.00,0
+Synthetic,CLEAR,AUD,fee-1,2026-09-05,PO-0905,Processor fees,0,21.75
+Synthetic,CLEAR,AUD,payout-1,2026-09-05,PO-0905,Payout to bank,0,728.25
+Synthetic,CLEAR,AUD,sale-3,2026-09-30,PO-1002,Card sales gross awaiting October payout,120.00,0
