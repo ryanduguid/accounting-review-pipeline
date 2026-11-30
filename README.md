@@ -182,11 +182,10 @@ namespaced tags in this repository.
 ## Releases
 
 Each active release caller uses its own namespaced annotated tag, `<component>/vMAJOR.MINOR.PATCH`,
-through a root caller pinned to a Release Policy commit. `accounting-excel-toolkit/v*` calls the
-source-archive workflow at the independently reviewed commit
-`ca5492bd09693be9e1fd47d980e2740ef8daf023`. `monthly-close-control-plane/v*` and
-`review-ready-gate/v*` call the native binary workflow at
-`d7039efe6d8c441f1f213c674902909e80535599`, which publishes the command for Linux, macOS
+through a root caller pinned to a Release Policy commit, v0.6.0's
+`c804e3f9ddfbb9ca86963680ea52d1f97ce6c4be`. `accounting-excel-toolkit/v*` calls the
+source-archive workflow. `monthly-close-control-plane/v*` and
+`review-ready-gate/v*` call the native binary workflow, which publishes the command for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.
 One tag publishes exactly one component; the
 identity gate refuses a tag whose prefix does not equal the component directory leaf and its
