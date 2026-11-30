@@ -937,11 +937,7 @@ fn run(command: &str, args: &Arguments) -> i32 {
                 })
             }
             "reconcile" => {
-                let destination =
-                    publication::require_output_outside_repository(&args.path("--output"))?;
-                if destination.exists() {
-                    return Err("Output already exists; use a new directory for each run.".into());
-                }
+                let destination = publication::require_new_output(&args.path("--output"))?;
                 let identity = |flag, field| {
                     loader::json_input_text(
                         &Json::Str(PyStr::from_os_text(args.raw(flag))),

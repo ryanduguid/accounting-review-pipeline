@@ -139,8 +139,10 @@ fn parse(row: &loader::CsvRow, path: &str, source: &SourceSnapshot, currency: &s
     })
 }
 
-/// Ties out the statement at `path`. With `output`, a statement that passes is
-/// also written there as a Xero CSV bank statement; one that does not is not.
+/// Ties out the statement at `path`. With `output`, which must be a new
+/// directory outside version control whatever the result, a statement that
+/// passes is also written there as a Xero CSV bank statement; one that does
+/// not is not.
 pub fn statement_tie_out(
     path: &Path,
     currency: &str,
@@ -156,6 +158,9 @@ pub fn statement_tie_out(
             opening: stated_balance("--opening", opening)?,
             closing: stated_balance("--closing", closing)?,
         };
+        if let Some(output) = output {
+            publication::require_new_output(output)?;
+        }
         let source = SourceSnapshot::capture(path, "Statement")?;
         let (mut result, rows) = review(&source, currency, &stated)?;
         if let Some(output) = output {
@@ -181,6 +186,12 @@ fn xero_csv(rows: &[Row]) -> Result<Vec<u8>> {
         .iter()
         .filter_map(|row| Some((row, row.amount.as_ref()?)))
         .collect();
+    if lines.is_empty() {
+        return Err(
+            "The statement has no lines, so Xero has nothing to import; run it without --output."
+                .into(),
+        );
+    }
     if lines.len() >= XERO_ROWS {
         return Err(format!(
             "The statement has {} lines, and Xero imports at most {XERO_ROWS} rows including the header; tie out and write it in shorter statements.",
@@ -740,6 +751,14 @@ mod tests {
         assert_eq!(
             String::from_utf8(xero_csv(&rows).unwrap()).unwrap(),
             "Date,Amount,Description\r\n05/01/2026,-1.50,\"'=HYPERLINK(\"\"x\"\")\"\r\n05/01/2026,12.00,\"Fee, monthly\"\r\n"
+        );
+    }
+
+    #[test]
+    fn a_statement_with_no_lines_is_not_written_for_xero() {
+        assert_eq!(
+            xero_csv(&[]).unwrap_err(),
+            "The statement has no lines, so Xero has nothing to import; run it without --output."
         );
     }
 

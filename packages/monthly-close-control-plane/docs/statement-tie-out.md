@@ -70,11 +70,20 @@ Date,Amount,Description
 Each `LINE` row becomes one row, its date as DD/MM/YYYY and its signed amount
 in one column; opening and closing balances and the account are left out, as
 Xero asks. A description starting with `=`, `+`, `-` or `@` gains a leading
-apostrophe so that a spreadsheet does not run it. Choose DD/MM/YYYY if Xero
-asks for the date format. The directory must be new and outside version
-control. A statement that lists any finding is not written, and the JSON's
-`xero_csv` is `null`; otherwise `xero_csv` names the file. A statement of
-100,000 lines or more is refused, as Xero imports at most 100,000 rows.
+apostrophe so that a spreadsheet does not run it; Xero imports that apostrophe
+as text, so the bank line shows it (`'-TRANSFER`). Choose DD/MM/YYYY if Xero
+asks for the date format.
+
+The directory must be new and outside version control. This is checked before
+the statement is read, whatever the result, so an existing directory (an
+earlier run's included), a file or a link at that path, or a directory inside
+a checkout, exits `1` and nothing is reviewed. A statement that lists any
+finding is not written, and the JSON's `xero_csv` is `null`; otherwise
+`xero_csv` names the file. The file is written under a temporary name and
+renamed into place, so an interrupted run leaves no partial
+`xero-statement.csv`. A statement with no lines, or with 100,000 lines or more
+(Xero imports at most 100,000 rows), is refused with exit `1` and nothing
+written.
 
 ## Limits
 

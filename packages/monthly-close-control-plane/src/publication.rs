@@ -251,17 +251,26 @@ fn write_review_pack_with(
     .map_err(|e| e.to_string())
 }
 
+const EXISTING_OUTPUT: &str =
+    "Output already exists. Choose a new directory to preserve the previous run.";
+
+/// The resolved `output`, refused when it lies inside a version-control
+/// checkout or already exists, a dangling symlink included, so a run never
+/// shares its directory with an earlier run's files.
+pub fn require_new_output(output: &Path) -> Result<PathBuf> {
+    let resolved = require_output_outside_repository(output)?;
+    if resolved.exists() || fs::symlink_metadata(output).is_ok() {
+        return Err(EXISTING_OUTPUT.into());
+    }
+    Ok(resolved)
+}
+
 fn write_new_with(
     output: &Path,
     render: impl FnOnce() -> Result<Vec<(String, Vec<u8>)>>,
     write: &mut impl FnMut(&mut fs::File, &[u8]) -> io::Result<()>,
 ) -> Result<PathBuf> {
-    const EXISTING_OUTPUT: &str =
-        "Output already exists. Choose a new directory to preserve the previous run.";
-    let output = require_output_outside_repository(output)?;
-    if output.exists() {
-        return Err(EXISTING_OUTPUT.into());
-    }
+    let output = require_new_output(output)?;
     let files = render()?;
     recheck_output(&output)?;
     if let Some(parent) = output.parent() {
@@ -277,13 +286,22 @@ fn write_new_with(
     let mut created = Vec::new();
     let result = (|| -> io::Result<()> {
         for (name, bytes) in files {
+            // Each file is written under a temporary name, then its final
+            // name is reserved (refusing any file already there) and the
+            // written file renamed over the reservation, so an interrupted
+            // run never leaves a partly written file under its final name.
             let path = output.join(name);
-            let mut file = fs::OpenOptions::new()
+            let staged = partial(&path)?;
+            created.push(staged.clone());
+            let mut file = fs::OpenOptions::new().write(true).open(&staged)?;
+            write(&mut file, &bytes)?;
+            drop(file);
+            fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)?;
-            created.push(path);
-            write(&mut file, &bytes)?;
+            created.push(path.clone());
+            fs::rename(&staged, &path)?;
         }
         Ok(())
     })();

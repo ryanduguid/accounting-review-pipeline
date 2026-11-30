@@ -620,7 +620,7 @@ fn reconciliation_refuses_empty_and_populated_existing_directories() {
             String::from_utf8(result.stderr)
                 .unwrap()
                 .replace("\r\n", "\n"),
-            "close-control reconcile: Output already exists; use a new directory for each run.\n"
+            "close-control reconcile: Output already exists. Choose a new directory to preserve the previous run.\n"
         );
         assert!(output.is_dir());
         assert_eq!(snapshot(&inputs.0), before, "{populated}");
