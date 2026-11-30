@@ -188,7 +188,10 @@ fn a_typed_placeholder_of_this_generation_is_never_issued_and_restores_as_typed(
                 assert_eq!(mask_tool_result(&typed, &mut map).unwrap(), typed);
             }
             let masked = mask_tool_result(&input, &mut map).unwrap();
-            assert!(masked.starts_with(&typed) && !masked.contains(clear), "{input} -> {masked}");
+            assert!(
+                masked.starts_with(&typed) && !masked.contains(clear),
+                "{input} -> {masked}"
+            );
             assert!(
                 map.entries
                     .iter()
