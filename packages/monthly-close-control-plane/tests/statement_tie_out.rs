@@ -77,6 +77,111 @@ fn a_missing_statement_or_bad_currency_exits_1() {
     }
 }
 
+/// A fresh directory under the system temporary directory holding a
+/// fabricated one-page statement that ties.
+fn tied_statement(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "closecontrol-statement-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("statement.csv"),
+        "Account,Page,Kind,Date,Description,Amount,Balance,Currency\n\
+         Fabricated cheque account,1,OPENING,2026-10-01,Opening balance,,500.00,AUD\n\
+         Fabricated cheque account,1,LINE,2026-10-03,Customer receipt,120.00,620.00,AUD\n\
+         Fabricated cheque account,1,LINE,2026-10-14,\"Fee, monthly\",-170.00,450.00,AUD\n\
+         Fabricated cheque account,1,CLOSING,2026-10-31,Closing balance,,450.00,AUD\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn a_tied_statement_is_written_for_xero_and_exits_0() {
+    let dir = tied_statement("tied");
+    let input = dir.join("statement.csv");
+    let output = dir.join("out");
+    let args = [
+        "--statement",
+        input.to_str().unwrap(),
+        "--currency",
+        "AUD",
+        "--opening",
+        "500.00",
+        "--closing=450.00",
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    let first = statement(&args);
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
+    let result = pyjson::loads(&String::from_utf8(first.stdout).unwrap()).unwrap();
+    assert_eq!(text(&result, "status"), "PASS");
+    assert!(text(&result, "xero_csv").ends_with("xero-statement.csv"));
+    assert_eq!(
+        std::fs::read_to_string(output.join("xero-statement.csv")).unwrap(),
+        "Date,Amount,Description\r\n03/10/2026,120.00,Customer receipt\r\n14/10/2026,-170.00,\"Fee, monthly\"\r\n"
+    );
+    let again = statement(&args);
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert!(again.stdout.is_empty());
+    assert!(
+        String::from_utf8(again.stderr)
+            .unwrap()
+            .contains("Output already exists")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_statement_that_does_not_tie_writes_nothing_and_exits_2() {
+    let dir = tied_statement("untied");
+    let input = dir.join("statement.csv");
+    let output = dir.join("out");
+    let cases = [
+        [example(), "500.00".into()],
+        [input.to_str().unwrap().into(), "450.01".into()],
+    ];
+    for [statement_path, closing] in cases {
+        let run = statement(&[
+            "--statement",
+            &statement_path,
+            "--currency",
+            "AUD",
+            "--closing",
+            &closing,
+            "--output",
+            output.to_str().unwrap(),
+        ]);
+        assert_eq!(run.status.code(), Some(2), "{run:?}");
+        let result = pyjson::loads(&String::from_utf8(run.stdout).unwrap()).unwrap();
+        assert_eq!(text(&result, "status"), "REVIEW");
+        assert!(matches!(result.at("xero_csv"), Json::Null));
+        assert!(!output.exists());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_malformed_stated_balance_exits_1() {
+    let output = statement(&[
+        "--statement",
+        &example(),
+        "--currency",
+        "AUD",
+        "--opening",
+        "-0.00",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("--opening must be an amount")
+    );
+}
+
 #[test]
 fn help_names_every_option() {
     let output = statement(&["--help"]);

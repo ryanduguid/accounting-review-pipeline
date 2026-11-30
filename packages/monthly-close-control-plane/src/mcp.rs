@@ -563,7 +563,8 @@ fn run_tool(name: &str, args: &Arguments) -> Option<Result<String>> {
         "scorecard" => pretty((|| scorecard::scorecard(&args.files("results")?))()),
         "payroll" => pretty((|| payroll::payroll_reperformance(&args.path("register")?))()),
         "statement" => pretty((|| {
-            statement::statement_tie_out(&args.path("statement")?, &args.text("currency")?)
+            let currency = args.text("currency")?;
+            statement::statement_tie_out(&args.path("statement")?, &currency, None, None, None)
         })()),
         "bas" => pretty((|| {
             let ledger = args.path("ledger")?;

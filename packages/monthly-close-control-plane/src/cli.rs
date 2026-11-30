@@ -239,7 +239,13 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
         "rules" => (&[], &["action"]),
         "payroll" => (&["--register"], &["--register"]),
         "statement" => (
-            &["--statement", "--currency"],
+            &[
+                "--statement",
+                "--currency",
+                "--opening",
+                "--closing",
+                "--output",
+            ],
             &["--statement", "--currency"],
         ),
         "overdue" => (
@@ -884,6 +890,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
                     "statement" => statement::statement_tie_out(
                         &args.path("--statement"),
                         args.raw("--currency"),
+                        args.optional_literal("--opening")?.as_deref(),
+                        args.optional_literal("--closing")?.as_deref(),
+                        args.optional_path("--output").as_deref(),
                     )?,
                     "fixed-assets" => fixed_assets::fixed_assets(
                         &args.path("--register"),
