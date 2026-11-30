@@ -248,7 +248,10 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
   no entry it writes nothing, names the placeholders and exits 2 with 're-read
   the source'. A placeholder from a lost or deleted map carries the old
   generation, so it refuses rather than restoring the identifier a new map
-  numbered the same. `redact`'s own placeholders, such as `TFN_01`, are never
+  numbered the same. One of this map's generation that the map has not issued
+  was typed, not minted: `post-tool` records it as itself, so `pre-tool` gives
+  it back as typed and no identifier is ever issued it.
+  `redact`'s own placeholders, such as `TFN_01`, are never
   restored, and a `HOOK_` placeholder already in the text passes through
   untouched, even inside markup (`<HOOK_..._TFN_01>`). `post-tool` reads a
   `redact` placeholder's digits like any others, with no exception: a mask that

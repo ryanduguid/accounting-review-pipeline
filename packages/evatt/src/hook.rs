@@ -22,7 +22,7 @@ use crate::{
 };
 use fancy_regex::Regex;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
@@ -131,6 +131,9 @@ impl<'a> Assigner<'a> {
         let mut next = HashMap::new();
         for (index, entry) in map.entries.iter().enumerate() {
             known.insert((entry.kind.clone(), entry.normalised.clone()), index);
+            if entry.placeholder == entry.normalised {
+                continue; // reserved by `reserve_typed`; `assign` skips it
+            }
             let ordinal = entry
                 .placeholder
                 .strip_prefix(&placeholder_prefix(&map.generation, &entry.kind))
@@ -147,9 +150,15 @@ impl<'a> Assigner<'a> {
         if let Some(&index) = self.known.get(&key) {
             return self.map.entries[index].placeholder.clone();
         }
+        let prefix = placeholder_prefix(&self.map.generation, kind);
         let ordinal = self.next.entry(kind.to_owned()).or_insert(0);
-        *ordinal += 1;
-        let placeholder = format!("{}{:02}", placeholder_prefix(&self.map.generation, kind), ordinal);
+        let placeholder = loop {
+            *ordinal += 1;
+            let placeholder = format!("{prefix}{ordinal:02}");
+            if !self.known.contains_key(&(kind.to_owned(), placeholder.clone())) {
+                break placeholder;
+            }
+        };
         self.known.insert(key.clone(), self.map.entries.len());
         self.map.entries.push(SessionEntry {
             kind: key.0,
@@ -299,7 +308,8 @@ fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Resu
 /// 8-digit TFN has no published check); every identifier wrapped where a list
 /// marker makes its end unclear; and whatever `reader::identifiers` reads.
 /// Overlapping spans merge into one placeholder. A `HOOK_` placeholder already in
-/// the text is left whole: a span crossing one keeps its digits outside it. A span
+/// the text is left whole: a span crossing one keeps its digits outside it, and
+/// one of this map's generation that it has not issued is reserved. A span
 /// in an identifier's printed form (digits, spaces and hyphens) is keyed on its
 /// digits, so its spellings share a placeholder; any other on its exact text.
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
@@ -327,6 +337,7 @@ pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
             _ => merged.push(span),
         }
     }
+    reserve_typed(text, &held, map);
     let mut assigner = Assigner::new(map);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
@@ -347,6 +358,30 @@ pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
     }
     out.push_str(&text[cursor..]);
     Ok(out)
+}
+
+/// A `held` placeholder of this map's generation that the map has not issued was
+/// typed, not minted. It is recorded as itself, so `pre-tool` gives it back as typed
+/// and `Assigner::assign` skips it: no identifier is ever issued it, in this call or
+/// a later one.
+fn reserve_typed(text: &str, held: &[(usize, usize)], map: &mut SessionMap) {
+    let prefix = format!("HOOK_{}_", map.generation);
+    let mut issued: Option<HashSet<String>> = None;
+    for &(start, end) in held {
+        let token = &text[start..end];
+        let Some((kind, _)) = token.strip_prefix(&prefix).and_then(|rest| rest.rsplit_once('_')) else {
+            continue;
+        };
+        let issued = issued.get_or_insert_with(|| map.entries.iter().map(|e| e.placeholder.clone()).collect());
+        if issued.insert(token.to_owned()) {
+            map.entries.push(SessionEntry {
+                kind: kind.to_ascii_lowercase(),
+                normalised: token.to_owned(),
+                placeholder: token.to_owned(),
+                value: token.to_owned(),
+            });
+        }
+    }
 }
 
 /// `spans` with each `held` placeholder taken out: the parts left either side,
