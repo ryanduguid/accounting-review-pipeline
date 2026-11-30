@@ -24,15 +24,35 @@ static COMPILED: LazyLock<HashMap<&'static str, Regex>> = LazyLock::new(|| {
     // See DECISIONS.md for the grammar argument. EMAIL is a bounded scanner.
     regexes::PATTERNS
         .iter()
+        .map(|&(name, expression)| (name, compile(name, expression)))
+        .collect()
+});
+
+/// The look-behind each labelled expression opens with: no letter or digit before
+/// the label.
+const LABEL_BOUNDARY: &str = "(?<!@C0@)";
+
+/// The labelled expressions without `LABEL_BOUNDARY`, for the hook, so a label
+/// glued to the word or number before it (`2024tfn: 12345678`) is read.
+static GLUED: LazyLock<HashMap<&'static str, Regex>> = LazyLock::new(|| {
+    regexes::PATTERNS
+        .iter()
+        .filter(|(name, _)| name.ends_with("_LABELLED"))
         .map(|&(name, expression)| {
-            let regex = fancy_regex::RegexBuilder::new(&regexes::expand(expression))
-                .backtrack_limit(BACKTRACK_LIMIT)
-                .build()
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
-            (name, regex)
+            let glued = expression
+                .strip_prefix(LABEL_BOUNDARY)
+                .expect("a labelled expression opens with the boundary");
+            (name, compile(name, glued))
         })
         .collect()
 });
+
+fn compile(name: &str, expression: &str) -> Regex {
+    fancy_regex::RegexBuilder::new(&regexes::expand(expression))
+        .backtrack_limit(BACKTRACK_LIMIT)
+        .build()
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
+}
 
 pub fn pattern(name: &str) -> &'static Regex {
     &COMPILED[name]
@@ -205,16 +225,23 @@ pub fn structured_spans(text: &str) -> Result<Vec<Span>> {
 
 /// The labelled spans of `kinds` alone, so a longer span of another kind, such as
 /// an email address around a TFN, cannot hide one of them, with the wrapped identifiers.
+/// A label glued to the word or number before it counts.
 pub fn labelled_and_ambiguous_of(text: &str, kinds: &[&str]) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
-    scan(text, |kind, name| kinds.contains(&kind) && name.ends_with("_LABELLED"))
+    scan(text, &GLUED, |kind, name| {
+        kinds.contains(&kind) && name.ends_with("_LABELLED")
+    })
 }
 
 /// Return the structured and wrapped identifiers from the same scan.
 pub fn structured_and_ambiguous(text: &str) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
-    scan(text, |_, _| true)
+    scan(text, &COMPILED, |_, _| true)
 }
 
-fn scan(text: &str, keep: impl Fn(&str, &str) -> bool) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
+fn scan(
+    text: &str,
+    compiled: &HashMap<&str, Regex>,
+    keep: impl Fn(&str, &str) -> bool,
+) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
     let ambiguous = ambiguous(text)?;
     let protected = merge(ambiguous.iter().map(|a| (a.start, a.end)).collect());
     let mut found = Vec::new();
@@ -230,7 +257,7 @@ fn scan(text: &str, keep: impl Fn(&str, &str) -> bool) -> Result<(Vec<Span>, Vec
             }
             continue;
         }
-        for m in matches(name, text)? {
+        for m in checked_matches(&compiled[name], text)? {
             let group = usize::from(m.len() > 1);
             let d = m.get(group).unwrap();
             if (5..10).contains(&priority) && !valid(kind, &digits(d.as_str()))? {
