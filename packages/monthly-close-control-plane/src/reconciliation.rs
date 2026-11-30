@@ -96,7 +96,7 @@ pub fn transposition_hints(pack: &Json) -> Vec<Json> {
         .filter_map(|side| {
             let amount = field(pack, &format!("{side}_difference"));
             let digits: u32 = amount.chars().filter_map(|c| c.to_digit(10)).sum();
-            (digits % 9 == 0 && digits != 0).then(|| {
+            (digits.is_multiple_of(9) && digits != 0).then(|| {
                 Json::str(&format!(
                     "The {side} difference of {amount} is divisible by 9, so 2 transposed digits in an amount are one possible cause. This is a hint, not a conclusion."
                 ))
