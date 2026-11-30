@@ -204,6 +204,60 @@ fn a_typed_placeholder_of_this_generation_is_never_issued_and_restores_as_typed(
     }
 }
 
+/// A typed placeholder never moves its kind's next ordinal, even at the largest
+/// ordinal, where moving it would overflow.
+#[test]
+fn a_typed_placeholder_never_moves_the_next_ordinal() {
+    for typed in [tag("HOOK_TFN_50"), tag(&format!("HOOK_TFN_{}", usize::MAX))] {
+        let mut map = test_map();
+        assert_eq!(mask_tool_result(&typed, &mut map).unwrap(), typed);
+        assert_eq!(
+            mask_tool_result("TFN 123456782", &mut map).unwrap(),
+            tag("TFN HOOK_TFN_01")
+        );
+        let input = format!("{typed} TFN 123456782");
+        let mut map = test_map();
+        let masked = mask_tool_result(&input, &mut map).unwrap();
+        assert_eq!(masked, format!("{typed} {}", tag("TFN HOOK_TFN_01")));
+        assert_eq!(
+            restore_tool_arguments(&masked, &map).unwrap(),
+            RestoreOutcome::Restored(input)
+        );
+    }
+}
+
+/// A label glued to the digit or letter before it is still a label, on its line
+/// (any kind) and in every labelled match (across a line break, joined by points);
+/// so is one after a JSON escape, which ends in a letter.
+#[test]
+fn a_label_glued_to_a_digit_or_letter_is_read() {
+    let mut rows = Vec::new();
+    for before in ["2024", "client", r"x\n"] {
+        for label in [
+            "tfn",
+            "abn",
+            "acn",
+            "medicare",
+            "Tax file number",
+            "business number",
+            "company number",
+        ] {
+            rows.push((format!("{before}{label}: 12345678 x"), "12345678"));
+            rows.push((format!("12345678 ({before}{label})"), "12345678"));
+        }
+        for (label, number) in [
+            ("TFN", "12.345.678"),
+            ("ABN", "12.345.678.901"),
+            ("ACN", "123.456.781"),
+            ("Medicare", "1234.56789.0"),
+        ] {
+            rows.push((format!("{before}{label}:\n{number}"), number));
+        }
+    }
+    rows.push(("51824753556tfn: 12345678".into(), "12345678"));
+    assert_identifiers_masked(&rows.iter().map(|(input, id)| (input.as_str(), *id)).collect::<Vec<_>>());
+}
+
 /// Masks each input on a fresh map: its identifier must lie inside one placeholder
 /// and the text restore exactly, unless it holds another map's placeholder.
 fn assert_identifiers_masked(rows: &[(&str, &str)]) {
