@@ -481,6 +481,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_trailing_separator_ends_the_options_without_an_argument() {
+        let options = parse(&["--payments-only".into(), "--".into()], "export-tb", false);
+        assert!(matches!(options, Ok(Some(Options { cash: true, .. }))));
+    }
+
+    #[test]
     fn startup_failure_and_worker_panic_return_distinct_command_errors() {
         let start = finish_worker(Err(io::Error::other("synthetic startup failure")))
             .err()

@@ -138,10 +138,11 @@ pub(crate) fn field_value(field: &str, value: &Json) -> Result<String> {
                 "{field} requires a decimal string with at most two places."
             ));
         }
-        return Decimal::parse(raw)
+        // `invoice_money` allows at most 18 integer digits and 2 places, far below the output ceiling.
+        return Ok(Decimal::parse(raw)
             .unwrap()
             .format_places(2)
-            .ok_or_else(|| "decimal output exceeds available memory".into());
+            .expect("an invoice amount fits fixed output"));
     }
     Ok(raw.into())
 }
@@ -1506,5 +1507,20 @@ mod tests {
         assert_eq!(findings[0].status, "NOT_READY");
         assert_eq!(findings[0].reason, "Human transcription review is missing.");
         assert_eq!(evidence.len(), 3);
+    }
+
+    #[test]
+    fn unreadable_and_unresolvable_document_inputs_are_refused() {
+        let temp = TempDir::new();
+        let dir = temp.join("dir");
+        fs::create_dir(&dir).unwrap();
+        // A directory opens but cannot be read.
+        let error = capture(&dir, 10).err().unwrap();
+        assert!(error.starts_with("Cannot read document input "), "{error}");
+        let error = member(&dir, "na\0me", 10).err().unwrap();
+        assert_eq!(error, "Cannot resolve document input na\0me.");
+        // An empty root cannot be made absolute, though the joined name can.
+        let error = member(Path::new(""), "name", 10).err().unwrap();
+        assert_eq!(error, "Cannot resolve document input name.");
     }
 }
