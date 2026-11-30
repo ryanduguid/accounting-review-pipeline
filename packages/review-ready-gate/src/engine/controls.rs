@@ -69,9 +69,7 @@ fn contradiction_finding(reason: String, link: Option<&EvidenceLink>) -> Finding
         reason,
         "Return the pack. Reconcile the self-review answer against the posted figures and supporting artefacts.",
     );
-    if let Some(ev) = link {
-        finding = finding.with_evidence(ev.clone());
-    }
+    finding.evidence.extend(link.cloned());
     finding
 }
 
@@ -190,13 +188,12 @@ fn no_declared_bank_accounts(evidence: &[SourceEvidence]) -> Finding {
         "The self-review declares no bank_accounts, so no bank account can be confirmed reconciled at period end.",
         "Return the pack. List every bank account's AccountID under bank_accounts; an entity without a bank account is outside the year_end profile.",
     );
-    if let Some(sha) = evidence_digest(evidence, "self_review.json") {
-        finding = finding.with_evidence(EvidenceLink {
-            file: "self_review.json".into(),
-            sha256: sha,
-            locator: "key:bank_accounts".into(),
-        });
-    }
+    let link = evidence_digest(evidence, "self_review.json").map(|sha| EvidenceLink {
+        file: "self_review.json".into(),
+        sha256: sha,
+        locator: "key:bank_accounts".into(),
+    });
+    finding.evidence.extend(link);
     finding
 }
 
@@ -345,13 +342,12 @@ fn apply_schedule_requirements(
             reason,
             "Return the pack. Supply the supporting evidence required by the schedules present.",
         );
-        if let Some(sha) = &self_sha {
-            finding = finding.with_evidence(EvidenceLink {
-                file: "self_review.json".into(),
-                sha256: sha.clone(),
-                locator: format!("schedule:{schedule}"),
-            });
-        }
+        let link = self_sha.as_ref().map(|sha| EvidenceLink {
+            file: "self_review.json".into(),
+            sha256: sha.clone(),
+            locator: format!("schedule:{schedule}"),
+        });
+        finding.evidence.extend(link);
         findings.push(finding);
     }
     required_files
@@ -367,6 +363,7 @@ fn referenced_pack_files(
     let mut referenced: BTreeSet<String> =
         slots.iter().map(|slot| slot.filename.to_owned()).collect();
     referenced.extend(schedule_files.iter().cloned());
+    referenced.insert(super::manifest::FILENAME.to_owned());
     for row in loaded.tie_out_matrix.iter().flatten() {
         if !row.source_file.is_empty() {
             referenced.insert(row.source_file.clone());

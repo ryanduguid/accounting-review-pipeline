@@ -226,6 +226,7 @@ pub fn execute(input: &Json) -> Result<Json> {
                 &string(3),
                 &string(4),
                 &string(5),
+                None,
             ))
         }
         "csv_artifact" => {
@@ -244,6 +245,7 @@ pub fn execute(input: &Json) -> Result<Json> {
                 &string(2),
                 "accrual",
                 "2026-06-30T12:34:56+00:00",
+                None,
             );
             Ok(Json::object([
                 (
@@ -311,6 +313,15 @@ pub fn run() {
 #[cfg(test)]
 mod regression {
     use super::*;
+
+    #[test]
+    fn a_non_decimal_amount_is_refused() {
+        let values = Json::Array(vec![Json::str("not a decimal"); 4]);
+        assert_eq!(
+            amounts(&values).err().unwrap().stderr.trim_end(),
+            "invalid internal decimal"
+        );
+    }
 
     fn compare_captured_cases(captured: &Json) -> std::result::Result<(), String> {
         let Some(Json::Array(cases)) = captured.get("cases") else {

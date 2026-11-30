@@ -563,7 +563,9 @@ fn run_tool(name: &str, args: &Arguments) -> Option<Result<String>> {
         "scorecard" => pretty((|| scorecard::scorecard(&args.files("results")?))()),
         "payroll" => pretty((|| payroll::payroll_reperformance(&args.path("register")?))()),
         "statement" => pretty((|| {
-            statement::statement_tie_out(&args.path("statement")?, &args.text("currency")?)
+            let statement = args.path("statement")?;
+            let currency = args.text("currency")?;
+            statement::statement_tie_out(&statement, &currency, None, None, None)
         })()),
         "bas" => pretty((|| {
             let ledger = args.path("ledger")?;
@@ -667,6 +669,7 @@ fn discover() -> Json {
 }
 
 fn call(id: Json, params: Option<&Json>, root: &Root) -> Json {
+    crate::redact::begin();
     let name = params
         .and_then(|params| params.get("name"))
         .and_then(Json::as_pystr)

@@ -5,7 +5,7 @@
 //! Publish complete bytes, retaining recovery files after flush and rename failures.
 use crate::{
     Failure, Result, paths,
-    pyjson::{self, Json},
+    pyjson::{self, Json, PyStr},
     pypath, report,
 };
 use sha2::{Digest, Sha256};
@@ -310,8 +310,9 @@ pub fn manifest(
     date: &str,
     basis: &str,
     generated_at: &str,
+    organisation: Option<&Json>,
 ) -> Json {
-    Json::object([
+    let head = [
         ("schema_version", Json::str("xero-source-manifest.v1")),
         ("mode", Json::str("live")),
         ("source_system", Json::str("xero-trial-balance-export")),
@@ -322,6 +323,10 @@ pub fn manifest(
                 ("tenant_name", tenant.at("tenantName").clone()),
             ]),
         ),
+    ];
+    // After entity_ref: which currency and GST basis the figures are in.
+    let organisation = organisation.map(|value| ("organisation", value.clone()));
+    let tail = [
         (
             "report",
             Json::object([
@@ -342,13 +347,21 @@ pub fn manifest(
                 ("generated_at", Json::str(generated_at)),
             ]),
         ),
-    ])
+    ];
+    Json::Object(
+        head.into_iter()
+            .chain(organisation)
+            .chain(tail)
+            .map(|(key, value)| (PyStr::from(key), value))
+            .collect(),
+    )
 }
 
 pub fn write_manifest(
     path: &Path,
     digest: &str,
     tenant: &Json,
+    organisation: &Json,
     date: &str,
     basis: &str,
     quiet: bool,
@@ -356,11 +369,16 @@ pub fn write_manifest(
     let generated_at = jiff::Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%:z")
         .to_string();
-    let payload = format!(
-        "{}\n",
-        pyjson::pretty(&manifest(path, digest, tenant, date, basis, &generated_at))
-    )
-    .into_bytes();
+    let document = manifest(
+        path,
+        digest,
+        tenant,
+        date,
+        basis,
+        &generated_at,
+        Some(organisation),
+    );
+    let payload = format!("{}\n", pyjson::pretty(&document)).into_bytes();
     let manifest = manifest_path(path);
     let directory = path.parent().unwrap();
     let (temp, file) = temporary(directory, ".manifest.json.tmp").map_err(|e| Failure::message(format!("error: wrote {} but cannot write a temporary manifest in {} ({}); the export is complete and its SHA-256 is {digest}.", shown_path(path, quiet), pypath::text(directory), e.stderr.trim())))?;
@@ -492,7 +510,17 @@ mod tests {
             ("tenantName", Json::str("Synthetic Organisation")),
         ]);
         let before = jiff::Timestamp::now();
-        let manifest = write_manifest(&csv, "digest", &tenant, "2026-06-30", "cash", true).unwrap();
+        let organisation = Json::object([]);
+        let manifest = write_manifest(
+            &csv,
+            "digest",
+            &tenant,
+            &organisation,
+            "2026-06-30",
+            "cash",
+            true,
+        )
+        .unwrap();
         let manifest = pyjson::loads(&fs::read_to_string(manifest).unwrap()).unwrap();
         let generated = report::text(manifest.at("export").at("generated_at"));
         // RFC 3339 with whole seconds and +00:00, never Z.
