@@ -39,6 +39,8 @@ original_add_argument=argparse.ArgumentParser.add_argument
 def add_argument(self,*args,**kwargs):
     if '--token-file' in args:
         kwargs['help']=kwargs['help'].replace('module-adjacent','executable-adjacent')
+    if '--no-manifest' in args:
+        kwargs['help']="Do not write the <out>.manifest.json that records the tenant, basis, SHA-256 of the export and the organisation's base currency, GST basis and country code, and skip the Xero Organisation request that reads them"
     return original_add_argument(self,*args,**kwargs)
 argparse.ArgumentParser.add_argument=add_argument
 sys.path.insert(0,sys.argv.pop(1))
