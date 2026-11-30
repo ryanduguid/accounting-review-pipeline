@@ -727,4 +727,26 @@ mod rendering_contract_tests {
             comment
         );
     }
+
+    #[test]
+    fn unusable_output_and_work_tree_paths_are_refused() {
+        let error = require_output_outside_repository(Path::new("out\0put")).unwrap_err();
+        assert!(error.contains("cannot resolve output path"), "{error}");
+        let error = enclosing_configured_tree(
+            Path::new("pack"),
+            Some(OsStr::new("tree\0name")),
+            pypath::file_id,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "cannot resolve GIT_WORK_TREE");
+    }
+
+    #[test]
+    fn money_refuses_output_beyond_the_fixed_point_ceiling() {
+        let huge = Decimal::parse("1E+999999999999999999").unwrap();
+        assert_eq!(
+            money(&huge).unwrap_err(),
+            "decimal fixed-point output exceeds available memory"
+        );
+    }
 }

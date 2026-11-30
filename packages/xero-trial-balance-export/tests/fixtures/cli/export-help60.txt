@@ -22,8 +22,12 @@ options:
                         print.
   --no-manifest         Do not write the
                         <out>.manifest.json that records
-                        the tenant, basis and SHA-256 of
-                        the export
+                        the tenant, basis, SHA-256 of the
+                        export and the organisation's base
+                        currency, GST basis and country
+                        code, and skip the Xero
+                        Organisation request that reads
+                        them
   --token-file TOKEN_FILE
                         Path to the token cache
                         (token.json). This flag takes

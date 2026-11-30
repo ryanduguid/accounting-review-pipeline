@@ -275,6 +275,9 @@ const IDENTIFIER_LABELS: [&str; 7] = [
     "business number",
     "company number",
 ];
+/// What the hook reads glued after a label (`TFNs`, `tfnNumber`, `abnNo`); the
+/// first, empty, is all `redact` reads.
+const LABEL_SUFFIXES: [&str; 7] = ["", "s", "no", "nos", "num", "number", "numbers"];
 /// Words that say the figure straight after them is a bank account number.
 const ACCOUNT_LABELS: [&str; 4] = ["account", "acct", "acc", "a/c"];
 /// Words that may stand between an account label and its number.
@@ -385,30 +388,54 @@ fn digit_runs(text: &str) -> Vec<(usize, usize)> {
 }
 
 fn passes_identifier_check(digits: &str) -> Result<bool> {
-    for kind in ["tfn", "acn", "medicare", "abn"] {
-        if patterns::valid(kind, digits)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(checked_kind(digits)?.is_some())
 }
 
-/// Whether `text` holds an identifier's label as whole words, in any case.
-fn names_identifier(text: &str) -> bool {
+/// The first identifier kind whose check `digits` passes.
+pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
+    for kind in ["abn", "medicare", "tfn", "acn"] {
+        if patterns::valid(kind, digits)? {
+            return Ok(Some(kind));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether an identifier's label sits on `span`'s line within `LABEL_REACH`
+/// bytes of it, read with markup blanked. For the hook, a label glued to the word
+/// or number before it counts (`2024tfn`, `clientTfn`), as does one with a plural
+/// or number word glued after it (`TFNs`, `tfnNumber`).
+pub(crate) fn label_near(text: &str, span: (usize, usize)) -> bool {
+    let from = text.floor_char_boundary(span.0.saturating_sub(LABEL_REACH));
+    let to = text.ceil_char_boundary(span.1 + LABEL_REACH);
+    let view = without_markup(&text[from..to], &mut ScanStats::default());
+    near_label(&view, (span.0 - from, span.1 - from), true)
+}
+
+/// Whether `text` holds an identifier's label, in any case, with no letter or digit
+/// after it and, unless `glued`, none before it. When `glued`, a plural or a
+/// number word may join the label first (`TFNs`, `tfnNumber`).
+fn names_identifier(text: &str, glued: bool) -> bool {
     let text = text.to_ascii_lowercase();
+    let suffixes = if glued {
+        &LABEL_SUFFIXES[..]
+    } else {
+        &LABEL_SUFFIXES[..1]
+    };
     IDENTIFIER_LABELS.iter().any(|label| {
         text.match_indices(label).any(|(at, _)| {
-            !text[..at].chars().next_back().is_some_and(char::is_alphanumeric)
-                && !text[at + label.len()..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_alphanumeric)
+            let rest = &text[at + label.len()..];
+            (glued || !text[..at].chars().next_back().is_some_and(char::is_alphanumeric))
+                && suffixes.iter().any(|suffix| {
+                    rest.strip_prefix(suffix)
+                        .is_some_and(|rest| !rest.chars().next().is_some_and(char::is_alphanumeric))
+                })
         })
     })
 }
 
 /// Whether a label sits near `span` on its own line.
-fn near_label(text: &str, span: (usize, usize)) -> bool {
+fn near_label(text: &str, span: (usize, usize), glued: bool) -> bool {
     let from = text.floor_char_boundary(span.0.saturating_sub(LABEL_REACH));
     let to = text.ceil_char_boundary(span.1 + LABEL_REACH);
     let before = text[from..span.0].rsplit('\n').next().unwrap_or_default();
@@ -417,7 +444,7 @@ fn near_label(text: &str, span: (usize, usize)) -> bool {
     [before, after].iter().any(|side| {
         let spaced = side.replace(MARKUP_BLANK, " ");
         let words: Vec<_> = spaced.split_whitespace().collect();
-        names_identifier(&words.join(" ")) || names_identifier(&side.replace(MARKUP_BLANK, ""))
+        names_identifier(&words.join(" "), glued) || names_identifier(&side.replace(MARKUP_BLANK, ""), glued)
     })
 }
 
@@ -488,7 +515,9 @@ fn chain_identifiers(
             if wanted && (whole_runs || !crossed.contains(&Gap::Wrap)) {
                 let joined: String = window.iter().map(|digit| digit.0).collect();
                 let span = (runs[head].0, runs[tail].1);
-                if passes_identifier_check(&joined)? && (!crossed.contains(&Gap::Money) || near_label(text, span)) {
+                if passes_identifier_check(&joined)?
+                    && (!crossed.contains(&Gap::Money) || near_label(text, span, false))
+                {
                     found.push(span);
                 }
             }

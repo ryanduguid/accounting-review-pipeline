@@ -54,6 +54,7 @@ fn acknowledgement_schema_types_controls_and_duplicate_members_fail_closed() {
         ("comment", Json::Bool(true)),
         ("comment", Json::str(" \t")),
         ("comment", Json::str("text\u{202e}")),
+        ("comment", pyjson::loads(r#""text \ud800""#).unwrap()),
         ("reviewed_on", Json::int(20260412)),
         ("reviewed_on", Json::str("20260412")),
         ("reviewed_on", Json::str("2026-W15-7")),

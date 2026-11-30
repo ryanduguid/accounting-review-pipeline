@@ -1,4 +1,6 @@
 usage: close-control statement [-h] --statement STATEMENT --currency CURRENCY
+                               [--opening OPENING] [--closing CLOSING]
+                               [--output OUTPUT]
 
 options:
   -h, --help            show this help message and exit
@@ -7,3 +9,11 @@ options:
                         Amount,Balance,Currency CSV of statement rows, in
                         printed order
   --currency CURRENCY   the statement's three-letter currency, such as AUD
+  --opening OPENING     the opening balance stated apart from the statement,
+                        such as on its cover; page 1 must open at it
+  --closing CLOSING     the closing balance stated apart from the statement,
+                        such as the bank's balance at the period end; the last
+                        page must close at it
+  --output OUTPUT       a new directory outside version control for
+                        xero-statement.csv, written only when the statement
+                        ties

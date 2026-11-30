@@ -49,7 +49,7 @@ const OPTIONS: [(&str, Option<&str>, &str); 8] = [
     (
         "--no-manifest",
         None,
-        "Do not write the <out>.manifest.json that records the tenant, basis and SHA-256 of the export",
+        "Do not write the <out>.manifest.json that records the tenant, basis, SHA-256 of the export and the organisation's base currency, GST basis and country code, and skip the Xero Organisation request that reads them",
     ),
     (
         "--token-file",
@@ -431,6 +431,16 @@ pub fn run(args: &[OsString], auth: bool) -> Result<()> {
         &options.date,
         options.cash,
     )?;
+    let organisation = if options.no_manifest {
+        None
+    } else {
+        Some(export::fetch_organisation(
+            &http,
+            &session,
+            &credentials,
+            tenant,
+        )?)
+    };
     let name = export::default_filename(
         tenant,
         &options.date,
@@ -447,7 +457,7 @@ pub fn run(args: &[OsString], auth: bool) -> Result<()> {
         &out,
         options.cash,
         options.quiet,
-        options.no_manifest,
+        organisation.as_ref(),
     )
 }
 
@@ -479,6 +489,12 @@ pub fn entry(auth: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trailing_separator_ends_the_options_without_an_argument() {
+        let options = parse(&["--payments-only".into(), "--".into()], "export-tb", false);
+        assert!(matches!(options, Ok(Some(Options { cash: true, .. }))));
+    }
 
     #[test]
     fn startup_failure_and_worker_panic_return_distinct_command_errors() {
