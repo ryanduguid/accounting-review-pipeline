@@ -947,4 +947,10 @@ mod tests {
         let examples = &wrong[..mismatch_count.min(10)];
         assert!(examples.is_empty(), "{mismatch_count} wrong: {examples:?}");
     }
+
+    #[test]
+    #[should_panic(expected = "key absent checked present")]
+    fn at_panics_for_an_absent_key() {
+        Json::object([("present", Json::Null)]).at("absent");
+    }
 }

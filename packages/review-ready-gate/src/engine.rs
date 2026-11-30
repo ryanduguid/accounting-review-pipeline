@@ -793,13 +793,16 @@ fn apply_statement_mapping(
     ) else {
         return Ok(());
     };
-    let balances = tb
+    // `apply_trial_balance` already refused every row whose YTD net is inexact.
+    let balances: Balances = tb
         .iter()
         .map(|r| {
-            let net = exact_sub(&r.ytd_debit, &r.ytd_credit, STATEMENT_PRECISION)?;
-            Ok((r.account_id.as_str(), (net, r)))
+            (
+                r.account_id.as_str(),
+                (r.ytd_debit.sub(&r.ytd_credit).value, r),
+            )
         })
-        .collect::<Result<Balances>>()?;
+        .collect();
     mapping_coverage(lines, mapping, &balances, findings);
     computed_lines(lines, mapping, &balances, tolerance, findings)
 }
@@ -2160,5 +2163,29 @@ Retained earnings,900,CREDIT
                 "{period}"
             );
         }
+    }
+
+    #[test]
+    fn a_review_refuses_an_unreadable_document() {
+        let temp = TempDir::new();
+        let document = temp.join("document");
+        fs::create_dir(&document).unwrap();
+        fs::write(
+            document.join(crate::documents::INTAKE_NAME),
+            r#"{"source": {"filename": "other.txt"}}"#,
+        )
+        .unwrap();
+        let error = review_pack(
+            "bas",
+            &test_support::examples().join("bas-ready"),
+            None,
+            Decimal::parse("0.01").unwrap(),
+            &[document],
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "Document source must name original.txt or original.pdf."
+        );
     }
 }

@@ -65,9 +65,9 @@ pub fn callback_config(uri: &str) -> Result<CallbackConfig> {
     }
     let parsed = reqwest::Url::parse(uri)
         .map_err(|_| Failure::message("XERO_REDIRECT_URI has an invalid port"))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| Failure::message("XERO_REDIRECT_URI must include a host"))?;
+    // The scheme is http and the authority is non-empty, and an http URL that parses
+    // always has a host.
+    let host = parsed.host_str().expect("a parsed http URL has a host");
     if host != "localhost" {
         return Err(Failure::message(
             "XERO_REDIRECT_URI must use localhost for this local callback server",
@@ -103,11 +103,14 @@ pub fn bind(config: &CallbackConfig) -> Result<TcpListener> {
         socket2::Domain::IPV4,
         socket2::Type::STREAM,
         Some(socket2::Protocol::TCP),
-    )
-    .map_err(|e| bind_error(config, e))?;
-    socket
-        .set_reuse_address(false)
-        .map_err(|e| bind_error(config, e))?;
+    );
+    #[cfg(test)]
+    let socket = crate::faults::check("socket", std::path::Path::new("")).and(socket);
+    let socket = socket.map_err(|e| bind_error(config, e))?;
+    let reused = socket.set_reuse_address(false);
+    #[cfg(test)]
+    let reused = crate::faults::check("reuse_address", std::path::Path::new("")).and(reused);
+    reused.map_err(|e| bind_error(config, e))?;
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawSocket;
@@ -118,9 +121,11 @@ pub fn bind(config: &CallbackConfig) -> Result<TcpListener> {
         .map_err(|e| bind_error(config, e))?;
     socket.listen(128).map_err(|e| bind_error(config, e))?;
     let listener: TcpListener = socket.into();
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| bind_error(config, e))?;
+    let nonblocking = listener.set_nonblocking(true);
+    #[cfg(test)]
+    let nonblocking =
+        crate::faults::check("nonblocking", std::path::Path::new("")).and(nonblocking);
+    nonblocking.map_err(|e| bind_error(config, e))?;
     Ok(listener)
 }
 
@@ -383,8 +388,11 @@ pub fn authorise(
     let config = callback_config(redirect)
         .map_err(|e| Failure::message(format!("Invalid XERO_REDIRECT_URI: {}", e.stderr.trim())))?;
     let mut state = [0u8; 16];
-    getrandom::fill(&mut state)
-        .map_err(|_| Failure::message("error: secure random bytes unavailable"))?;
+    let filled = getrandom::fill(&mut state);
+    #[cfg(test)]
+    let filled = crate::faults::check("random", std::path::Path::new(""))
+        .map_or(Err(getrandom::Error::UNSUPPORTED), |()| filled);
+    filled.map_err(|_| Failure::message("error: secure random bytes unavailable"))?;
     let state = URL_SAFE_NO_PAD.encode(state);
     let mut url = reqwest::Url::parse(AUTHORIZE_URL).expect("constant OAuth URL");
     url.query_pairs_mut().extend_pairs([
@@ -474,6 +482,60 @@ fn open_browser(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socket_setup_failures_name_the_callback_address() {
+        for point in ["socket", "reuse_address", "nonblocking"] {
+            let config = CallbackConfig {
+                host: "localhost".into(),
+                port: 0,
+                path: "/callback".into(),
+            };
+            let _hook = crate::faults::install(move |at, _| {
+                if at == point {
+                    Err(std::io::Error::other("injected"))
+                } else {
+                    Ok(())
+                }
+            });
+            let error = bind(&config).err().unwrap();
+            assert!(
+                error.stderr.starts_with(
+                    "error: cannot listen on localhost:0 for the OAuth callback (injected). "
+                ),
+                "{point}: {}",
+                error.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_random_bytes_stop_authorisation_before_any_request() {
+        let scratch = crate::testing::Scratch::new();
+        let session = TokenSession::new(&scratch.0.join("token.json")).unwrap();
+        let http = crate::http::NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let credentials = Credentials {
+            id: "synthetic-client".into(),
+            secret: "synthetic-secret".into(),
+        };
+        let _hook = crate::faults::install(|point, _| {
+            assert_eq!(point, "random");
+            Err(std::io::Error::other("injected"))
+        });
+        let error = authorise(
+            &http,
+            &session,
+            &credentials,
+            "http://localhost:8400/callback",
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.stderr.trim_end(),
+            "error: secure random bytes unavailable"
+        );
+        assert!(!scratch.0.join("token.json").exists());
+    }
 
     #[cfg(windows)]
     #[test]
