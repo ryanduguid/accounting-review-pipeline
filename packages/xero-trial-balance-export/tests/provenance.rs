@@ -33,7 +33,7 @@ fn oauth_source_and_claims_require_review_before_their_pins_change() {
         (
             "README.md",
             include_bytes!("../README.md").as_slice(),
-            "F45F836833F0F0B928EE61A013533594C8D3E0997606D538545F5BA59A082E33",
+            "74AC4D6CB8ACBF5A3476808801064F4E66E5B576C4D3BD5760BA65E892F87ECD",
         ),
     ] {
         assert_eq!(

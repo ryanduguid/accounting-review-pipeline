@@ -82,8 +82,10 @@ finding is not written, and the JSON's `xero_csv` is `null`; otherwise
 `xero_csv` names the file. A statement with no lines is reviewed as usual and
 exits by its result, but nothing is written, as Xero has nothing to import.
 Whenever no file is written, `xero_csv_note` says why; otherwise it is
-`null`. A statement with 100,000 lines or more (Xero imports at most 100,000
-rows) is refused with exit `1` and nothing written.
+`null`. Without `--output` the JSON has neither `xero_csv` nor
+`xero_csv_note`. A statement that passes with 100,000 lines or more (Xero
+imports at most 100,000 rows) is refused with exit `1` and nothing written;
+one with findings exits `2` as above.
 
 The file is written under a temporary name and renamed into place, so an
 interrupted run never leaves a partly written `xero-statement.csv`. A run

@@ -18,8 +18,10 @@ Those remain authorised human actions.
 checked on 30 November 2026, gives it read-only access to the organisation's
 accounts, branding themes, currencies, items, invoice reminders, organisation
 details, tax rates, tracking categories and users, including each Xero user's
-name, email address and role. The tool calls only `GET /Organisation` and keeps
-3 fields from it: base currency, GST basis and country code. Anyone holding the
+name, email address and role. The tool calls only `GET /Organisation`, whose
+reply carries the organisation's legal name, tax and registration numbers,
+addresses and phones, and keeps 3 fields from it: base currency, GST basis and
+country code. Anyone holding the
 stored token has the scope's full reach, so the token cache needs at least the
 care it needed before.
 
