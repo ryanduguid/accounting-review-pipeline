@@ -157,6 +157,53 @@ fn redact_placeholders_are_read_like_any_digits_and_never_restored() {
     assert_eq!(mask_tool_result(held, &mut test_map()).unwrap(), held);
 }
 
+/// A placeholder of this map's generation that the map has not issued was typed:
+/// no identifier is ever issued it, in the same call or a later one, and restore
+/// gives the text back exactly.
+#[test]
+fn a_typed_placeholder_of_this_generation_is_never_issued_and_restores_as_typed() {
+    let restored = |text: &str, map: &SessionMap| restore_tool_arguments(text, map).unwrap();
+    // With `TFN_01` issued, the next TFN was issued the typed `TFN_02`, so restore
+    // turned the typed text into the identifier.
+    let mut map = test_map();
+    mask_tool_result("TFN 123456782", &mut map).unwrap();
+    let input = tag("note HOOK_TFN_02 and TFN 123456715");
+    let masked = mask_tool_result(&input, &mut map).unwrap();
+    assert_eq!(masked, tag("note HOOK_TFN_02 and TFN HOOK_TFN_03"));
+    assert_eq!(restored(&masked, &map), RestoreOutcome::Restored(input));
+
+    for (kind, text, clear) in [
+        ("TFN", "123 456 782", "123 456 782"),
+        ("ABN", "51 824 753 556", "51 824 753 556"),
+        ("ACN", "ACN 004 085 616", "004 085 616"),
+        ("MEDICARE", "Medicare 2123 45670 1/1", "2123 45670 1"),
+        ("NUMBER", "TFN_12 345 678", "12 345 678"),
+    ] {
+        let (first, second) = (tag(&format!("HOOK_{kind}_01")), tag(&format!("HOOK_{kind}_02")));
+        let typed = format!("{first} {second} {first}");
+        let input = format!("{typed}, {kind}_01, HOOK_{kind}_01, {text}");
+        for earlier in [false, true] {
+            let mut map = test_map();
+            if earlier {
+                assert_eq!(mask_tool_result(&typed, &mut map).unwrap(), typed);
+            }
+            let masked = mask_tool_result(&input, &mut map).unwrap();
+            assert!(
+                masked.starts_with(&typed) && !masked.contains(clear),
+                "{input} -> {masked}"
+            );
+            assert!(
+                map.entries
+                    .iter()
+                    .all(|e| e.value == e.placeholder || (e.placeholder != first && e.placeholder != second)),
+                "{input}"
+            );
+            assert_eq!(restored(&masked, &map), RestoreOutcome::Restored(input.clone()));
+            assert_eq!(restored(&typed, &map), RestoreOutcome::Restored(typed.clone()));
+        }
+    }
+}
+
 /// Masks each input on a fresh map: its identifier must lie inside one placeholder
 /// and the text restore exactly, unless it holds another map's placeholder.
 fn assert_identifiers_masked(rows: &[(&str, &str)]) {
