@@ -298,6 +298,7 @@ fn manifest_entries_pack_and_audit_mismatch_paths_are_rejected() {
         relied_on: BTreeSet::new(),
         equity_reconciliation: None,
         producer: None,
+        redacted_credentials: 0,
     };
     let rendered = crate::report::rendered(&pack).unwrap();
     let mut files = BTreeMap::new();
@@ -560,6 +561,7 @@ fn self_consistent_rebuilt_zip_is_rejected_against_original_anchor() {
         relied_on: BTreeSet::new(),
         equity_reconciliation: None,
         producer: None,
+        redacted_credentials: 0,
     };
     let rendered = crate::report::rendered(&pack).unwrap();
     let mut files = BTreeMap::new();

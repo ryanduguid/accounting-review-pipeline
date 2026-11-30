@@ -255,6 +255,31 @@ fn assert_nested_refusal(temp: &temp::TempDir, case: &str, depth: usize, diagnos
 }
 
 #[test]
+fn a_duplicated_member_name_is_redacted_and_its_file_named() {
+    let temp = nested_fixture();
+    let member = concat!("token=Wombat77", "plum");
+    fs::write(
+        temp.join("nested.json"),
+        format!(r#"{{"{member}":1,"{member}":2}}"#),
+    )
+    .unwrap();
+    let named = "nested.json: member 'token=[REDACTED credential ";
+    for (case, refusal) in [
+        ("classify", named),
+        ("compare", named),
+        ("reconcile", "JSON member 'token=[REDACTED credential "),
+    ] {
+        let result = nested_command(&temp, case).output().unwrap();
+        assert_eq!(result.status.code(), Some(1), "{case}: {result:?}");
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            error.contains(refusal) && !error.contains(&member[6..]),
+            "{case}: {error}"
+        );
+    }
+}
+
+#[test]
 fn deeply_nested_json_is_refused_at_each_real_command_boundary_without_writing() {
     let temp = nested_fixture();
     for (case, shallow, deep) in [
