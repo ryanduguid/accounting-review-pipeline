@@ -1157,14 +1157,12 @@ mod tests {
             .get_mut("findings")
             .and_then(Json::as_array_mut)
             .unwrap();
-        let i = findings
-            .iter()
-            .position(|f| f.get("evidence").is_some())
-            .unwrap();
-        *findings[i].get_mut("evidence").unwrap() = Json::Array(Vec::new());
+        // The fixture's first finding cites no evidence; give it an empty list.
+        let finding = pyjson::canonical(&findings[0]);
+        findings[0] = pyjson::loads(&format!("{{\"evidence\":[],{}", &finding[1..])).unwrap();
         assert_eq!(
             canonical_pack(&document, Vec::new()).err().unwrap(),
-            format!("{JSON_NAME}: findings[{i}].evidence must be a non-empty list")
+            format!("{JSON_NAME}: findings[0].evidence must be a non-empty list")
         );
     }
 
