@@ -3981,6 +3981,44 @@ fn expected_reconciliation_html(value: &Json) -> Result<Json> {
     )))
 }
 
+/// The Python reference names the review pack in the refusal of a coding
+/// evidence or response file that repeats a member; the native refusal names
+/// the file at fault, by the name the command line gave it.
+fn with_faulty_file_named(request: &Json, expected: &Json) -> Option<Json> {
+    let named = |text: &Json, file: &str| {
+        let text = text.as_pystr()?.to_utf8()?;
+        let named = text.replacen(
+            "JSON: close-review-pack.json: member ",
+            &format!("JSON: {file}: member "),
+            1,
+        );
+        (named != text).then(|| Json::str(&named))
+    };
+    if request.at("op").is_str("cli") {
+        let args = request.at("args").as_array()?;
+        let flag = args
+            .iter()
+            .position(|arg| arg.is_str("--coding-evidence") || arg.is_str("--responses"))?;
+        let path = args.get(flag + 1)?.as_pystr()?.to_utf8()?;
+        let mut result = expected.get("ok")?.clone();
+        result.set(
+            "stderr",
+            named(result.get("stderr")?, path.rsplit('/').next()?)?,
+        );
+        let mut expected = expected.clone();
+        expected.set("ok", result);
+        return Some(expected);
+    }
+    let file = ["classify", "compare"]
+        .into_iter()
+        .zip(["coding.json", "responses.json"])
+        .find_map(|(op, file)| request.at("op").is_str(op).then_some(file))?;
+    Some(Json::object([(
+        "error",
+        named(expected.get("error")?, file)?,
+    )]))
+}
+
 fn with_licence_notices(request: &Json, expected: &Json) -> Result<Option<Json>> {
     const CLI_NOTICE: &str = concat!(
         "\nCopyright 2026 Ryan Duguid. No warranty.\n",
@@ -4051,7 +4089,9 @@ fn run_batch(corpus: &Corpus, python: &Path, root: &Path, executable: &Path) -> 
     for (index, ((name, actual), expected)) in names.iter().zip(&actual).zip(&expected).enumerate()
     {
         let value = probe::decode(expected)?;
-        let amended = with_licence_notices(&corpus.0[index], &value)?;
+        let licensed = with_licence_notices(&corpus.0[index], &value)?;
+        let amended = with_faulty_file_named(&corpus.0[index], licensed.as_ref().unwrap_or(&value))
+            .or(licensed);
         if probe::encode(&probe::decode(actual)?)
             != probe::encode(amended.as_ref().unwrap_or(&value))
         {

@@ -144,8 +144,9 @@ pub fn classify_with(
         let message = match error {
             LoadError::Invalid => diagnostic.unwrap(),
             LoadError::DuplicateKey(key) => format!(
-                "close-review-pack.json: member {} appears more than once",
-                pytext::repr_code_points(&key.0)
+                "{}: member {} appears more than once",
+                pypath::text(Path::new(assertions.path.file_name().unwrap_or_default())),
+                pytext::repr_os(&crate::redact::credentials(&key.os_text()))
             ),
             LoadError::Crash(reason) => reason,
         };
