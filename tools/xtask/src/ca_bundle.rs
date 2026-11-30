@@ -57,6 +57,11 @@ fn recorded(notice: &str) -> Result<(String, String), String> {
 }
 
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    fetch_with("curl", url)
+}
+
+/// Fetch `url` over HTTPS only with `curl` (a parameter so a test can name a missing program).
+fn fetch_with(curl: &str, url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(format!("refusing a URL that is not HTTPS: {url}"));
     }
@@ -70,12 +75,12 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
         "--proto-redir",
         "=https",
     ];
-    let output = Command::new("curl")
+    let output = Command::new(curl)
         .args(args)
         .args(["--max-time", "60", "--", url])
         .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("curl: {error}"))?;
+        .output();
+    let output = output.map_err(|error| format!("{curl}: {error}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     output
         .status

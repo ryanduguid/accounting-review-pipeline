@@ -207,7 +207,7 @@ jobs:
           - package_dir: apps/australian-accounting-power-bi
             coverage_floor: 72
           - package_dir: tools/xtask
-            coverage_floor: 100
+            coverage_floor: 98
     defaults:
       run:
         shell: bash

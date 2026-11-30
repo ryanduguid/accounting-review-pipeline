@@ -157,6 +157,8 @@ fn fetch_requires_https() {
         fetch("http://fixture.example/wheel.whl"),
         Err("refusing a URL that is not HTTPS: http://fixture.example/wheel.whl".to_owned())
     );
+    let missing = fetch_with("xtask-no-such-curl", "https://fixture.example/").expect_err("missing");
+    assert!(missing.starts_with("xtask-no-such-curl: "), "{missing}");
     // Nothing listens on the discard port, so curl runs and fails.
     let error = fetch("https://127.0.0.1:9/").expect_err("refused");
     assert!(error.starts_with("https://127.0.0.1:9/: curl:"), "{error}");
