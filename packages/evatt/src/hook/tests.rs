@@ -204,6 +204,28 @@ fn a_typed_placeholder_of_this_generation_is_never_issued_and_restores_as_typed(
     }
 }
 
+/// A typed placeholder never moves its kind's next ordinal, even at the largest
+/// ordinal, where moving it would overflow.
+#[test]
+fn a_typed_placeholder_never_moves_the_next_ordinal() {
+    for typed in [tag("HOOK_TFN_50"), tag(&format!("HOOK_TFN_{}", usize::MAX))] {
+        let mut map = test_map();
+        assert_eq!(mask_tool_result(&typed, &mut map).unwrap(), typed);
+        assert_eq!(
+            mask_tool_result("TFN 123456782", &mut map).unwrap(),
+            tag("TFN HOOK_TFN_01")
+        );
+        let input = format!("{typed} TFN 123456782");
+        let mut map = test_map();
+        let masked = mask_tool_result(&input, &mut map).unwrap();
+        assert_eq!(masked, format!("{typed} {}", tag("TFN HOOK_TFN_01")));
+        assert_eq!(
+            restore_tool_arguments(&masked, &map).unwrap(),
+            RestoreOutcome::Restored(input)
+        );
+    }
+}
+
 /// Masks each input on a fresh map: its identifier must lie inside one placeholder
 /// and the text restore exactly, unless it holds another map's placeholder.
 fn assert_identifiers_masked(rows: &[(&str, &str)]) {
