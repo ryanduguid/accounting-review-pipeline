@@ -18,7 +18,12 @@ pub fn resolved(path: &Path) -> Result<PathBuf> {
 
 pub fn home() -> Result<PathBuf> {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(key)
+    let value = std::env::var_os(key);
+    #[cfg(test)]
+    let value = crate::faults::check("home", std::path::Path::new(""))
+        .ok()
+        .and(value);
+    value
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| Failure::message("error: cannot determine the per-user state directory"))
@@ -46,9 +51,10 @@ pub fn default_token_path() -> Result<PathBuf> {
 
 pub fn allowed_token_roots() -> Result<Vec<PathBuf>> {
     let install = std::env::current_exe().map_err(|e| Failure::message(e.to_string()))?;
+    // `current_exe` returns an absolute path to a file, which always has a parent.
     let install = install
         .parent()
-        .ok_or_else(|| Failure::message("error: executable has no directory"))?;
+        .expect("an executable path names its folder");
     let cwd = std::env::current_dir().map_err(|e| Failure::message(e.to_string()))?;
     [
         home()?,
@@ -150,21 +156,34 @@ fn enclosing_checkout(directory: &Path) -> Result<Option<PathBuf>> {
 }
 
 fn ignored(checkout: &Path, target: &Path) -> Result<bool> {
+    // `require_ignored_output`, the only caller, finds `checkout` above the output's
+    // folder and builds every target in that folder.
     let relative = target
         .strip_prefix(checkout)
-        .map_err(|_| Failure::message("error: output is outside the inspected checkout"))?;
-    let mut child = Command::new("git").args(["check-ignore", "--quiet", "--"]).arg(relative).current_dir(checkout).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
-        .map_err(|e| Failure::message(format!("git could not be run to ask whether {} ignores the output ({e}), so this run cannot show the export would stay out of a commit.", pypath::text(checkout))))?;
+        .expect("every target sits inside the checkout");
+    let mut command = Command::new("git");
+    command
+        .args(["check-ignore", "--quiet", "--"])
+        .arg(relative)
+        .current_dir(checkout)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // The test hook refuses before git starts, so no process outlives the test's folder.
+    #[cfg(test)]
+    let spawned = crate::faults::check("spawn_git", checkout).and_then(|()| command.spawn());
+    #[cfg(not(test))]
+    let spawned = command.spawn();
+    let mut child = spawned.map_err(|e| Failure::message(format!("git could not be run to ask whether {} ignores the output ({e}), so this run cannot show the export would stay out of a commit.", pypath::text(checkout))))?;
     let deadline = Instant::now() + Duration::from_secs(30);
     wait_for_ignore(checkout, &mut child, deadline)
 }
 
 fn wait_for_ignore(checkout: &Path, child: &mut Child, deadline: Instant) -> Result<bool> {
     loop {
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|e| Failure::message(e.to_string()))?
-        {
+        let waited = child.try_wait();
+        #[cfg(test)]
+        let waited = crate::faults::check("try_wait", checkout).and(waited);
+        if let Some(status) = waited.map_err(|e| Failure::message(e.to_string()))? {
             return match status.code() {
                 Some(0) => Ok(true),
                 Some(1) => Ok(false),
@@ -198,8 +217,11 @@ fn random_chars(length: usize, alphabet: &[u8]) -> Result<String> {
     let ceiling = 256 / alphabet.len() * alphabet.len();
     let mut middle = String::new();
     while middle.len() < length {
-        getrandom::fill(&mut bytes)
-            .map_err(|_| Failure::message("error: secure random bytes unavailable"))?;
+        let filled = getrandom::fill(&mut bytes);
+        #[cfg(test)]
+        let filled = crate::faults::check("random", std::path::Path::new(""))
+            .map_or(Err(getrandom::Error::UNSUPPORTED), |()| filled);
+        filled.map_err(|_| Failure::message("error: secure random bytes unavailable"))?;
         for byte in bytes {
             if usize::from(byte) < ceiling && middle.len() < length {
                 middle.push(alphabet[usize::from(byte) % alphabet.len()] as char);
@@ -287,6 +309,76 @@ pub fn require_output_directory(cwd: &Path, manifest: bool, quiet: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn injected(expected: &'static str) -> impl FnMut(&str, &Path) -> std::io::Result<()> {
+        move |point, _| {
+            if point == expected {
+                Err(std::io::Error::other("injected"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn an_unusable_path_cannot_be_resolved() {
+        let unusable = Path::new("synthetic\0name");
+        let error = resolved(unusable).err().unwrap();
+        assert_eq!(
+            error.stderr.trim_end(),
+            format!("error: cannot resolve path {}", pypath::text(unusable))
+        );
+    }
+
+    #[test]
+    fn operating_system_failures_stop_the_path_checks() {
+        let _hook = crate::faults::install(injected("home"));
+        let error = home().err().unwrap();
+        assert_eq!(
+            error.stderr.trim_end(),
+            "error: cannot determine the per-user state directory"
+        );
+        let _hook = crate::faults::install(injected("random"));
+        let error = random_name(".csv.tmp").err().unwrap();
+        assert_eq!(
+            error.stderr.trim_end(),
+            "error: secure random bytes unavailable"
+        );
+    }
+
+    #[test]
+    fn git_that_cannot_start_or_be_polled_refuses_the_export() {
+        let scratch = crate::testing::Scratch::new();
+        std::fs::create_dir(scratch.0.join(".git")).unwrap();
+        let checkout = resolved(&scratch.0).unwrap();
+        let _hook = crate::faults::install(injected("spawn_git"));
+        let error = require_ignored_output(&scratch.0.join("export.csv"), false, false, false)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.stderr.trim_end(),
+            format!(
+                "git could not be run to ask whether {} ignores the output (injected), so this run cannot show the export would stay out of a commit.",
+                pypath::text(&checkout)
+            )
+        );
+        let _hook = crate::faults::install(injected("try_wait"));
+        let mut child = Command::new("git")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let error = wait_for_ignore(
+            &checkout,
+            &mut child,
+            Instant::now() + Duration::from_secs(30),
+        )
+        .err()
+        .unwrap();
+        child.wait().unwrap();
+        assert_eq!(error.stderr.trim_end(), "injected");
+        assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 1);
+    }
 
     fn owned_files(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         let mut files = std::collections::BTreeMap::new();
