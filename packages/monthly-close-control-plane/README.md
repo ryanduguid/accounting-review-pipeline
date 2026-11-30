@@ -120,8 +120,10 @@ guarantee on a register's 2026-27 pay lines, and lists differences, shortfalls
 and fund receipt dates worth review.
 [Statement tie-out](docs/statement-tie-out.md) (`close-control statement`)
 checks that each line of a bank statement carries the running balance
-forward, that each page closes where its lines end and that each page opens
-where the last one closed.
+forward, that each page closes where its lines end, that each page opens
+where the last one closed and, when given, that the statement opens and closes
+at balances stated apart from it; a statement that ties can be written as a
+Xero CSV bank statement.
 [Drafted BAS workpaper](docs/bas-workpaper.md) (`close-control bas`) drafts
 BAS labels G1, G2, G3, G10, G11, 1A and 1B from a ledger's tax codes, and W1
 and W2 from a payroll register, with every total naming the rows behind it and
