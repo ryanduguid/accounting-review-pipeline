@@ -740,4 +740,13 @@ mod rendering_contract_tests {
         .unwrap_err();
         assert_eq!(error.to_string(), "cannot resolve GIT_WORK_TREE");
     }
+
+    #[test]
+    fn money_refuses_output_beyond_the_fixed_point_ceiling() {
+        let huge = Decimal::parse("1E+999999999999999999").unwrap();
+        assert_eq!(
+            money(&huge).unwrap_err(),
+            "decimal fixed-point output exceeds available memory"
+        );
+    }
 }

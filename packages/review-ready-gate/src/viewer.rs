@@ -1121,4 +1121,72 @@ mod tests {
         let verified = verify_pack(&directory).unwrap();
         assert!(verified.document.at("preparer_initials").is_str("ZX"));
     }
+
+    #[test]
+    fn an_oversized_csv_header_is_refused() {
+        let payload = "x".repeat(131_073).into_bytes();
+        assert_eq!(
+            read_csv(&payload, false).unwrap_err(),
+            format!("{CSV_NAME}: not valid CSV: field larger than field limit (131072)")
+        );
+    }
+
+    #[test]
+    fn summary_lines_without_a_digest_and_table_rows_without_edge_pipes() {
+        let line = format!(
+            "- `trial_balance` (`trial_balance.csv`): `{}`",
+            "z".repeat(64)
+        );
+        assert!(summary_evidence(&line).is_empty());
+        assert_eq!(md_cells("a | b"), ["a", "b"]);
+    }
+
+    #[test]
+    fn canonical_pack_refuses_an_empty_evidence_list() {
+        let pack = engine::review_pack(
+            "bas",
+            &crate::test_support::examples().join("bas-not-ready"),
+            None,
+            Decimal::parse("0.01").unwrap(),
+            &[],
+        )
+        .unwrap();
+        let [json, _, _] = report::rendered(&pack).unwrap();
+        let mut document = parse_json(&json).unwrap();
+        let findings = document
+            .get_mut("findings")
+            .and_then(Json::as_array_mut)
+            .unwrap();
+        let Json::Object(fields) = &mut findings[0] else {
+            panic!("a finding is an object");
+        };
+        let Json::Object(evidence) = Json::object([("evidence", Json::Array(Vec::new()))]) else {
+            unreachable!();
+        };
+        fields.retain(|(key, _)| !key.is("evidence"));
+        fields.extend(evidence);
+        assert_eq!(
+            canonical_pack(&document, Vec::new()).err().unwrap(),
+            format!("{JSON_NAME}: findings[0].evidence must be a non-empty list")
+        );
+    }
+
+    #[test]
+    fn a_review_sheet_refuses_an_unreadable_document() {
+        let temp = TempDir::new();
+        let directory = temp.join("pack");
+        std::fs::create_dir(&directory).unwrap();
+        publication::publish(&directory, &report::rendered(&ready_pack()).unwrap()).unwrap();
+        let document = temp.join("document");
+        std::fs::create_dir(&document).unwrap();
+        std::fs::write(
+            document.join(crate::documents::INTAKE_NAME),
+            r#"{"source": {"filename": "other.txt"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            render_review_sheet(&directory, &[document]).unwrap_err(),
+            "Document source must name original.txt or original.pdf."
+        );
+    }
 }
