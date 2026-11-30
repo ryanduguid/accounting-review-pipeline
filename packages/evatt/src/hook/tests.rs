@@ -172,6 +172,10 @@ fn an_identifier_starting_in_a_redact_placeholder_is_masked_whatever_follows() {
         ("TFN_123 456 782 51 824 753 556", "51 824 753 556"),
         ("TFN_01 123 456 782 2024.pdf", "123 456 782"),
         ("TFN_123 456 782 HOOK_0000000B_TFN_01", "123 456 782"),
+        // The reader's digits, not the text's: a reference, a zero-width space, a wrap.
+        ("TFN_12&#51; 456 782.50", "12&#51; 456 782"),
+        ("TFN_12\u{200b}3 456 782.50", "12\u{200b}3 456 782"),
+        ("TFN_123\n456 782 2024", "123\n456 782"),
     ] {
         let mut map = test_map();
         let masked = mask_tool_result(input, &mut map).unwrap();
