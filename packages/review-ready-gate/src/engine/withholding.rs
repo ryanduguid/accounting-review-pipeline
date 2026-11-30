@@ -3,8 +3,9 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! PAYG withholding and the activity-statement labels outside GST: the
-//! statement's own arithmetic, and the PAYG withholding control file tied to
-//! the statement and rolled forward to the trial balance.
+//! statement's own arithmetic, the PAYG instalment at 5A, and the PAYG
+//! withholding control file tied to the statement and rolled forward to the
+//! trial balance.
 
 use super::{BAS_PRECISION, Loaded, exact_sub, exact_sum, first_three};
 use crate::{Result, decimal::Decimal, isodate::Date, models::*};
@@ -47,6 +48,7 @@ pub(super) fn apply(
 ) -> Result<()> {
     if let Some(statement) = &loaded.activity_statement {
         apply_statement(statement, findings)?;
+        apply_instalment(statement, findings)?;
         if let Some(control) = &loaded.paygw_control_gl {
             apply_tie(statement, control, findings, tolerance)?;
         }
@@ -101,6 +103,51 @@ fn apply_statement(statement: &[ActivityLabel], findings: &mut Vec<Finding>) -> 
             "Activity statement W2 ({}) exceeds W1 ({}); W2 is withheld from the payments shown at W1.",
             w2.to_sci_string(),
             w1.to_sci_string()
+        )));
+    }
+    Ok(())
+}
+
+/// Under the instalment rate option, 5A is T1 times the rate, the varied rate
+/// at T3 replacing T2, with the cents dropped: 20,100 at 1.7% is 341.70, and
+/// 341 goes at T11 and 5A. T7 or T9 means the instalment amount option, where
+/// 5A is copied from the ATO's amount. ATO, 'PAYG instalments – how to
+/// complete your activity statement' (last updated 9 January 2023, read on
+/// 30 November 2026).
+fn apply_instalment(statement: &[ActivityLabel], findings: &mut Vec<Finding>) -> Result<()> {
+    let rate_option = ["T1", "T2", "T3"]
+        .iter()
+        .any(|name| label(statement, name).is_some());
+    let amount_option = ["T7", "T9"]
+        .iter()
+        .any(|name| label(statement, name).is_some());
+    if !rate_option || amount_option {
+        return Ok(());
+    }
+    let (rate_label, rate) = match (label(statement, "T3"), label(statement, "T2")) {
+        (Some(t3), _) => ("T3", Some(t3)),
+        (None, t2) => ("T2", t2),
+    };
+    let (Some(income), Some(rate), Some(instalment)) =
+        (label(statement, "T1"), rate, label(statement, "5A"))
+    else {
+        findings.push(statement_break(
+            "Activity statement reports the PAYG instalment rate option but is missing T1, a rate at T2 or T3, or 5A, so 5A cannot be tied to T1 x the rate.".into(),
+        ));
+        return Ok(());
+    };
+    let expected = income.mul(rate).mul(&Decimal::parse("0.01").unwrap());
+    let difference = exact_sub(&expected, instalment, BAS_PRECISION)?;
+    let cents_dropped = instalment.is_integral()
+        && !difference.is_signed()
+        && difference < Decimal::parse("1").unwrap();
+    if !difference.is_zero() && !cents_dropped {
+        findings.push(statement_break(format!(
+            "Activity statement 5A ({}) is not T1 x {rate_label} ({} x {}% = {}) with the cents dropped.",
+            instalment.to_sci_string(),
+            income.to_sci_string(),
+            rate.to_sci_string(),
+            expected.to_sci_string()
         )));
     }
     Ok(())

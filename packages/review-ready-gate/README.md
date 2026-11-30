@@ -335,6 +335,7 @@ In `bas` and `ias`, whatever the pack supplies, the activity statement's own fig
 - `W5`, where reported, is `W2 + W4 + W3`, a missing label counting as nil
 - `4`, where reported with `W5`, equals `W5`
 - `W2` is not more than `W1`, where `W1` is reported, since it is withheld from the payments shown there; a payer reporting through Single Touch Payroll leaves `W1` out
+- under the PAYG instalment rate option, where `T1`, `T2` or `T3` is reported, `5A` is `T1` times the rate as a percentage, the varied rate at `T3` replacing `T2`, with the cents dropped as the ATO's worked example drops them (`20100` at `1.7` is `341.70`, reported as `341`); a statement missing `T1`, a rate or `5A` cannot be tied, and says so. `T7` or `T9` marks the instalment amount option, where `5A` is copied from the ATO's amount and is not tied ([PAYG instalments – how to complete your activity statement](https://www.ato.gov.au/forms-and-instructions/payg-instalments-how-to-complete-your-activity-statement), read on 30 November 2026)
 
 With `paygw_control_gl.csv`, in the GST control file's columns (`Date,AccountID,AccountName,Debit,Credit,Description`) and holding the period's withholding postings to the PAYG withholding liability accounts:
 
