@@ -1188,7 +1188,7 @@ fn random_rows_restore_exactly_and_never_cut_an_amount() {
 #[test]
 fn the_reader_reads_a_megabyte_of_whole_numbers() {
     let csv = "123456789,".repeat(110_000);
-    assert!(reader::identifiers(&csv, &[]).unwrap().is_empty());
+    assert!(reader::identifiers(&csv, &[]).unwrap().0.is_empty());
 }
 
 #[test]
