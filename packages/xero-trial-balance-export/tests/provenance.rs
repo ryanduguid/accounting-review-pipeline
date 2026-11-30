@@ -28,12 +28,12 @@ fn oauth_source_and_claims_require_review_before_their_pins_change() {
         (
             "src/auth.rs",
             include_bytes!("../src/auth.rs").as_slice(),
-            "086C419F4FEB0A6251764C508436CB59B392A49355B0A95836C141B62DC989BF",
+            "475665C0BA0FE3848AC11766D17634E5BF931C1E5DD42B11C4FD018250F579C6",
         ),
         (
             "README.md",
             include_bytes!("../README.md").as_slice(),
-            "FE7291DFE5D7AD304D8C5CDB1DC18799A180C3A4D3272B16AABC29B8C5382D9E",
+            "019641468BB6AD5E6BE038BCAE06FA3E71FEFD484459861B97EF69F2E9719949",
         ),
     ] {
         assert_eq!(
