@@ -226,6 +226,38 @@ fn a_typed_placeholder_never_moves_the_next_ordinal() {
     }
 }
 
+/// A label glued to the digit or letter before it is still a label, on its line
+/// (any kind) and in every labelled match (across a line break, joined by points);
+/// so is one after a JSON escape, which ends in a letter.
+#[test]
+fn a_label_glued_to_a_digit_or_letter_is_read() {
+    let mut rows = Vec::new();
+    for before in ["2024", "client", r"x\n"] {
+        for label in [
+            "tfn",
+            "abn",
+            "acn",
+            "medicare",
+            "Tax file number",
+            "business number",
+            "company number",
+        ] {
+            rows.push((format!("{before}{label}: 12345678 x"), "12345678"));
+            rows.push((format!("12345678 ({before}{label})"), "12345678"));
+        }
+        for (label, number) in [
+            ("TFN", "12.345.678"),
+            ("ABN", "12.345.678.901"),
+            ("ACN", "123.456.781"),
+            ("Medicare", "1234.56789.0"),
+        ] {
+            rows.push((format!("{before}{label}:\n{number}"), number));
+        }
+    }
+    rows.push(("51824753556tfn: 12345678".into(), "12345678"));
+    assert_identifiers_masked(&rows.iter().map(|(input, id)| (input.as_str(), *id)).collect::<Vec<_>>());
+}
+
 /// Masks each input on a fresh map: its identifier must lie inside one placeholder
 /// and the text restore exactly, unless it holds another map's placeholder.
 fn assert_identifiers_masked(rows: &[(&str, &str)]) {

@@ -334,7 +334,10 @@ identifier leaks a client's number.
      on the same line within 40 bytes of an identifier's label, whole, as the
      kind its check names or NUMBER, and every labelled match `redact` makes,
      checked or not (the ATO calls a TFN 'usually 9 digits' and publishes no
-     check for 8);
+     check for 8). Unlike `redact`, the hook reads a label glued to the digit or
+     letter before it (`2024tfn: 12345678`, `clientTfn: 12345678`, or a JSON
+     string's `\nTFN: 12345678`, as labels are read in the text as written), so
+     a word that merely ends in one (`syntax file 12345678`) masks its number too;
    - a number wrapped across a line break where a full stop after it reads as a
      list marker (`123 456` then `782.`).
 4. A mask cuts no date, time, BSB, amount, phone number or decimals, apart
@@ -390,7 +393,9 @@ unchanged:
   would cut one, as above), BSBs and bank account numbers, and every other kind
   `redact` covers but the hook does not;
 - a number that fails every check digit and has no label within 40 bytes on its
-  line, including an 8-digit TFN written without a label (`invoice 123456789`);
+  line, including an 8-digit TFN written without a label (`invoice 123456789`)
+  or with a letter straight after its label (`TFNs 12345678`,
+  `tfnNumber: 12345678`);
 - an identifier whose groups a field delimiter splits: a pipe, 2 or more spaces,
   or a comma outside the comma form (`| 123 | 456 | 782 |`,
   `client 123  456  782`, `Client,123456,782,450.00`);
