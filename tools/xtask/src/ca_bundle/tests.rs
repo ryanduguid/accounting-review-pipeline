@@ -261,6 +261,7 @@ fn zip_members_are_read_stored_or_deflated_and_anything_else_fails() {
 
 #[test]
 fn a_package_reports_a_match_and_refuses_a_changed_bundle() {
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir -- a disposable per-process test fixture.
     let directory = std::env::temp_dir().join(format!("xtask-ca-bundle-{}", std::process::id()));
     std::fs::create_dir_all(directory.join("data")).expect("package");
     std::fs::write(directory.join("NOTICE"), notice()).expect("NOTICE");

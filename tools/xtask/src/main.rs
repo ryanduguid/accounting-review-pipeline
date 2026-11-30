@@ -21,6 +21,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: xtask select-paths | xtask check-ca-bundle [PACKAGE_DIR]";
 
 fn main() -> ExitCode {
+    // nosemgrep: rust.lang.security.args.args -- the first argument only names the CI helper to run.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("select-paths") if args.len() == 1 => select_paths::run(&|name| std::env::var(name).ok()),
