@@ -161,15 +161,18 @@ fn ignored(checkout: &Path, target: &Path) -> Result<bool> {
     let relative = target
         .strip_prefix(checkout)
         .expect("every target sits inside the checkout");
-    let spawned = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .args(["check-ignore", "--quiet", "--"])
         .arg(relative)
         .current_dir(checkout)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    // The test hook refuses before git starts, so no process outlives the test's folder.
     #[cfg(test)]
-    let spawned = crate::faults::check("spawn_git", checkout).and(spawned);
+    let spawned = crate::faults::check("spawn_git", checkout).and_then(|()| command.spawn());
+    #[cfg(not(test))]
+    let spawned = command.spawn();
     let mut child = spawned.map_err(|e| Failure::message(format!("git could not be run to ask whether {} ignores the output ({e}), so this run cannot show the export would stay out of a commit.", pypath::text(checkout))))?;
     let deadline = Instant::now() + Duration::from_secs(30);
     wait_for_ignore(checkout, &mut child, deadline)

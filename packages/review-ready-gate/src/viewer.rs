@@ -1157,17 +1157,14 @@ mod tests {
             .get_mut("findings")
             .and_then(Json::as_array_mut)
             .unwrap();
-        let Json::Object(fields) = &mut findings[0] else {
-            panic!("a finding is an object");
-        };
-        let Json::Object(evidence) = Json::object([("evidence", Json::Array(Vec::new()))]) else {
-            unreachable!();
-        };
-        fields.retain(|(key, _)| !key.is("evidence"));
-        fields.extend(evidence);
+        let i = findings
+            .iter()
+            .position(|f| f.get("evidence").is_some())
+            .unwrap();
+        *findings[i].get_mut("evidence").unwrap() = Json::Array(Vec::new());
         assert_eq!(
             canonical_pack(&document, Vec::new()).err().unwrap(),
-            format!("{JSON_NAME}: findings[0].evidence must be a non-empty list")
+            format!("{JSON_NAME}: findings[{i}].evidence must be a non-empty list")
         );
     }
 
