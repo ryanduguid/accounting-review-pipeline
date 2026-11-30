@@ -129,15 +129,16 @@ jobs:
     outputs:
       components: ${{ steps.select.outputs.components }}
     steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify path selection
-        run: python -m unittest tests.test_ci_paths -v
+      # Every run tests the selector and the CA bundle record before selecting.
+      - name: Verify path selection and the CA bundle record
+        working-directory: tools/xtask
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo test --locked --all-features
       - name: Select the changed components and their dependents
         id: select
         env:
@@ -160,7 +161,10 @@ jobs:
             adapters/accounting-excel-toolkit: packages/evatt
             apps/grant-acquittal-workpapers: packages/evatt
             apps/australian-accounting-power-bi: packages/evatt
-        run: python .github/ci/select_paths.py >> "$GITHUB_OUTPUT"
+            tools/xtask: packages/evatt
+          # The runner image's stable Rust; tools/xtask pins its toolchain only for its own checks.
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
 
   rust:
     # Collect every authorised native component through the same instrumentation.
@@ -180,7 +184,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        package_dir: [packages/elizabeth-anne-alexander, packages/evatt, packages/xero-trial-balance-export, packages/review-ready-gate, packages/monthly-close-control-plane, adapters/accounting-excel-toolkit, apps/grant-acquittal-workpapers, apps/australian-accounting-power-bi]
+        package_dir: [packages/elizabeth-anne-alexander, packages/evatt, packages/xero-trial-balance-export, packages/review-ready-gate, packages/monthly-close-control-plane, adapters/accounting-excel-toolkit, apps/grant-acquittal-workpapers, apps/australian-accounting-power-bi, tools/xtask]
         # Each floor is the crate's lowest measured line coverage on Linux, rounded
         # down (main 532c38b, 27 November 2026; for the adapter and applications,
         # the lower of the tests alone and the full report). Raise it with the
@@ -202,6 +206,8 @@ jobs:
             coverage_floor: 97
           - package_dir: apps/australian-accounting-power-bi
             coverage_floor: 72
+          - package_dir: tools/xtask
+            coverage_floor: 100
     defaults:
       run:
         shell: bash
@@ -246,7 +252,7 @@ jobs:
       # pushes and on pull requests touching that component's parity or contract files.
       - name: Select Windows frozen Python baseline parity
         id: windows-parity
-        if: env.SELECTED == 'true' && (matrix.package_dir != 'packages/evatt')
+        if: env.SELECTED == 'true' && (matrix.package_dir != 'packages/evatt' && matrix.package_dir != 'tools/xtask')
         working-directory: .
         env:
           PACKAGE_DIR: ${{ matrix.package_dir }}
@@ -285,7 +291,7 @@ jobs:
               ;;
           esac
           export CI_PATHS
-          python .github/ci/select_paths.py >> "$GITHUB_OUTPUT"
+          RUSTUP_TOOLCHAIN=stable cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
       - name: Build the independent Power BI producers before instrumentation
         if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true')
         run: |
@@ -708,9 +714,7 @@ jobs:
           root = Path.cwd()
           output = Path(os.environ["RUNNER_TEMP"]) / "python-coverage"
           output.mkdir(parents=True)
-          sources = (".github/ci/check_ca_bundle.py",
-                     ".github/ci/check_gates.py",
-                     ".github/ci/select_paths.py",
+          sources = (".github/ci/check_gates.py",
                      "packages/monthly-close-control-plane/examples/utility_results.py",
                      "packages/monthly-close-control-plane/examples/utility_workflows.py",
                      "adapters/accounting-excel-toolkit/tools/benchmark_aged_review.py",
@@ -838,9 +842,7 @@ jobs:
           root = Path.cwd()
           output = Path(os.environ["RUNNER_TEMP"]) / "python-coverage"
           output.mkdir(parents=True)
-          sources = (".github/ci/check_ca_bundle.py",
-                     ".github/ci/check_gates.py",
-                     ".github/ci/select_paths.py",
+          sources = (".github/ci/check_gates.py",
                      "packages/monthly-close-control-plane/examples/utility_results.py",
                      "packages/monthly-close-control-plane/examples/utility_workflows.py",
                      "adapters/accounting-excel-toolkit/tools/benchmark_aged_review.py",
