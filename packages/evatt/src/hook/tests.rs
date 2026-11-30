@@ -120,7 +120,7 @@ fn failure_mode_2_unmapped_placeholder_refuses_with_exit_2_and_reread_guidance()
 }
 
 #[test]
-fn redact_placeholders_pass_through_and_are_never_restored() {
+fn redact_placeholders_are_read_like_any_digits_and_never_restored() {
     let mut map = test_map();
     let masked = mask_tool_result("TFN_01 is TFN 123456782", &mut map).unwrap();
     assert_eq!(masked, tag("TFN_01 is TFN HOOK_TFN_01"));
@@ -175,7 +175,7 @@ fn assert_identifiers_masked(rows: &[(&str, &str)]) {
     }
 }
 
-/// Round 7 M1: a checked identifier that starts in a `redact` placeholder's digits
+/// A checked identifier that starts in a `redact` placeholder's digits
 /// keeps its first digit masked in a grouping the table does not list, and when the
 /// reader's group runs past the placeholder through a zero-width character, soft
 /// hyphen, reference or escape.

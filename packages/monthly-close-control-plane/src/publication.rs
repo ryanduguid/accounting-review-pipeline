@@ -1078,4 +1078,18 @@ mod tests {
             EXISTING_OUTPUT
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_dangling_link_with_a_trailing_backslash_is_refused() {
+        let temp = TempDir::new();
+        let link = temp.0.join("link");
+        std::os::windows::fs::symlink_dir(temp.0.join("missing"), &link).unwrap();
+        let mut trailing = link.into_os_string();
+        trailing.push("\\");
+        assert_eq!(
+            require_new_output(Path::new(&trailing)).unwrap_err(),
+            EXISTING_OUTPUT
+        );
+    }
 }
