@@ -626,3 +626,9 @@ fn genuine_cli_result_projects_files_and_diagnostic_together() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[should_panic(expected = "fixture field findings is missing")]
+fn a_missing_fixture_field_names_the_field() {
+    fixture_field(&mut Json::object([("other", Json::Null)]), "findings");
+}

@@ -72,16 +72,12 @@ impl ManagedPublication {
             // Windows process termination remains abrupt; C signal delivery is managed.
             // SAFETY: the handler only stores an atomic flag and has static lifetime.
             let old = unsafe { win_signal(15, request_cancel as *const () as usize) };
-            if old == 0 {
-                Some(old)
-            } else {
-                if old != usize::MAX {
-                    // SAFETY: puts back the handler signal() just returned.
-                    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                    unsafe { win_signal(15, old) };
-                }
-                None
+            if old != 0 && old != usize::MAX {
+                // SAFETY: puts back the handler signal() just returned.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+                unsafe { win_signal(15, old) };
             }
+            (old == 0).then_some(old)
         };
         MANAGED.store(previous.is_some(), Ordering::Relaxed);
         Self { previous }
@@ -1333,5 +1329,23 @@ mod tests {
         // SAFETY: path is a NUL-terminated name in this test's owned directory.
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
         assert!(publish(&tmp.0, &rendered("new")).is_err());
+    }
+
+    #[test]
+    fn a_damaged_state_during_publication_leaves_recovery_uncertain() {
+        let tmp = TempDir::new();
+        let state = tmp.join(CONTROL_NAME).join("state.json");
+        let failure = publish_observed(&tmp.0, &rendered("new"), &mut |point| {
+            if point == "in-progress" {
+                fs::write(&state, b"not json")?;
+                return Err(error("synthetic failure"));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(
+            failure.to_string(),
+            "publication state uncertain; retain recovery evidence"
+        );
     }
 }
