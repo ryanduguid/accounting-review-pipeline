@@ -11,7 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SCOPES: &str = "offline_access accounting.reports.trialbalance.read";
+pub const SCOPES: &str =
+    "offline_access accounting.reports.trialbalance.read accounting.settings.read";
 pub const AUTHORIZE_URL: &str = "https://login.xero.com/identity/connect/authorize";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

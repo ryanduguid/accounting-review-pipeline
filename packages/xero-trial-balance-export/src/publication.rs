@@ -349,6 +349,7 @@ pub fn write_manifest(
     path: &Path,
     digest: &str,
     tenant: &Json,
+    organisation: &Json,
     date: &str,
     basis: &str,
     quiet: bool,
@@ -356,11 +357,12 @@ pub fn write_manifest(
     let generated_at = jiff::Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%:z")
         .to_string();
-    let payload = format!(
-        "{}\n",
-        pyjson::pretty(&manifest(path, digest, tenant, date, basis, &generated_at))
-    )
-    .into_bytes();
+    let mut document = manifest(path, digest, tenant, date, basis, &generated_at);
+    if let Json::Object(members) = &mut document {
+        // After entity_ref: which currency and GST basis the figures are in.
+        members.insert(4, ("organisation".into(), organisation.clone()));
+    }
+    let payload = format!("{}\n", pyjson::pretty(&document)).into_bytes();
     let manifest = manifest_path(path);
     let directory = path.parent().unwrap();
     let (temp, file) = temporary(directory, ".manifest.json.tmp").map_err(|e| Failure::message(format!("error: wrote {} but cannot write a temporary manifest in {} ({}); the export is complete and its SHA-256 is {digest}.", shown_path(path, quiet), pypath::text(directory), e.stderr.trim())))?;
@@ -492,7 +494,17 @@ mod tests {
             ("tenantName", Json::str("Synthetic Organisation")),
         ]);
         let before = jiff::Timestamp::now();
-        let manifest = write_manifest(&csv, "digest", &tenant, "2026-06-30", "cash", true).unwrap();
+        let organisation = Json::object([]);
+        let manifest = write_manifest(
+            &csv,
+            "digest",
+            &tenant,
+            &organisation,
+            "2026-06-30",
+            "cash",
+            true,
+        )
+        .unwrap();
         let manifest = pyjson::loads(&fs::read_to_string(manifest).unwrap()).unwrap();
         let generated = report::text(manifest.at("export").at("generated_at"));
         // RFC 3339 with whole seconds and +00:00, never Z.

@@ -13,6 +13,7 @@ use std::{borrow::Cow, time::Duration};
 pub const TOKEN_URL: &str = "https://identity.xero.com/connect/token";
 pub const CONNECTIONS_URL: &str = "https://api.xero.com/connections";
 pub const REPORT_URL: &str = "https://api.xero.com/api.xro/2.0/Reports/TrialBalance";
+pub const ORGANISATION_URL: &str = "https://api.xero.com/api.xro/2.0/Organisation";
 
 pub struct Credentials {
     pub id: String,
@@ -285,6 +286,20 @@ pub fn api_get(
     tenant: Option<&str>,
     query: &[(&str, &str)],
 ) -> Result<Json> {
+    api_get_or_refuse(http, session, credentials, url, tenant, query, None)
+}
+
+/// `api_get`, reporting `refused` instead when Xero still answers 401 after a forced
+/// refresh or answers 403: what a token without the endpoint's scope receives.
+pub fn api_get_or_refuse(
+    http: &impl Http,
+    session: &TokenSession,
+    credentials: &Credentials,
+    url: &str,
+    tenant: Option<&str>,
+    query: &[(&str, &str)],
+    refused: Option<&str>,
+) -> Result<Json> {
     let token = |forced| {
         session.access_token(forced, |refresh_token| {
             refresh(http, credentials, refresh_token)
@@ -314,15 +329,18 @@ pub fn api_get(
             waited = true;
             continue;
         }
-        if response.status == 401 {
-            if refreshed {
-                return Err(Failure::message(
-                    "Xero rejected the access token even after a forced refresh. Re-authorise with: xero-tb-auth",
-                ));
-            }
+        if response.status == 401 && !refreshed {
             access = token(true)?;
             refreshed = true;
             continue;
+        }
+        if let Some(refused) = refused.filter(|_| matches!(response.status, 401 | 403)) {
+            return Err(Failure::message(refused));
+        }
+        if response.status == 401 {
+            return Err(Failure::message(
+                "Xero rejected the access token even after a forced refresh. Re-authorise with: xero-tb-auth",
+            ));
         }
         status(&response, url)?;
         return pyjson::loads_response(&response.body)

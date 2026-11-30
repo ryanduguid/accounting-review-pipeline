@@ -1,3 +1,13 @@
+# Unreleased
+
+## Added
+
+- A pack may carry the exporter's `trial_balance.csv.manifest.json`. The gate then
+  blocks a manifest for another file (`TB_MANIFEST_MISMATCH`) or a non-AUD base
+  currency (`TB_CURRENCY`), and holds a manifest without a base currency or GST
+  basis as `NOT_READY` (`TB_MANIFEST_STALE`) until it is re-exported. Packs without
+  a manifest are checked as before.
+
 # v1.1.0
 
 ## Added

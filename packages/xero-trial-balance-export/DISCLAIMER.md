@@ -9,8 +9,8 @@ reflects only the ledger at the moment it was fetched. Reconcile every export
 against the source ledger before relying on it, and keep professional
 judgement with a qualified practitioner.
 
-The tool requests the read-only `accounting.reports.trialbalance.read` scope,
-so it cannot write to any ledger. It does not post journals, lodge a BAS or a
+The tool requests the read-only `accounting.reports.trialbalance.read` and
+`accounting.settings.read` scopes, so it cannot write to any ledger. It does not post journals, lodge a BAS or a
 tax return, lock a period, make a payment, or send client correspondence.
 Those remain authorised human actions.
 

@@ -431,6 +431,16 @@ pub fn run(args: &[OsString], auth: bool) -> Result<()> {
         &options.date,
         options.cash,
     )?;
+    let organisation = if options.no_manifest {
+        None
+    } else {
+        Some(export::fetch_organisation(
+            &http,
+            &session,
+            &credentials,
+            tenant,
+        )?)
+    };
     let name = export::default_filename(
         tenant,
         &options.date,
@@ -447,7 +457,7 @@ pub fn run(args: &[OsString], auth: bool) -> Result<()> {
         &out,
         options.cash,
         options.quiet,
-        options.no_manifest,
+        organisation.as_ref(),
     )
 }
 

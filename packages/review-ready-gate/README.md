@@ -292,6 +292,15 @@ ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebi
 
 One tenant, one report date, unique `Tenant`+`AccountID`. Movement debit must equal movement credit, and YTD debit must equal YTD credit, or the pack is `BLOCKED`.
 
+The pack may also carry the exporter's manifest for that file, `trial_balance.csv.manifest.json` (the exporter writes `<out>.manifest.json`, so export to `trial_balance.csv` or rename both). The 10 columns state no currency or GST basis; the manifest does, and the gate then checks it:
+
+- its `export.sha256` must be the trial balance's SHA-256, or the pack is `BLOCKED` with `TB_MANIFEST_MISMATCH`
+- `organisation.base_currency` other than `AUD` is `BLOCKED` with `TB_CURRENCY`
+- a manifest without `organisation.base_currency`, or without a `gst_basis` among Xero's `SalesTaxBasis` values, is `NOT_READY` with `TB_MANIFEST_STALE`. A manifest written before the exporter read Xero's organisation settings has neither: re-run `xero-tb-auth` to grant `accounting.settings.read`, then re-export
+- a file that is not JSON, or not an `xero-source-manifest.v1` from `xero-trial-balance-export` with an `export.sha256`, is malformed input (exit `1`)
+
+Without the manifest the gate cannot see the currency, so a pack without one is checked as before and lists no extra control as not run.
+
 ### BAS tie-out
 
 If both the activity statement and the GST control GL are present:

@@ -51,19 +51,23 @@ fn oauth_source_and_claims_require_review_before_their_pins_change() {
     assert_eq!(digest(b"canonical\r\n"), digest(b"canonical\n"));
 }
 
-const SCOPE_PARAGRAPH: &str = "Read-only (`accounting.reports.trialbalance.read`); this tool cannot write to any ledger. Web and PKCE apps created on or after 2 March 2026 use granular scopes, whilst existing apps using the broad `accounting.reports.read` scope must migrate by 13 September 2027. Xero's [OAuth scope list](https://developer.xero.com/documentation/guides/oauth2/scopes/), [Granular Scopes FAQ](https://developer.xero.com/faq/granular-scopes) and [developer changelog](https://developer.xero.com/changelog) were checked on 20 August 2026 (`2026-08-20`); recheck them for apps created or used after that date. `token.json` and `.env` are gitignored. They are credentials, so treat them like passwords.";
+const SCOPE_PARAGRAPH: &str = "Read-only (`accounting.reports.trialbalance.read` and `accounting.settings.read`); this tool cannot write to any ledger. Web and PKCE apps created on or after 2 March 2026 use granular scopes, whilst existing apps using the broad `accounting.reports.read` scope must migrate by 13 September 2027. Xero's [OAuth scope list](https://developer.xero.com/documentation/guides/oauth2/scopes/), [Granular Scopes FAQ](https://developer.xero.com/faq/granular-scopes) and [developer changelog](https://developer.xero.com/changelog) were checked on 20 August 2026 (`2026-08-20`); recheck them for apps created or used after that date. `token.json` and `.env` are gitignored. They are credentials, so treat them like passwords.";
 const REFRESH_PARAGRAPH: &str = "Xero refresh tokens **rotate on use**: every refresh returns a replacement refresh token. If the refresh response does not arrive, Xero permits retrying the previous token for up to a 30-minute grace period; outside that window, the user must re-authorise. The [Xero OAuth FAQ](https://developer.xero.com/faq/oauth2) was checked on 20 August 2026 (`2026-08-20`); recheck it for apps created or used after that date.";
 
 #[test]
 fn native_scopes_endpoints_and_documented_boundary_match_the_reviewed_contract() {
     assert_eq!(
         auth::SCOPES,
-        "offline_access accounting.reports.trialbalance.read"
+        "offline_access accounting.reports.trialbalance.read accounting.settings.read"
     );
     assert_eq!(http::TOKEN_URL, "https://identity.xero.com/connect/token");
     assert_eq!(
         http::REPORT_URL,
         "https://api.xero.com/api.xro/2.0/Reports/TrialBalance"
+    );
+    assert_eq!(
+        http::ORGANISATION_URL,
+        "https://api.xero.com/api.xro/2.0/Organisation"
     );
     let readme = include_str!("../README.md").replace("\r\n", "\n");
     assert!(readme.contains(SCOPE_PARAGRAPH));

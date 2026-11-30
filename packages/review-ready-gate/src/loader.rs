@@ -741,6 +741,45 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
 }
 
 #[expect(clippy::too_many_lines, reason = "validates every self-review field")]
+/// What the gate reads from xero-trial-balance-export's manifest: the SHA-256 of the
+/// CSV it describes, and the organisation's currency and GST basis, which a manifest
+/// written before the exporter read them lacks.
+pub struct TbManifest {
+    pub sha256: String,
+    pub base_currency: Option<String>,
+    pub gst_basis: Option<String>,
+}
+
+pub fn load_tb_manifest(snapshot: &SourceSnapshot) -> Result<TbManifest> {
+    let path = pypath::text(&snapshot.path);
+    let refused = || {
+        format!(
+            "{path}: trial balance manifest is not an xero-source-manifest.v1 from xero-trial-balance-export."
+        )
+    };
+    let value =
+        pyjson::loads(snapshot.text("Trial balance manifest", true)?).map_err(|_| refused())?;
+    let text = |value: Option<&Json>| {
+        value
+            .and_then(Json::as_pystr)
+            .map(|s| s.os_text())
+            .filter(|s| !pytext::strip(s).is_empty())
+    };
+    let is = |key: &str, expected: &str| value.get(key).is_some_and(|v| v.is_str(expected));
+    if !is("schema_version", "xero-source-manifest.v1")
+        || !is("source_system", "xero-trial-balance-export")
+    {
+        return Err(refused());
+    }
+    let sha256 = text(value.get("export").and_then(|e| e.get("sha256"))).ok_or_else(refused)?;
+    let organisation = |key: &str| text(value.get("organisation").and_then(|o| o.get(key)));
+    Ok(TbManifest {
+        sha256,
+        base_currency: organisation("base_currency"),
+        gst_basis: organisation("gst_basis"),
+    })
+}
+
 pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<SelfReview> {
     let path = pypath::text(&snapshot.path);
     let value = json(snapshot, false)?;

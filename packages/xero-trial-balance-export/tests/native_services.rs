@@ -239,23 +239,42 @@ fn service_reply(request: Request, cache: &Path, refresh: bool, cash: bool) -> S
         assert!(!request.headers.contains_key("xero-tenant-id"));
         return pyjson::canonical(&Json::Array(vec![tenant()]));
     }
+    assert_eq!(request.headers["xero-tenant-id"], "fabricated-tenant");
+    if request.target == "/api.xro/2.0/Organisation" {
+        return ORGANISATION.into();
+    }
     let suffix = if cash { "&paymentsOnly=true" } else { "" };
     assert_eq!(
         request.target,
         format!("/api.xro/2.0/Reports/TrialBalance?date=2026-06-30{suffix}")
     );
-    assert_eq!(request.headers["xero-tenant-id"], "fabricated-tenant");
     pyjson::canonical(&Json::object([(
         "Reports",
         Json::Array(vec![report_fixture::balanced_report()]),
     )]))
 }
 
+/// A fabricated Organisation reply whose names, numbers and address must not leave it.
+const ORGANISATION: &str = r#"{"Organisations":[{"Name":"Fabricated Display Name","LegalName":"Fabricated Legal Name Pty Ltd","TaxNumber":"00 000 000 000","RegistrationNumber":"000 000 000","BaseCurrency":"AUD","CountryCode":"AU","SalesTaxBasis":"INVOICE","SalesTaxPeriod":"QUARTERLY1","Addresses":[{"AddressLine1":"1 Fabricated Street"}]}]}"#;
+
 fn assert_published(path: &Path, cash: bool) {
     let bytes = fs::read(path).unwrap();
     assert_eq!(bytes, EXPECTED_CSV.as_bytes());
-    let manifest =
-        pyjson::loads(&fs::read_to_string(publication::manifest_path(path)).unwrap()).unwrap();
+    let text = fs::read_to_string(publication::manifest_path(path)).unwrap();
+    for private in [
+        "Fabricated Display",
+        "Legal Name",
+        "00 000",
+        "Fabricated Street",
+        "QUARTERLY1",
+    ] {
+        assert!(!text.contains(private), "{private}");
+    }
+    let manifest = pyjson::loads(&text).unwrap();
+    assert_eq!(
+        pyjson::canonical(manifest.at("organisation")),
+        r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"INVOICE"}"#
+    );
     assert!(
         manifest
             .at("schema_version")
@@ -323,7 +342,7 @@ fn native_export(refresh: bool, cash: bool) {
         .unwrap();
     let before = fs::read(&cache).unwrap();
     let server_cache = cache.clone();
-    let proxy = Proxy::new(if refresh { 3 } else { 2 }, move |request| {
+    let proxy = Proxy::new(if refresh { 4 } else { 3 }, move |request| {
         service_reply(request, &server_cache, refresh, cash)
     });
     let path = scratch.0.join("export").join("tb.csv");
@@ -343,6 +362,14 @@ fn native_export(refresh: bool, cash: bool) {
     assert!(stdout.contains("Balance check OK: movement debits = credits = 1.00; YTD = 1.00"));
     assert!(stdout.contains("Wrote manifest "));
     assert_published(&path, cash);
+    for private in [
+        "Fabricated Display",
+        "Legal Name",
+        "00 000",
+        "Fabricated Street",
+    ] {
+        assert!(!stdout.contains(private), "{private}");
+    }
     if refresh {
         assert_ne!(fs::read(&cache).unwrap(), before);
         assert!(
@@ -557,7 +584,7 @@ fn blocked_output_parent_preserves_the_existing_file() {
         &occupied.join("tb.csv"),
         false,
         false,
-        false,
+        Some(&Json::object([])),
     )
     .unwrap_err();
     assert_eq!(error.code, 1);
@@ -579,8 +606,16 @@ fn assert_blocked_manifest(scratch: &Scratch, path: &Path, sentinel: &Path) {
         "2026-06-30",
     )
     .unwrap();
-    let error =
-        export::publish(&rows, &tenant(), "2026-06-30", path, false, false, false).unwrap_err();
+    let error = export::publish(
+        &rows,
+        &tenant(),
+        "2026-06-30",
+        path,
+        false,
+        false,
+        Some(&Json::object([])),
+    )
+    .unwrap_err();
     assert_eq!(error.code, 1);
     assert!(error.stderr.contains("could not be set aside"));
     assert_eq!(fs::read(path).unwrap(), b"fabricated prior csv");

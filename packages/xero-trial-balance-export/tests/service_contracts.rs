@@ -351,3 +351,84 @@ fn callback_listener_ignores_an_unrelated_request_then_returns_the_code() {
         "fabricated+code"
     );
 }
+
+/// Answers the Organisation read with `statuses` in turn, and any refresh with new tokens.
+struct OrganisationEndpoint {
+    statuses: std::cell::RefCell<Vec<u16>>,
+    posts: Cell<usize>,
+}
+impl Http for OrganisationEndpoint {
+    fn post(&self, url: &str, _: &Credentials, _: &[(&str, &str)]) -> Result<Response> {
+        assert_eq!(url, http::TOKEN_URL);
+        self.posts.set(self.posts.get() + 1);
+        Ok(Response {
+            status: 200,
+            body: pyjson::canonical(&Json::object([
+                ("access_token", Json::str("fabricated-access-2")),
+                ("refresh_token", Json::str("fabricated-refresh-2")),
+                ("expires_in", Json::int(1800)),
+            ])),
+            retry_after: None,
+        })
+    }
+    fn get(
+        &self,
+        url: &str,
+        _: &str,
+        tenant: Option<&str>,
+        query: &[(&str, &str)],
+    ) -> Result<Response> {
+        assert_eq!(url, http::ORGANISATION_URL);
+        assert_eq!(tenant, Some("fabricated-tenant"));
+        assert!(query.is_empty());
+        Ok(Response {
+            status: self.statuses.borrow_mut().remove(0),
+            body: r#"{"Organisations":[{"Name":"Fabricated","BaseCurrency":"AUD","SalesTaxBasis":"INVOICE","CountryCode":"AU"}]}"#.into(),
+            retry_after: None,
+        })
+    }
+}
+
+#[test]
+fn organisation_read_names_the_missing_scope_instead_of_a_bare_refusal() {
+    let refused = "error: Xero refused the Organisation read. Grant the accounting.settings.read scope by re-running xero-tb-auth and approving access to organisation settings; the Xero user also needs a role that can view them.\n";
+    let generic = format!(
+        "error: Xero returned HTTP 500 for {}.\n",
+        http::ORGANISATION_URL
+    );
+    for (statuses, posts, outcome) in [
+        (vec![401, 401], 1, Err(refused.to_owned())),
+        (vec![403], 0, Err(refused.to_owned())),
+        (vec![500], 0, Err(generic)),
+        (
+            vec![401, 200],
+            1,
+            Ok(r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"INVOICE"}"#.to_owned()),
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let session = TokenSession::new(&scratch.0.join("token.json")).unwrap();
+        session
+            .save(&Json::object([
+                ("access_token", Json::str("fabricated-access")),
+                ("refresh_token", Json::str("fabricated-refresh")),
+                ("expires_in", Json::int(1800)),
+            ]))
+            .unwrap();
+        let credentials = Credentials {
+            id: "fabricated-client".into(),
+            secret: "fabricated-client-secret".into(),
+        };
+        let http = OrganisationEndpoint {
+            statuses: std::cell::RefCell::new(statuses),
+            posts: Cell::new(0),
+        };
+        let tenant = Json::object([("tenantId", Json::str("fabricated-tenant"))]);
+        let result = export::fetch_organisation(&http, &session, &credentials, &tenant)
+            .map(|fields| pyjson::canonical(&fields))
+            .map_err(|failure| failure.stderr);
+        assert_eq!(result, outcome);
+        assert_eq!(http.posts.get(), posts);
+        assert!(http.statuses.borrow().is_empty());
+    }
+}
