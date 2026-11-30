@@ -632,3 +632,13 @@ fn genuine_cli_result_projects_files_and_diagnostic_together() -> Result<()> {
 fn a_missing_fixture_field_names_the_field() {
     fixture_field(&mut Json::object([("other", Json::Null)]), "findings");
 }
+
+#[test]
+fn a_panicking_worker_is_reported_as_a_command_failure() {
+    let panicked = thread::spawn(|| -> Result<()> { panic!("synthetic worker panic") }).join();
+    assert_eq!(
+        finish_worker(panicked).unwrap_err().to_string(),
+        "differential command panicked"
+    );
+    assert!(finish_worker(thread::spawn(|| Ok(())).join()).is_ok());
+}
