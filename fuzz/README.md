@@ -18,7 +18,8 @@ cargo run --locked --release --manifest-path packages/monthly-close-control-plan
 Use `0` seconds for corpus replay only. A non-zero duration adds deterministic
 single-byte changes, deletions and appends until its deadline. The workflow
 adds an external 90-second process timeout and a 5-minute job limit.
-`tests/test_fuzz_harness.py` checks native corpus replay in the root suite.
+`packages/monthly-close-control-plane/tests/fuzz_cli.rs` replays this corpus in
+the component's `cargo test --features tools` run.
 This mutation pass does not measure code coverage; the former Python Atheris
 coverage does not establish Rust coverage.
 

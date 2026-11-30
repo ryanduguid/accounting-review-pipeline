@@ -883,6 +883,11 @@ mod tests {
             "Unterminated string starting at: line 1 column 1 (char 0)"
         );
         assert_eq!(err(br#""\u123"#), "Invalid \\uXXXX escape: line 1 column 3 (char 2)");
+        assert_eq!(
+            err(br#""\ud800\u12g4""#),
+            "Invalid \\uXXXX escape: line 1 column 9 (char 8)"
+        );
+        assert_eq!(decode_utf8("\u{50000}".as_bytes(), false), Ok(vec![0x50000]));
         assert_eq!(err(b"1e+x"), "Extra data: line 1 column 2 (char 1)");
         assert_eq!(err(b"-"), "Expecting value: line 1 column 1 (char 0)");
         assert_eq!(repr(&loads_bytes(b"false").unwrap()), "False");

@@ -401,6 +401,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn usage_without_parts_has_no_lines() {
+        assert!(usage_lines(&[], "  ", None, 80).is_empty());
+    }
+
+    #[test]
+    fn negative_number_bodies_follow_argparse() {
+        assert!(looks_like_negative_number("12.50"));
+        assert!(!looks_like_negative_number("12."));
+        assert!(!looks_like_negative_number("1x.5"));
+        assert!(!looks_like_negative_number("input"));
+    }
+
+    #[test]
     fn empty_path_arguments_treat_the_working_directory_as_dot() {
         let fixture = crate::tests::Fixture::new();
         let cwd = fixture.source();

@@ -17,9 +17,7 @@ pub fn copy_example(name: &str, destination: &Path) {
     fs::create_dir_all(destination).unwrap();
     for entry in fs::read_dir(examples().join(name)).unwrap() {
         let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_file() {
-            fs::copy(entry.path(), destination.join(entry.file_name())).unwrap();
-        }
+        fs::copy(entry.path(), destination.join(entry.file_name())).unwrap();
     }
 }
 pub fn ready_pack() -> crate::models::ReadinessPack {

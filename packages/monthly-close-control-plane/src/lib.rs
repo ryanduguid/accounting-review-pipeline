@@ -40,6 +40,7 @@ pub mod queries;
 pub mod queue;
 pub mod reconciliation;
 pub mod reconciliation_report;
+pub mod redact;
 pub mod report;
 pub mod rollforward;
 pub mod rules;

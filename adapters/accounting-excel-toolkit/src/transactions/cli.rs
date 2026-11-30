@@ -245,6 +245,14 @@ mod tests {
     }
 
     #[test]
+    fn an_option_matching_no_name_is_unrecognised() {
+        assert_eq!(
+            super::option("zzz"),
+            Err(super::usage("unrecognised argument: --zzz"))
+        );
+    }
+
+    #[test]
     fn inline_value_extracts_the_text_after_the_first_equals() {
         use std::ffi::{OsStr, OsString};
         assert_eq!(

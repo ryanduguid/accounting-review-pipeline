@@ -90,9 +90,7 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if self.0.parent() == Some(env::temp_dir().as_path()) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 struct Corpus(Vec<Json>);
@@ -1570,10 +1568,13 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
 
 fn main() -> Result<()> {
     let args = env::args_os().skip(1).collect();
-    std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .name("readiness-differential".into())
         .stack_size(32 * 1024 * 1024)
-        .spawn(move || run(args))?
-        .join()
-        .map_err(|_| "differential command panicked")?
+        .spawn(move || run(args))?;
+    finish_worker(worker.join())
+}
+
+fn finish_worker(joined: thread::Result<Result<()>>) -> Result<()> {
+    joined.map_err(|_| "differential command panicked")?
 }
