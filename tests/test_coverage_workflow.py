@@ -121,7 +121,7 @@ class CoverageWorkflowTests(unittest.TestCase):
     def expected_reports(self, components=("elizabeth-anne-alexander", "evatt", "xero-trial-balance-export",
                                            "review-ready-gate", "monthly-close-control-plane",
                                            "accounting-excel-toolkit", "grant-acquittal-workpapers",
-                                           "australian-accounting-power-bi")):
+                                           "australian-accounting-power-bi", "xtask")):
         return {f"coverage-{component}-{platform}-{profile}.lcov"
                 for component in components for platform in ("Linux", "Windows")
                 for profile in ("debug", "release")} | {f"coverage-python-{platform}.xml"
