@@ -318,6 +318,35 @@ impl Walk {
     }
 }
 
+/// The statement's first and last balances against those stated apart from it.
+/// The walk has refused a statement that does not start with page 1's OPENING
+/// row or end with its last page's CLOSING row, which carries `closing`.
+fn against_stated(stated: &Stated, rows: &[Row], closing: &Decimal, findings: &mut Vec<Json>) {
+    let (first, last) = (&rows[0], &rows[rows.len() - 1]);
+    if let Some(opening) = &stated.opening
+        && first.balance != *opening
+    {
+        let reason = format!(
+            "The statement opens at {}, but --opening states {}.",
+            reconciliation::fixed(&first.balance),
+            reconciliation::fixed(opening)
+        );
+        let finding = break_json("STATEMENT_STATED_OPENING_BREAK", first, opening, reason);
+        findings.insert(0, finding);
+    }
+    if let Some(expected) = &stated.closing
+        && closing != expected
+    {
+        let reason = format!(
+            "The statement closes at {}, but --closing states {}.",
+            reconciliation::fixed(closing),
+            reconciliation::fixed(expected)
+        );
+        let finding = break_json("STATEMENT_STATED_CLOSING_BREAK", last, expected, reason);
+        findings.push(finding);
+    }
+}
+
 fn review(source: &SourceSnapshot, currency: &str, stated: &Stated) -> Result<(Json, Vec<Row>)> {
     let (account, rows) = load(source, currency)?;
     let mut walk = Walk {
@@ -335,31 +364,7 @@ fn review(source: &SourceSnapshot, currency: &str, stated: &Stated) -> Result<(J
             rows[rows.len() - 1].number
         ));
     };
-    // The walk refuses a statement that does not start with page 1's OPENING
-    // row or end with its last page's CLOSING row.
-    let (first, last) = (&rows[0], &rows[rows.len() - 1]);
-    if let Some(opening) = &stated.opening
-        && first.balance != *opening
-    {
-        let reason = format!(
-            "The statement opens at {}, but --opening states {}.",
-            reconciliation::fixed(&first.balance),
-            reconciliation::fixed(opening)
-        );
-        let finding = break_json("STATEMENT_STATED_OPENING_BREAK", first, opening, reason);
-        walk.findings.insert(0, finding);
-    }
-    if let Some(expected) = &stated.closing
-        && closing != expected
-    {
-        let reason = format!(
-            "The statement closes at {}, but --closing states {}.",
-            reconciliation::fixed(closing),
-            reconciliation::fixed(expected)
-        );
-        let finding = break_json("STATEMENT_STATED_CLOSING_BREAK", last, expected, reason);
-        walk.findings.push(finding);
-    }
+    against_stated(stated, &rows, closing, &mut walk.findings);
     let status = if walk.findings.is_empty() {
         "PASS"
     } else {
