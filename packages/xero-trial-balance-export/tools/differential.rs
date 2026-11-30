@@ -39,6 +39,8 @@ original_add_argument=argparse.ArgumentParser.add_argument
 def add_argument(self,*args,**kwargs):
     if '--token-file' in args:
         kwargs['help']=kwargs['help'].replace('module-adjacent','executable-adjacent')
+    if '--no-manifest' in args:
+        kwargs['help']="Do not write the <out>.manifest.json that records the tenant, basis, SHA-256 of the export and the organisation's base currency, GST basis and country code, and skip the Xero Organisation request that reads them"
     return original_add_argument(self,*args,**kwargs)
 argparse.ArgumentParser.add_argument=add_argument
 sys.path.insert(0,sys.argv.pop(1))
@@ -910,13 +912,14 @@ mod tests {
     }
 
     #[test]
-    fn dropping_a_process_without_its_worker_still_reaps_the_child() {
+    fn dropping_a_process_without_its_worker_waits_for_the_child_to_exit() {
         // nosemgrep: rust.lang.security.current-exe.current-exe
-        let child = Command::new(env::current_exe().unwrap())
+        let mut child = Command::new(env::current_exe().unwrap())
             .arg("--list")
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
         let transport = OracleTransport {
             label: "fixture oracle",
             sequence: 0,
@@ -924,6 +927,8 @@ mod tests {
             worker: None,
         };
         drop(Process { child, transport });
+        // End of file arrives only once the child has exited and closed its output.
+        io::Read::read_to_end(&mut stdout, &mut Vec::new()).unwrap();
     }
 
     #[test]

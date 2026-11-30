@@ -226,6 +226,7 @@ pub fn execute(input: &Json) -> Result<Json> {
                 &string(3),
                 &string(4),
                 &string(5),
+                None,
             ))
         }
         "csv_artifact" => {
@@ -244,6 +245,7 @@ pub fn execute(input: &Json) -> Result<Json> {
                 &string(2),
                 "accrual",
                 "2026-06-30T12:34:56+00:00",
+                None,
             );
             Ok(Json::object([
                 (

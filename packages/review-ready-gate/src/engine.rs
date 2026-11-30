@@ -18,6 +18,7 @@ use std::{
 };
 
 pub mod controls;
+mod manifest;
 mod withholding;
 
 #[derive(Default)]
@@ -33,6 +34,7 @@ struct Loaded {
     tie_out_matrix: Option<Vec<TieOutRow>>,
     fs_mapping: Option<Vec<FsMappingRow>>,
     prior_findings: Option<Vec<PriorFinding>>,
+    trial_balance_manifest: Option<TbManifest>,
 }
 
 /// Keeps `rows` in `slot`, and says whether there were any.
@@ -267,6 +269,7 @@ pub fn review_requiring(
             failed.insert(slot.name);
         }
     }
+    manifest::load(pack_dir, &mut loaded, &mut evidence)?;
     let mut required_controls = Vec::new();
     for name in required_names {
         let (state, outcome) = if ran.contains(name.as_str()) {
@@ -323,6 +326,7 @@ pub fn review_requiring(
     }
     apply_trial_balance(&loaded, &mut findings)?;
     apply_period_binding(&loaded, &mut findings);
+    manifest::apply(&loaded, &evidence, &mut findings);
     apply_open_items(&loaded, &mut findings);
     apply_bas(&loaded, &mut findings, &tolerance)?;
     apply_gst_roll_forward(&loaded, &mut findings, &tolerance)?;
