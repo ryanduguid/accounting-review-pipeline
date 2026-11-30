@@ -8,6 +8,7 @@
 - Replace the offline Python evaluation and proof scripts with the `tools` feature's `xero-tb-evaluate` and `xero-tb-proof` commands.
 - Report unexpected HTTP statuses and UTF-8 encoding refusals on one line. OS diagnostics use Rust's platform messages. JSON documents deeper than 1,000 containers are refused; the command runs with a bounded 32 MiB parser stack. Custom TLS CA overrides accept PEM bundle files; OpenSSL CA directories are unsupported.
 - Read TLS CA overrides (`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`) and proxy variables only from the process environment. A `.env` in the working directory can no longer replace the bundled Xero roots or route the Basic-authenticated token request through a proxy; 0.1.15 honoured both through python-dotenv. Move any such settings from `.env` into the environment of the shell, scheduled task or service that starts the command.
+- Request `accounting.settings.read` as well as `accounting.reports.trialbalance.read`, and read Xero's Organisation endpoint once per export to record `organisation.base_currency`, `gst_basis` and `country_code` in the manifest; no other organisation detail is kept. Re-run `xero-tb-auth` once to grant the scope; until then an export with a manifest stops with a message naming it, and `--no-manifest` runs as before. An Organisation reply missing one of those fields, or with an undocumented `SalesTaxBasis`, stops the export.
 - Remove the Python release caller. No native release or PyPI publication is configured until a Rust release path is approved.
 
 # v0.1.15

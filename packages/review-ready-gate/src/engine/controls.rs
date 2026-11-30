@@ -363,6 +363,7 @@ fn referenced_pack_files(
     let mut referenced: BTreeSet<String> =
         slots.iter().map(|slot| slot.filename.to_owned()).collect();
     referenced.extend(schedule_files.iter().cloned());
+    referenced.insert(super::manifest::FILENAME.to_owned());
     for row in loaded.tie_out_matrix.iter().flatten() {
         if !row.source_file.is_empty() {
             referenced.insert(row.source_file.clone());

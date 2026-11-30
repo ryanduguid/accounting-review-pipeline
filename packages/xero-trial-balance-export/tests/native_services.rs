@@ -239,23 +239,55 @@ fn service_reply(request: Request, cache: &Path, refresh: bool, cash: bool) -> S
         assert!(!request.headers.contains_key("xero-tenant-id"));
         return pyjson::canonical(&Json::Array(vec![tenant()]));
     }
+    assert_eq!(request.headers["xero-tenant-id"], "fabricated-tenant");
+    if request.target == "/api.xro/2.0/Organisation" {
+        return ORGANISATION.into();
+    }
     let suffix = if cash { "&paymentsOnly=true" } else { "" };
     assert_eq!(
         request.target,
         format!("/api.xro/2.0/Reports/TrialBalance?date=2026-06-30{suffix}")
     );
-    assert_eq!(request.headers["xero-tenant-id"], "fabricated-tenant");
     pyjson::canonical(&Json::object([(
         "Reports",
         Json::Array(vec![report_fixture::balanced_report()]),
     )]))
 }
 
+/// A fabricated Organisation reply whose names, numbers, address, phone, year end
+/// and keys must not leave it.
+const ORGANISATION: &str = r#"{"Organisations":[{"APIKey":"FABRICATEDAPIKEY0000","Name":"Fabricated Display Name","LegalName":"Fabricated Legal Name Pty Ltd","ShortCode":"!Fab01","TaxNumber":"00 000 000 000","RegistrationNumber":"000 000 000","BaseCurrency":"AUD","CountryCode":"AU","SalesTaxBasis":"ACCRUALS","SalesTaxPeriod":"QUARTERLY1","FinancialYearEndDay":30,"FinancialYearEndMonth":6,"Phones":[{"PhoneType":"MOBILE","PhoneNumber":"0400 000 001","PhoneAreaCode":"","PhoneCountryCode":"61"}],"Addresses":[{"AddressLine1":"1 Fabricated Street"}]}]}"#;
+
+/// The reply's private values and member names must not leave it.
+fn assert_private(text: &str) {
+    for private in [
+        "Fabricated Display",
+        "Legal Name",
+        "00 000",
+        "Fabricated Street",
+        "QUARTERLY1",
+        "FABRICATEDAPIKEY",
+        "!Fab01",
+        "Phone",
+        "FinancialYearEnd",
+        "APIKey",
+        "ShortCode",
+    ] {
+        assert!(!text.contains(private), "{private}");
+    }
+}
+
 fn assert_published(path: &Path, cash: bool) {
     let bytes = fs::read(path).unwrap();
     assert_eq!(bytes, EXPECTED_CSV.as_bytes());
-    let manifest =
-        pyjson::loads(&fs::read_to_string(publication::manifest_path(path)).unwrap()).unwrap();
+    assert_private(EXPECTED_CSV);
+    let text = fs::read_to_string(publication::manifest_path(path)).unwrap();
+    assert_private(&text);
+    let manifest = pyjson::loads(&text).unwrap();
+    assert_eq!(
+        pyjson::canonical(manifest.at("organisation")),
+        r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"ACCRUALS"}"#
+    );
     assert!(
         manifest
             .at("schema_version")
@@ -327,7 +359,7 @@ fn native_export(refresh: bool, cash: bool) {
         .unwrap();
     let before = fs::read(&cache).unwrap();
     let server_cache = cache.clone();
-    let proxy = Proxy::new(if refresh { 3 } else { 2 }, move |request| {
+    let proxy = Proxy::new(if refresh { 4 } else { 3 }, move |request| {
         service_reply(request, &server_cache, refresh, cash)
     });
     let path = scratch.0.join("export").join("tb.csv");
@@ -347,6 +379,7 @@ fn native_export(refresh: bool, cash: bool) {
     assert!(stdout.contains("Balance check OK: movement debits = credits = 1.00; YTD = 1.00"));
     assert!(stdout.contains("Wrote manifest "));
     assert_published(&path, cash);
+    assert_private(&stdout);
     if refresh {
         assert_ne!(fs::read(&cache).unwrap(), before);
         assert!(
@@ -412,6 +445,73 @@ fn native_export_preserves_an_existing_pack_when_the_report_is_empty() {
     assert_eq!(fs::read(&cache).unwrap(), cache_before);
 }
 
+#[test]
+fn native_export_preserves_an_existing_pack_when_the_organisation_reply_is_unusable() {
+    let scratch = Scratch::new();
+    let cache = scratch.0.join("token.json");
+    TokenSession::new(&cache)
+        .unwrap()
+        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
+        .unwrap();
+    let server_cache = cache.clone();
+    let proxy = Proxy::new(3, move |request| {
+        let is_organisation = request.target == "/api.xro/2.0/Organisation";
+        let reply = service_reply(request, &server_cache, false, false);
+        if is_organisation {
+            r#"{"Organisations":[]}"#.into()
+        } else {
+            reply
+        }
+    });
+    let path = scratch.0.join("tb.csv");
+    let manifest = publication::manifest_path(&path);
+    fs::write(&path, b"previous fabricated export\n").unwrap();
+    fs::write(&manifest, b"previous fabricated manifest\n").unwrap();
+
+    let output = run(export_command(&scratch.0, &cache, &path, &proxy, false));
+    proxy.finish();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "error: Xero's Organisation response does not hold exactly one organisation.\n"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"previous fabricated export\n");
+    assert_eq!(
+        fs::read(&manifest).unwrap(),
+        b"previous fabricated manifest\n"
+    );
+}
+
+#[test]
+fn native_export_without_a_manifest_skips_the_organisation_read() {
+    let scratch = Scratch::new();
+    let cache = scratch.0.join("token.json");
+    TokenSession::new(&cache)
+        .unwrap()
+        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
+        .unwrap();
+    let server_cache = cache.clone();
+    // Two requests: connections and the trial balance, never the Organisation.
+    let proxy = Proxy::new(2, move |request| {
+        assert_ne!(request.target, "/api.xro/2.0/Organisation");
+        service_reply(request, &server_cache, false, false)
+    });
+    let path = scratch.0.join("tb.csv");
+    let mut command = export_command(&scratch.0, &cache, &path, &proxy, false);
+    command.arg("--no-manifest");
+    let output = run(command);
+    proxy.finish();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(&path).unwrap(), EXPECTED_CSV.as_bytes());
+    assert!(!publication::manifest_path(&path).exists());
+}
+
 fn dangling_link_target(scratch: &Path, name: &Path, spelling: &str) -> PathBuf {
     match spelling {
         // Windows TEMP can use an 8.3 spelling that the working directory expands.
@@ -448,7 +548,7 @@ fn dangling_output_links_publish_only_beneath_the_working_directory() {
             .unwrap();
         let before = fs::read(&cache).unwrap();
         let server_cache = cache.clone();
-        let proxy = Proxy::new(2, move |request| {
+        let proxy = Proxy::new(3, move |request| {
             service_reply(request, &server_cache, false, false)
         });
         let output = run(export_command(
@@ -502,9 +602,9 @@ fn native_export_persists_a_refresh_before_fetching_a_cash_report_over_real_tls(
     native_export(true, true);
 }
 
-/// Serves the connection list and the report to an export that names no `--out`, so the
-/// filename comes from the tenant. Returns the command's output after the proxy has seen
-/// both requests.
+/// Serves the connection list, the report and the Organisation to an export that names no
+/// `--out`, so the filename comes from the tenant. Returns the command's output after the
+/// proxy has seen all 3 requests.
 fn default_name_export(directory: &Path, extra: &[&str]) -> Output {
     let cache = directory.join("token.json");
     TokenSession::new(&cache)
@@ -512,7 +612,7 @@ fn default_name_export(directory: &Path, extra: &[&str]) -> Output {
         .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
         .unwrap();
     let server_cache = cache.clone();
-    let proxy = Proxy::new(2, move |request| {
+    let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)
     });
     let mut cmd = proxied_export(directory, &cache, &proxy);
@@ -665,7 +765,7 @@ fn blocked_output_parent_preserves_the_existing_file() {
         &occupied.join("tb.csv"),
         false,
         false,
-        false,
+        Some(&Json::object([])),
     )
     .unwrap_err();
     assert_eq!(error.code, 1);
@@ -687,8 +787,16 @@ fn assert_blocked_manifest(scratch: &Scratch, path: &Path, sentinel: &Path) {
         "2026-06-30",
     )
     .unwrap();
-    let error =
-        export::publish(&rows, &tenant(), "2026-06-30", path, false, false, false).unwrap_err();
+    let error = export::publish(
+        &rows,
+        &tenant(),
+        "2026-06-30",
+        path,
+        false,
+        false,
+        Some(&Json::object([])),
+    )
+    .unwrap_err();
     assert_eq!(error.code, 1);
     assert!(error.stderr.contains("could not be set aside"));
     assert_eq!(fs::read(path).unwrap(), b"fabricated prior csv");
@@ -937,7 +1045,7 @@ fn assert_token_selection(selection: TokenSelection) {
         })
         .collect();
     let server_cache = caches[selected].clone();
-    let proxy = Proxy::new(2, move |request| {
+    let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)
     });
     let output = run(selection_command(&layout, selection, &proxy));
@@ -1018,7 +1126,7 @@ fn native_refresh_transport_failure_preserves_cache_and_recovers() {
     assert_eq!(cache_snapshot(&cache), before);
     assert_eq!(owned_inventory(&layout.root.0), inventory);
     let server_cache = cache.clone();
-    let proxy = Proxy::new(3, move |request| {
+    let proxy = Proxy::new(4, move |request| {
         service_reply(request, &server_cache, true, false)
     });
     let cmd = selection_command(&layout, TokenSelection::BlankFlag, &proxy);
@@ -1060,7 +1168,7 @@ fn assert_empty_root_refusal(layout: &TokenLayout, cache: &Path, key: &str, empt
 
 fn assert_valid_roots_recover(layout: &TokenLayout, cache: &Path) {
     let server_cache = cache.to_path_buf();
-    let proxy = Proxy::new(2, move |request| {
+    let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)
     });
     let output = run(selection_command(layout, TokenSelection::BlankFlag, &proxy));
