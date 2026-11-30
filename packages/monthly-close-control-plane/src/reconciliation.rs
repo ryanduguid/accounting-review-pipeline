@@ -87,6 +87,23 @@ pub fn money(value: &str, field: &str, path: &Path, row: usize) -> Result<Decima
 pub fn fixed(value: &Decimal) -> String {
     value.format_places(2).expect("bounded transaction amount")
 }
+/// Swapping 2 digits of an amount changes it by a multiple of 9 cents, so each
+/// nonzero balance difference that is one gets a hint naming a transposition
+/// as a possible cause. It is only a lead: other errors leave such differences.
+pub fn transposition_hints(pack: &Json) -> Vec<Json> {
+    ["opening", "closing"]
+        .into_iter()
+        .filter_map(|side| {
+            let amount = field(pack, &format!("{side}_difference"));
+            let digits: u32 = amount.chars().filter_map(|c| c.to_digit(10)).sum();
+            (digits % 9 == 0 && digits != 0).then(|| {
+                Json::str(&format!(
+                    "The {side} difference of {amount} is divisible by 9, so 2 transposed digits in an amount are one possible cause. This is a hint, not a conclusion."
+                ))
+            })
+        })
+        .collect()
+}
 fn opening_item(value: &Json, identity: &Json, path: &Path, row: usize) -> Result<(Json, Date)> {
     if !value.has_exact_keys(&COLUMNS)
         || COLUMNS.iter().any(|key| value.at(key).as_pystr().is_none())
@@ -656,6 +673,10 @@ pub fn reconcile_with(
         ]);
         if !carried_over.is_empty() {
             pack.set("carried_over", Json::Array(carried_over));
+        }
+        let hints = transposition_hints(&pack);
+        if !hints.is_empty() {
+            pack.set("hints", Json::Array(hints));
         }
         Ok(pack)
     })
