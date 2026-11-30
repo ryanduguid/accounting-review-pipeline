@@ -83,9 +83,6 @@ pub fn valid(kind: &str, digits: &str) -> Result<bool> {
     if kind == "bsb" {
         return Ok(true);
     }
-    if kind == "medicare" && !digits.starts_with(['2', '3', '4', '5', '6']) {
-        return Ok(false);
-    }
     let values: Vec<i32> = digits
         .chars()
         .map(|c| {
@@ -94,6 +91,10 @@ pub fn valid(kind: &str, digits: &str) -> Result<bool> {
                 .ok_or_else(|| "invalid literal for int() in identifier checksum".to_string())
         })
         .collect::<Result<_>>()?;
+    // A card number starts 2 to 6, in any script's digits.
+    if kind == "medicare" && !(2..=6).contains(&values[0]) {
+        return Ok(false);
+    }
     type Check = fn(i32, &[i32]) -> bool;
     let (weights, check): (&[i32], Check) = match kind {
         "tfn" => (&[1, 4, 3, 7, 5, 8, 6, 9, 10], |sum, _| sum % 11 == 0),
@@ -202,12 +203,25 @@ pub fn structured_spans(text: &str) -> Result<Vec<Span>> {
     structured_and_ambiguous(text).map(|(spans, _)| spans)
 }
 
+/// The labelled spans of `kinds` alone, so a longer span of another kind, such as
+/// an email address around a TFN, cannot hide one of them, with the wrapped identifiers.
+pub fn labelled_and_ambiguous_of(text: &str, kinds: &[&str]) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
+    scan(text, |kind, name| kinds.contains(&kind) && name.ends_with("_LABELLED"))
+}
+
 /// Return the structured and wrapped identifiers from the same scan.
 pub fn structured_and_ambiguous(text: &str) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
+    scan(text, |_, _| true)
+}
+
+fn scan(text: &str, keep: impl Fn(&str, &str) -> bool) -> Result<(Vec<Span>, Vec<Ambiguous>)> {
     let ambiguous = ambiguous(text)?;
     let protected = merge(ambiguous.iter().map(|a| (a.start, a.end)).collect());
     let mut found = Vec::new();
     for (priority, &(kind, name)) in STRUCTURED.iter().enumerate() {
+        if !keep(kind, name) {
+            continue;
+        }
         if kind == "email" {
             for span in crate::email::spans(text) {
                 if !intersects(&protected, span.start, span.end) {
@@ -426,6 +440,13 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.starts_with("detector refused input:"));
         assert!(error.contains("backtrack"));
+    }
+
+    #[test]
+    fn a_medicare_number_starts_2_to_6_in_any_script() {
+        let full_width = "\u{ff12}\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff10}\u{ff11}";
+        assert!(valid("medicare", full_width).unwrap());
+        assert!(!valid("medicare", "1123456701").unwrap());
     }
 
     #[test]

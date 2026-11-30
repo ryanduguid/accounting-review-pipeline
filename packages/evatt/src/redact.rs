@@ -385,12 +385,26 @@ fn digit_runs(text: &str) -> Vec<(usize, usize)> {
 }
 
 fn passes_identifier_check(digits: &str) -> Result<bool> {
-    for kind in ["tfn", "acn", "medicare", "abn"] {
+    Ok(checked_kind(digits)?.is_some())
+}
+
+/// The first identifier kind whose check `digits` passes.
+pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
+    for kind in ["abn", "medicare", "tfn", "acn"] {
         if patterns::valid(kind, digits)? {
-            return Ok(true);
+            return Ok(Some(kind));
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+/// Whether an identifier's label sits on `span`'s line within `LABEL_REACH`
+/// bytes of it, read with markup blanked.
+pub(crate) fn label_near(text: &str, span: (usize, usize)) -> bool {
+    let from = text.floor_char_boundary(span.0.saturating_sub(LABEL_REACH));
+    let to = text.ceil_char_boundary(span.1 + LABEL_REACH);
+    let view = without_markup(&text[from..to], &mut ScanStats::default());
+    near_label(&view, (span.0 - from, span.1 - from))
 }
 
 /// Whether `text` holds an identifier's label as whole words, in any case.
