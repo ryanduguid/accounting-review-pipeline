@@ -901,9 +901,13 @@ mod tests {
             let locked = temp.join("locked");
             fs::create_dir(&locked).unwrap();
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+            // A root runner lists any folder: only a user the mode binds can run this case.
+            let bound = fs::read_dir(&locked).is_err();
             let error = source_safe("--input", &locked, &temp.join("out"), &[]);
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-            // The test assumes a user the folder's mode binds, as CI runs.
+            if !bound {
+                return;
+            }
             let error = error.unwrap_err();
             assert!(
                 error.starts_with("review-ready: input error: cannot inspect --input: "),

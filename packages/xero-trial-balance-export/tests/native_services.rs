@@ -626,7 +626,13 @@ fn native_authorisation_rejects_an_invalid_redirect_without_creating_a_cache() {
 fn authorisation_without_a_redirect_uri_listens_on_the_default_port() {
     let scratch = Scratch::new();
     // Holding the port makes the command fail at once instead of waiting for a browser.
-    let _held = std::net::TcpListener::bind(("127.0.0.1", 8400));
+    // A port another process already holds has the same effect; any other bind error
+    // would leave the port free, so it fails here rather than as a 40 second hang.
+    let _held = match std::net::TcpListener::bind(("127.0.0.1", 8400)) {
+        Ok(listener) => Some(listener),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => None,
+        Err(error) => panic!("cannot hold the default callback port: {error}"),
+    };
     let mut cmd = command(env!("CARGO_BIN_EXE_xero-tb-auth"), &scratch.0);
     cmd.env("XERO_TOKEN_FILE", scratch.0.join("token.json"));
     let output = run(cmd);
