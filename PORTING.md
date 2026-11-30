@@ -7,6 +7,10 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 - `apps/grant-acquittal-workpapers/examples/setup_utility.rs` (`[[example]]` target `setup_utility`): Rust port of `apps/grant-acquittal-workpapers/setup_utility.py`, which it replaced. Uses the crate's existing `pyjson`, `oserror` and `argtheme` modules with zero new `Cargo.lock` dependencies, enforces workspace and `--summary` isolation, invokes the Rust `utility_workflows` example when present in the target pipeline checkout and falls back to `utility_workflows.py` when replaying older pipeline commits.
 - `packages/monthly-close-control-plane/examples/utility_results.rs` and `packages/monthly-close-control-plane/examples/utility_workflows.rs` (`[[example]]` target `utility_workflows`): Rust port of `examples/utility_results.py` and `examples/utility_workflows.py`. Reuses the crate's `pyjson`, `pypath`, `decimal` and `sha2` helpers with zero new `Cargo.lock` dependencies, kills each timed-out or failed subprocess with its descendants (a POSIX session and `killpg` on Unix, a job object on Windows) and preserves the source mutation guard and provenance checks.
 
+## Ported test suites
+
+- `packages/monthly-close-control-plane/tests/fuzz_cli.rs` replays the committed `fuzz/corpus` through `close-control-fuzz` and refuses a missing corpus. It replaced `tests/test_fuzz_harness.py`, which built the same binary from Python.
+
 ## Retained `.py` entrypoints (outside callers)
 
 - `packages/monthly-close-control-plane/examples/utility_results.py`

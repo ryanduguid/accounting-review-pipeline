@@ -76,6 +76,41 @@ fn corpus_replay_and_bounded_mutations_preserve_inputs() {
 }
 
 #[test]
+fn committed_seed_corpus_replays_through_native_loaders() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus");
+    let seeds = fs::read_dir(&corpus).unwrap().count();
+    assert!(seeds > 0, "the committed corpus is empty");
+    let directory = temp::TempDir::new();
+    let output = command(&directory.0)
+        .arg(&corpus)
+        .arg("0")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        format!("replayed {seeds} seeds; 0 mutations; no panic\n"),
+    );
+}
+
+#[test]
+fn missing_corpus_is_refused() {
+    let directory = temp::TempDir::new();
+    let output = command(&directory.0)
+        .arg(directory.join("missing"))
+        .arg("0")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("close-control-fuzz: "), "{stderr}");
+}
+
+#[test]
 fn invalid_arguments_and_corpora_are_refused() {
     let directory = temp::TempDir::new();
     let missing = directory.join("missing");
