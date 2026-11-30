@@ -1,0 +1,426 @@
+// Copyright 2026 Ryan Duguid
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+
+//! Repository consistency: release callers, their documents, the AI register and the plugin.
+//!
+//! Each check holds a document or manifest to the file it describes. They drift
+//! silently when one moves without the other, and some would otherwise show up
+//! only after a tag is pushed or a plugin is installed.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use regex::Regex;
+use serde_json::{Value, json};
+use yaml_rust2::{Yaml, YamlLoader};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn workflows() -> PathBuf {
+    root().join(".github/workflows")
+}
+
+/// File names in `dir` that start with `prefix` and end with `suffix`, sorted.
+fn names(dir: &Path, prefix: &str, suffix: &str) -> Vec<String> {
+    let mut found: Vec<String> = fs::read_dir(dir)
+        .expect("read_dir")
+        .map(|entry| entry.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(prefix) && name.ends_with(suffix))
+        .collect();
+    found.sort();
+    found
+}
+
+fn toml_file(path: &Path) -> toml::Table {
+    read(path).parse().unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn yaml_file(path: &Path) -> Value {
+    let mut documents = YamlLoader::load_from_str(&read(path)).expect("YAML");
+    assert_eq!(documents.len(), 1, "{}", path.display());
+    to_json(&documents.remove(0))
+}
+
+/// YAML as JSON, so a whole mapping compares with one `json!` literal.
+fn to_json(yaml: &Yaml) -> Value {
+    match yaml {
+        Yaml::String(text) => Value::String(text.clone()),
+        Yaml::Integer(number) => json!(number),
+        Yaml::Real(text) => serde_json::from_str(text).expect("YAML real"),
+        Yaml::Boolean(flag) => Value::Bool(*flag),
+        Yaml::Null => Value::Null,
+        Yaml::Array(items) => items.iter().map(to_json).collect(),
+        Yaml::Hash(map) => map
+            .iter()
+            .map(|(key, value)| (key.as_str().expect("string key").to_owned(), to_json(value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        other => panic!("unsupported YAML node {other:?}"),
+    }
+}
+
+/// Every `*/*/RELEASING.md`, sorted.
+fn recipes() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for top in fs::read_dir(root()).expect("root").map(|entry| entry.expect("entry").path()) {
+        if top.is_dir() {
+            for leaf in fs::read_dir(&top).expect("dir").map(|entry| entry.expect("entry").path()) {
+                if leaf.join("RELEASING.md").is_file() {
+                    found.push(leaf.join("RELEASING.md"));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+// ---- docs/ai-register-entries.md ----
+
+/// A component's version: Cargo.toml, else pyproject's static version or its `attr`.
+fn package_version(directory: &str) -> String {
+    let package = root().join("packages").join(directory);
+    let cargo = package.join("Cargo.toml");
+    if cargo.is_file() {
+        return toml_file(&cargo)["package"]["version"].as_str().expect("version").to_owned();
+    }
+    let project = read(&package.join("pyproject.toml"));
+    if let Some(found) = Regex::new(r#"(?m)^version = "([^"]+)"$"#).unwrap().captures(&project) {
+        return found[1].to_owned();
+    }
+    let dynamic = Regex::new(r#"(?m)^version = \{ attr = "([\w.]+)\.(\w+)" \}$"#).unwrap();
+    let found = dynamic.captures(&project).unwrap_or_else(|| panic!("packages/{directory} declares no version"));
+    let source = package.join(format!("{}.py", found[1].replace('.', "/")));
+    let assigned = Regex::new(&format!(r#"(?m)^{} = "([^"]+)"$"#, &found[2])).unwrap();
+    let text = read(&source);
+    let value = assigned.captures(&text).unwrap_or_else(|| panic!("{} does not assign {}", source.display(), &found[2]));
+    value[1].to_owned()
+}
+
+#[test]
+fn every_ai_register_entry_names_its_components_current_version() {
+    let row = Regex::new(
+        r"(?m)^\| Name and version \| \[[^\]]+\]\(\.\./packages/([a-z0-9-]+)/README\.md\)[^|]*? (\d+\.\d+\.\d+),",
+    )
+    .unwrap();
+    let text = read(&root().join("docs/ai-register-entries.md"));
+    let rows: Vec<(String, String)> = row.captures_iter(&text).map(|c| (c[1].to_owned(), c[2].to_owned())).collect();
+    let mut directories: Vec<&str> = rows.iter().map(|(directory, _)| directory.as_str()).collect();
+    directories.sort_unstable();
+    assert_eq!(directories, ["elizabeth-anne-alexander", "evatt", "review-ready-gate"]);
+    for (directory, version) in &rows {
+        assert_eq!(version, &package_version(directory), "{directory}");
+    }
+}
+
+// ---- .claude-plugin/marketplace.json ----
+
+#[test]
+fn each_listed_plugin_exists_with_its_components_version_and_skills() {
+    let marketplace: Value = serde_json::from_str(&read(&root().join(".claude-plugin/marketplace.json"))).unwrap();
+    let plugins = marketplace["plugins"].as_array().expect("plugins");
+    assert!(!plugins.is_empty());
+    for entry in plugins {
+        let name = &entry["name"];
+        let relative = entry["source"].as_str().expect("source");
+        assert!(relative.starts_with("./"), "{name}: {relative}");
+        let source = root().join(relative);
+        let manifest: Value = serde_json::from_str(&read(&source.join(".claude-plugin/plugin.json"))).unwrap();
+        assert_eq!(&manifest["name"], name);
+        assert_eq!(manifest["version"], read(&source.join("VERSION")).trim(), "{name}");
+        let skills: Vec<PathBuf> =
+            fs::read_dir(source.join("skills")).expect("skills").map(|e| e.expect("entry").path()).collect();
+        assert!(!skills.is_empty(), "{name}");
+        for skill in skills {
+            assert!(skill.join("SKILL.md").is_file(), "{}", skill.display());
+        }
+    }
+}
+
+// ---- Release Policy pins: README.md, IMPORTS.md and the RELEASING.md recipes ----
+
+/// Each `release-*.yml` caller's full-commit release-policy pin.
+fn caller_pins() -> Vec<(String, String)> {
+    let pin = Regex::new(r"(?m)uses: ryanduguid/release-policy/\.github/workflows/[a-z-]+\.yml@([0-9a-f]{40})$").unwrap();
+    names(&workflows(), "release-", ".yml")
+        .into_iter()
+        .map(|name| {
+            let text = read(&workflows().join(&name));
+            let found = pin.captures(&text).unwrap_or_else(|| panic!("{name} does not pin release-policy by full commit"));
+            let commit = found[1].to_owned();
+            (name, commit)
+        })
+        .collect()
+}
+
+fn pin_set() -> BTreeSet<String> {
+    caller_pins().into_iter().map(|(_, pin)| pin).collect()
+}
+
+#[test]
+fn every_release_caller_pins_a_full_commit() {
+    assert_eq!(caller_pins().len(), 3, "{:?}", caller_pins());
+}
+
+#[test]
+fn readme_names_the_pins_the_callers_run() {
+    let readme = read(&root().join("README.md"));
+    let section = readme.split_once("\n## Releases\n").expect("Releases section").1;
+    let section = section.split_once("\n## ").map_or(section, |(head, _)| head);
+    let named: BTreeSet<String> =
+        Regex::new(r"`([0-9a-f]{40})`").unwrap().captures_iter(section).map(|c| c[1].to_owned()).collect();
+    assert_eq!(named, pin_set());
+    for (workflow, _) in caller_pins() {
+        let component = workflow.trim_start_matches("release-").trim_end_matches(".yml");
+        assert!(section.contains(&format!("`{component}/v*`")), "{component}");
+    }
+}
+
+#[test]
+fn imports_names_the_pins_the_callers_run() {
+    let imports = read(&root().join("IMPORTS.md"));
+    // The sentence ends at the first code span followed by a full stop.
+    let claim = Regex::new(r"(?s)Every active root release caller now pins a policy commit.*?`\.")
+        .unwrap()
+        .find(&imports)
+        .expect("IMPORTS.md no longer states the callers' current pins");
+    let named: BTreeSet<String> =
+        Regex::new(r"`([0-9a-f]{7})`").unwrap().captures_iter(claim.as_str()).map(|c| c[1].to_owned()).collect();
+    let short: BTreeSet<String> = pin_set().iter().map(|pin| pin[..7].to_owned()).collect();
+    assert_eq!(named, short);
+}
+
+/// A literal digest in a recipe is the pin of some earlier day, not of the release.
+#[test]
+fn releasing_recipes_derive_the_signer_digest_from_the_caller() {
+    let recipes = recipes();
+    assert_eq!(recipes.len(), 6, "{recipes:?}");
+    let pins = pin_set();
+    for recipe in recipes {
+        let text = read(&recipe);
+        let shown = recipe.display();
+        for pin in &pins {
+            assert!(!text.contains(&format!("--signer-digest {pin}")), "{shown}: literal current pin");
+        }
+        assert!(!text.contains("--signer-digest fcf25e5"), "{shown}: superseded pin");
+        assert!(text.contains("--signer-digest \"$policy_sha\""), "{shown}");
+        assert!(text.contains("?ref=$release_commit"), "{shown}");
+    }
+}
+
+/// A released component's recipe tag is the version its manifest declares.
+///
+/// Components without a release caller keep their last Python release in the recipe.
+#[test]
+fn releasing_recipes_name_the_current_version() {
+    let tag = Regex::new(r"(?m)^tag=([a-z-]+)/v(\S+)$").unwrap();
+    let version = Regex::new(r#"(?m)^version = "([^"]+)"$"#).unwrap();
+    let mut checked = 0;
+    for recipe in recipes() {
+        let directory = recipe.parent().expect("parent");
+        let component = directory.file_name().expect("name").to_string_lossy();
+        if !workflows().join(format!("release-{component}.yml")).exists() {
+            continue;
+        }
+        let text = read(&recipe);
+        let manifest = read(&directory.join("Cargo.toml"));
+        let tag = tag.captures(&text).unwrap_or_else(|| panic!("{}: no tag", recipe.display()));
+        let version = version.captures(&manifest).unwrap_or_else(|| panic!("{component}: no version"));
+        assert_eq!(&tag[1], component);
+        assert_eq!(&tag[2], &version[1], "{component}");
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+// ---- Release callers: required checks and push runs ----
+
+/// Component jobs from successful main-branch runs, plus aggregates that require
+/// every job in their workflow to succeed; never a skip-tolerant aggregate gate.
+/// Review the list when a component's CI contract changes.
+const REQUIRED: [(&str, &[&str]); 3] = [
+    (
+        "release-accounting-excel-toolkit.yml",
+        &[
+            ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
+            ".github/workflows/standard-library-components.yml: lint (adapters/accounting-excel-toolkit)",
+            ".github/workflows/standard-library-components.yml: verify (adapters/accounting-excel-toolkit, 3.14)",
+            ".github/workflows/ci.yml: adapters/accounting-excel-toolkit / rust (ubuntu-latest)",
+            ".github/workflows/ci.yml: adapters/accounting-excel-toolkit / rust (windows-latest)",
+            ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/codeql.yml: Analyze Python",
+            ".github/workflows/codeql.yml: codeql-gates",
+        ],
+    ),
+    (
+        "release-monthly-close-control-plane.yml",
+        &[
+            ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
+            ".github/workflows/ci.yml: dependency-audit",
+            ".github/workflows/ci.yml: packages/monthly-close-control-plane / rust (ubuntu-latest)",
+            ".github/workflows/ci.yml: packages/monthly-close-control-plane / rust (windows-latest)",
+            ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/reviewer-quick-start.yml: guide",
+            ".github/workflows/codeql.yml: Analyze Rust",
+            ".github/workflows/codeql.yml: codeql-gates",
+        ],
+    ),
+    (
+        "release-review-ready-gate.yml",
+        &[
+            ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
+            ".github/workflows/ci.yml: dependency-audit",
+            ".github/workflows/ci.yml: packages/review-ready-gate / rust (ubuntu-latest)",
+            ".github/workflows/ci.yml: packages/review-ready-gate / rust (windows-latest)",
+            ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/codeql.yml: Analyze Rust",
+            ".github/workflows/codeql.yml: codeql-gates",
+        ],
+    ),
+];
+
+/// The release job's `required-checks` lines, after its policy pin and permissions are checked.
+fn required_checks(job: &str) -> Vec<String> {
+    let uses = r"(?m)^    uses: ryanduguid/release-policy/\.github/workflows/release-(?:python|archive|skills|binary)\.yml@[0-9a-f]{40}$";
+    assert!(Regex::new(uses).unwrap().is_match(job), "release-policy pin");
+    let permissions = job.split_once("    permissions:\n").expect("permissions").1;
+    let permissions = permissions.split_once("    uses:").map_or(permissions, |(head, _)| head);
+    assert!(Regex::new(r"(?m)^      actions: read(?: #.*)?$").unwrap().is_match(permissions), "actions: read");
+    let block = Regex::new(r"(?m)^      required-checks: \|\n((?:        [^\n]*\n)+)")
+        .unwrap()
+        .captures(job)
+        .expect("missing explicit component checks");
+    block[1].lines().map(|line| line.trim().to_owned()).collect()
+}
+
+#[test]
+fn every_release_caller_requires_its_component_checks() {
+    let mut callers = names(&workflows(), "release", ".yml");
+    callers.extend(names(&workflows(), "release", ".yaml"));
+    callers.sort();
+    assert_eq!(callers, REQUIRED.map(|(name, _)| name));
+    for (filename, expected) in REQUIRED {
+        let text = read(&workflows().join(filename));
+        let job = text.split_once("\n  release:\n").expect("release job").1;
+        let job = job.split_once("\n  pypi:").map_or(job, |(head, _)| head);
+        let mut actual = required_checks(job);
+        let mut unique = actual.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(actual.len(), unique.len(), "{filename}: duplicate check selector");
+        actual.sort();
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{filename}");
+        for selector in &actual {
+            let (path, name) = selector.split_once(": ").expect("selector");
+            assert!(root().join(path).is_file(), "{path}");
+            assert!(!name.ends_with(" / gates"), "{name}");
+        }
+    }
+}
+
+/// The policy reads the push run of the exact main commit, and a check skipped by a
+/// path filter blocks the release, so the selecting workflows must not diff a push
+/// against `github.event.before`.
+#[test]
+fn push_runs_are_not_path_filtered() {
+    for filename in [
+        "ci.yml",
+        "codeql.yml",
+        "joined-conformance.yml",
+        "reviewer-quick-start.yml",
+        "standard-library-components.yml",
+    ] {
+        assert!(!read(&workflows().join(filename)).contains("github.event.before"), "{filename}");
+    }
+}
+
+/// release-python builds without isolation from a locked backend; no caller uses it now,
+/// so a caller that returns to it must bring that check back first.
+#[test]
+fn no_release_caller_builds_python() {
+    for name in names(&workflows(), "release-", ".yml") {
+        assert!(!read(&workflows().join(&name)).contains("release-python.yml@"), "{name}");
+    }
+}
+
+// ---- Native release callers and their crates ----
+
+/// Component directory leaf and the Cargo binary its release ships.
+const NATIVE: [(&str, &str); 2] =
+    [("monthly-close-control-plane", "close-control"), ("review-ready-gate", "review-ready")];
+
+#[test]
+fn native_callers_use_the_binary_release_family() {
+    let uses = Regex::new(r"^ryanduguid/release-policy/\.github/workflows/release-binary\.yml@[0-9a-f]{40}$").unwrap();
+    for (component, binary) in NATIVE {
+        let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
+        assert_eq!(document["on"], json!({"push": {"tags": [format!("{component}/v*")]}}), "{component}");
+        assert_eq!(document["permissions"], json!({"contents": "read"}), "{component}");
+        let jobs = document["jobs"].as_object().expect("jobs");
+        assert_eq!(jobs.keys().collect::<Vec<_>>(), ["release"], "{component}");
+        let job = &jobs["release"];
+        let permissions = json!({"actions": "read", "attestations": "write", "contents": "write", "id-token": "write"});
+        assert_eq!(job["permissions"], permissions, "{component}");
+        assert!(uses.is_match(job["uses"].as_str().expect("uses")), "{component}");
+        let inputs = &job["with"];
+        assert_eq!(inputs["artifact-stem"], component);
+        assert_eq!(inputs["tag-prefix"], component);
+        assert_eq!(inputs["source-directory"], format!("packages/{component}"));
+        assert_eq!(inputs["binary"], binary);
+    }
+}
+
+#[test]
+fn native_crates_provide_what_the_binary_release_requires() {
+    let semver = Regex::new(r"^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}\n$").unwrap();
+    for (component, binary) in NATIVE {
+        let krate = root().join("packages").join(component);
+        let version = read(&krate.join("VERSION"));
+        assert!(semver.is_match(&version), "{component}: VERSION {version:?}");
+        let version = version.trim();
+        let manifest = toml_file(&krate.join("Cargo.toml"));
+        assert_eq!(manifest["package"]["version"].as_str(), Some(version), "{component}");
+        assert_eq!(manifest["package"]["publish"].as_bool(), Some(false), "{component}");
+        let bins = manifest.get("bin").and_then(toml::Value::as_array).map_or(&[][..], Vec::as_slice);
+        assert!(bins.iter().any(|item| item["name"].as_str() == Some(binary)), "{component}: {binary}");
+        let toolchain = toml_file(&krate.join("rust-toolchain.toml"));
+        let channel = toolchain["toolchain"]["channel"].as_str().expect("channel");
+        assert!(Regex::new(r"^\d+\.\d+\.\d+$").unwrap().is_match(channel), "{component}: {channel}");
+        crate_documents(component, &krate, version);
+    }
+}
+
+/// Release notes, citation, licence documents and a tracked lock file.
+fn crate_documents(component: &str, krate: &Path, version: &str) {
+    let notes = read(&krate.join("RELEASE_NOTES.md"));
+    let heading = notes.lines().next().unwrap_or_default();
+    // The release gate requires exactly `# v<version>` at tag time; an
+    // `(unreleased)` suffix is allowed between releases.
+    assert!(notes.starts_with(&format!("# v{version}")), "{component}: {heading}");
+    // CITATION.cff names the latest release, so between releases it trails
+    // VERSION; once the notes are ready to tag it must match.
+    let citation = krate.join("CITATION.cff");
+    if citation.is_file() && heading == format!("# v{version}") {
+        assert_eq!(yaml_file(&citation)["version"], version, "{component}: CITATION.cff");
+    }
+    for document in ["LICENSE", "NOTICE", "README.md"] {
+        assert!(krate.join(document).is_file(), "{component}: {document}");
+    }
+    let tracked = Command::new("git")
+        .current_dir(root())
+        .args(["ls-files", "--error-unmatch", &format!("packages/{component}/Cargo.lock")])
+        .output()
+        .expect("git");
+    assert!(tracked.status.success(), "{component}: Cargo.lock is not tracked");
+}
