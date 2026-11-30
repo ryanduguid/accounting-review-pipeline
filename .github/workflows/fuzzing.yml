@@ -2,8 +2,8 @@ name: Fuzzing
 
 # The native 60-second mutation pass and the 60-second libFuzzer pass run
 # weekly and on demand, not on pushes. No gate requires either.
-# tests/test_fuzz_harness.py replays the seed corpus on every run of the root
-# suite.
+# Monthly Close Controls' tests/fuzz_cli.rs replays the seed corpus on every
+# run of its feature-enabled test suite.
 on:
   schedule:
     - cron: "53 5 * * 2"

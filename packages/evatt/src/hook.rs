@@ -9,8 +9,8 @@
 //! A found span is cut only around a `HOOK_` placeholder already in the text, so
 //! every other digit it covers ends inside a placeholder. `redact`'s own
 //! placeholders (`TFN_01`) get no exception: their digits are read like any
-//! others, so an identifier starting in them is masked from its first digit
-//! (`TFN_12 345 678 2024` masks from its `1`). They stay in clear when the reader
+//! others, and no mask that starts in them is cut (`TFN_12 345 678 2024` masks
+//! from its `1`). They stay in clear when the reader
 //! joins them to no other digits (the letters and `_` before them never join),
 //! and a placeholder beside an unrelated number can be masked with it
 //! (`TFN_01 123456782`).

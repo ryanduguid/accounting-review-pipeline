@@ -254,13 +254,15 @@ evatt hook pre-tool  --session .evatt/session.json --in args.json --out restored
   `redact`'s own placeholders, such as `TFN_01`, are never
   restored, and a `HOOK_` placeholder already in the text passes through
   untouched, even inside markup (`<HOOK_..._TFN_01>`). `post-tool` reads a
-  `redact` placeholder's digits like any others, with no exception: a mask that
-  starts in them is never cut, so no identifier starting in them keeps a digit
-  in clear (`TFN_12 345 678 2024` gives `TFN_HOOK_..._NUMBER_01`). They stay in
-  clear when the reader joins them to no other digits (rule 2 of 'How the hook
-  reads numbers'), as in `TFN_01 x 123456782` or `TFN_01, 123456782`. The cost:
-  a placeholder beside an unrelated number can be masked with it
-  (`TFN_01 123456782` gives `TFN_HOOK_..._NUMBER_01`).
+  `redact` placeholder's digits like any others, with no exception: no mask that
+  starts in them is cut (`TFN_12 345 678 2024` gives `TFN_HOOK_..._NUMBER_01`).
+  They stay in clear when the reader joins them to no other digits (rule 2 of
+  'How the hook reads numbers'), as in `TFN_01 x 123456782` or
+  `TFN_01, 123456782`. The cost: a placeholder beside an unrelated number can be
+  masked with it (`TFN_01 123456782` gives `TFN_HOOK_..._NUMBER_01`), and as its
+  digits join the number's key, spellings that differ only in where the
+  placeholder ends share one placeholder and come back as the first seen
+  (`TFN_11 23456782` then `TFN_112 3456782` both restore as `TFN_11 23456782`).
 - Until the first `post-tool` makes the map, `pre-tool` reads it as empty: tool
   arguments with no placeholder pass unchanged and one with a placeholder is
   refused (exit 2). Nothing is created.
