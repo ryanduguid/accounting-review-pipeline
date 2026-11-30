@@ -433,6 +433,73 @@ fn native_export_preserves_an_existing_pack_when_the_report_is_empty() {
     assert_eq!(fs::read(&cache).unwrap(), cache_before);
 }
 
+#[test]
+fn native_export_preserves_an_existing_pack_when_the_organisation_reply_is_unusable() {
+    let scratch = Scratch::new();
+    let cache = scratch.0.join("token.json");
+    TokenSession::new(&cache)
+        .unwrap()
+        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
+        .unwrap();
+    let server_cache = cache.clone();
+    let proxy = Proxy::new(3, move |request| {
+        let is_organisation = request.target == "/api.xro/2.0/Organisation";
+        let reply = service_reply(request, &server_cache, false, false);
+        if is_organisation {
+            r#"{"Organisations":[]}"#.into()
+        } else {
+            reply
+        }
+    });
+    let path = scratch.0.join("tb.csv");
+    let manifest = publication::manifest_path(&path);
+    fs::write(&path, b"previous fabricated export\n").unwrap();
+    fs::write(&manifest, b"previous fabricated manifest\n").unwrap();
+
+    let output = run(export_command(&scratch.0, &cache, &path, &proxy, false));
+    proxy.finish();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "error: Xero's Organisation response does not hold exactly one organisation.\n"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"previous fabricated export\n");
+    assert_eq!(
+        fs::read(&manifest).unwrap(),
+        b"previous fabricated manifest\n"
+    );
+}
+
+#[test]
+fn native_export_without_a_manifest_skips_the_organisation_read() {
+    let scratch = Scratch::new();
+    let cache = scratch.0.join("token.json");
+    TokenSession::new(&cache)
+        .unwrap()
+        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
+        .unwrap();
+    let server_cache = cache.clone();
+    // Two requests: connections and the trial balance, never the Organisation.
+    let proxy = Proxy::new(2, move |request| {
+        assert_ne!(request.target, "/api.xro/2.0/Organisation");
+        service_reply(request, &server_cache, false, false)
+    });
+    let path = scratch.0.join("tb.csv");
+    let mut command = export_command(&scratch.0, &cache, &path, &proxy, false);
+    command.arg("--no-manifest");
+    let output = run(command);
+    proxy.finish();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(&path).unwrap(), EXPECTED_CSV.as_bytes());
+    assert!(!publication::manifest_path(&path).exists());
+}
+
 fn dangling_link_target(scratch: &Path, name: &Path, spelling: &str) -> PathBuf {
     match spelling {
         // Windows TEMP can use an 8.3 spelling that the working directory expands.
