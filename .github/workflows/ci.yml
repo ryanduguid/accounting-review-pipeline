@@ -133,8 +133,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Every run tests the selector and the CA bundle record before selecting.
-      - name: Verify path selection and the CA bundle record
+      # Every run tests the selector, the CA bundle record and the repository's
+      # release, register and plugin consistency before selecting.
+      - name: Verify path selection, the CA bundle record and repository consistency
         working-directory: tools/xtask
         env:
           RUSTUP_TOOLCHAIN: stable
