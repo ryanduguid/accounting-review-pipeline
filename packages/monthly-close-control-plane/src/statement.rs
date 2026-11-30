@@ -94,19 +94,15 @@ fn parse(row: &loader::CsvRow, path: &str, source: &SourceSnapshot, currency: &s
     // The shared bound check names the field but not the row; name the row here.
     let money = |raw: &str, field: &str| {
         let prefix = format!("{path}: {field} ");
-        let amount = reconciliation::money(raw, field, &source.path, row.number).map_err(
-            |error| match error.strip_prefix(&prefix) {
-                Some(rest) => format!("{path}: row {} {field} {rest}", row.number),
-                None => error,
+        let rest = match reconciliation::money(raw, field, &source.path, row.number) {
+            Ok(amount) if !negative_zero(raw, &amount) => return Ok(amount),
+            Ok(_) => "is a negative zero; give it as 0.00.".to_owned(),
+            Err(error) => match error.strip_prefix(&prefix) {
+                Some(rest) => rest.to_owned(),
+                None => return Err(error),
             },
-        )?;
-        if negative_zero(raw, &amount) {
-            return Err(format!(
-                "{path}: row {} {field} is a negative zero; give it as 0.00.",
-                row.number
-            ));
-        }
-        Ok(amount)
+        };
+        Err(format!("{path}: row {} {field} {rest}", row.number))
     };
     if text("Currency")? != currency {
         return refuse(format!(
@@ -622,7 +618,9 @@ mod tests {
             + "B,1,CLOSING,2026-09-01,,,1.00,AUD\n";
         let source = SourceSnapshot::new(Path::new("statement.csv"), other_account.into_bytes());
         assert_eq!(
-            decimal::with_precision(40, || review(&source, "AUD", &Stated::default())).unwrap_err(),
+            decimal::with_precision(40, || review(&source, "AUD", &Stated::default())
+                .map(|_| ()))
+            .unwrap_err(),
             "statement.csv: row 3 is for a second account; a statement must be for one account, so tie out each account separately."
         );
         let source = SourceSnapshot::new(
@@ -630,7 +628,9 @@ mod tests {
             (HEADER.to_owned() + "A,1,OPENING,2026-09-01,,,1.00,NZD\n").into_bytes(),
         );
         assert_eq!(
-            decimal::with_precision(40, || review(&source, "AUD", &Stated::default())).unwrap_err(),
+            decimal::with_precision(40, || review(&source, "AUD", &Stated::default())
+                .map(|_| ()))
+            .unwrap_err(),
             "statement.csv: row 2 is not in the declared --currency 'AUD'."
         );
         assert_eq!(
