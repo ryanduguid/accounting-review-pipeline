@@ -399,20 +399,22 @@ pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
 }
 
 /// Whether an identifier's label sits on `span`'s line within `LABEL_REACH`
-/// bytes of it, read with markup blanked.
+/// bytes of it, read with markup blanked. For the hook, a label glued to the word
+/// or number before it counts (`2024tfn`, `clientTfn`).
 pub(crate) fn label_near(text: &str, span: (usize, usize)) -> bool {
     let from = text.floor_char_boundary(span.0.saturating_sub(LABEL_REACH));
     let to = text.ceil_char_boundary(span.1 + LABEL_REACH);
     let view = without_markup(&text[from..to], &mut ScanStats::default());
-    near_label(&view, (span.0 - from, span.1 - from))
+    near_label(&view, (span.0 - from, span.1 - from), true)
 }
 
-/// Whether `text` holds an identifier's label as whole words, in any case.
-fn names_identifier(text: &str) -> bool {
+/// Whether `text` holds an identifier's label, in any case, with no letter or digit
+/// after it and, unless `glued`, none before it.
+fn names_identifier(text: &str, glued: bool) -> bool {
     let text = text.to_ascii_lowercase();
     IDENTIFIER_LABELS.iter().any(|label| {
         text.match_indices(label).any(|(at, _)| {
-            !text[..at].chars().next_back().is_some_and(char::is_alphanumeric)
+            (glued || !text[..at].chars().next_back().is_some_and(char::is_alphanumeric))
                 && !text[at + label.len()..]
                     .chars()
                     .next()
@@ -422,7 +424,7 @@ fn names_identifier(text: &str) -> bool {
 }
 
 /// Whether a label sits near `span` on its own line.
-fn near_label(text: &str, span: (usize, usize)) -> bool {
+fn near_label(text: &str, span: (usize, usize), glued: bool) -> bool {
     let from = text.floor_char_boundary(span.0.saturating_sub(LABEL_REACH));
     let to = text.ceil_char_boundary(span.1 + LABEL_REACH);
     let before = text[from..span.0].rsplit('\n').next().unwrap_or_default();
@@ -431,7 +433,7 @@ fn near_label(text: &str, span: (usize, usize)) -> bool {
     [before, after].iter().any(|side| {
         let spaced = side.replace(MARKUP_BLANK, " ");
         let words: Vec<_> = spaced.split_whitespace().collect();
-        names_identifier(&words.join(" ")) || names_identifier(&side.replace(MARKUP_BLANK, ""))
+        names_identifier(&words.join(" "), glued) || names_identifier(&side.replace(MARKUP_BLANK, ""), glued)
     })
 }
 
@@ -502,7 +504,9 @@ fn chain_identifiers(
             if wanted && (whole_runs || !crossed.contains(&Gap::Wrap)) {
                 let joined: String = window.iter().map(|digit| digit.0).collect();
                 let span = (runs[head].0, runs[tail].1);
-                if passes_identifier_check(&joined)? && (!crossed.contains(&Gap::Money) || near_label(text, span)) {
+                if passes_identifier_check(&joined)?
+                    && (!crossed.contains(&Gap::Money) || near_label(text, span, false))
+                {
                     found.push(span);
                 }
             }
