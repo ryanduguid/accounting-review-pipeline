@@ -905,14 +905,13 @@ mod tests {
             let bound = fs::read_dir(&locked).is_err();
             let error = source_safe("--input", &locked, &temp.join("out"), &[]);
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-            if !bound {
-                return;
+            assert_eq!(error.is_err(), bound);
+            if let Err(error) = error {
+                assert!(
+                    error.starts_with("review-ready: input error: cannot inspect --input: "),
+                    "{error}"
+                );
             }
-            let error = error.unwrap_err();
-            assert!(
-                error.starts_with("review-ready: input error: cannot inspect --input: "),
-                "{error}"
-            );
         }
     }
 }
