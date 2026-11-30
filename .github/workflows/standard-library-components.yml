@@ -34,20 +34,15 @@ jobs:
     outputs:
       run: ${{ steps.select.outputs.run }}
     steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify path selection
-        run: python -m unittest tests.test_ci_paths -v
       - name: Select affected checks
         id: select
         env:
           # Only a pull request filters by path. A push to main leaves CI_BASE
-          # empty so select_paths.py runs every check: release-policy reads the
+          # empty so the selector runs every check: release-policy reads the
           # push run of the exact main commit and a skipped check is not evidence.
           CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
           CI_HEAD: ${{ github.sha }}
@@ -65,7 +60,9 @@ jobs:
             pyproject.toml
             uv.lock
             justfile
-        run: python .github/ci/select_paths.py >> "$GITHUB_OUTPUT"
+          # The runner image's stable Rust; tools/xtask pins its toolchain only for its own checks.
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
 
   lint:
     needs: changes

@@ -13,6 +13,7 @@ use std::{borrow::Cow, time::Duration};
 pub const TOKEN_URL: &str = "https://identity.xero.com/connect/token";
 pub const CONNECTIONS_URL: &str = "https://api.xero.com/connections";
 pub const REPORT_URL: &str = "https://api.xero.com/api.xro/2.0/Reports/TrialBalance";
+pub const ORGANISATION_URL: &str = "https://api.xero.com/api.xro/2.0/Organisation";
 
 pub struct Credentials {
     pub id: String,
@@ -92,8 +93,10 @@ impl NativeHttp {
     pub fn new(environment: &crate::config::Environment) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .build()
-            .map_err(|e| Failure::message(e.to_string()))?;
+            .build();
+        #[cfg(test)]
+        let runtime = crate::faults::check("runtime", std::path::Path::new("")).and(runtime);
+        let runtime = runtime.map_err(|e| Failure::message(e.to_string()))?;
         let client = {
             let _entered = runtime.enter();
             let configured_roots = environment
@@ -285,6 +288,20 @@ pub fn api_get(
     tenant: Option<&str>,
     query: &[(&str, &str)],
 ) -> Result<Json> {
+    api_get_or_refuse(http, session, credentials, url, tenant, query, None)
+}
+
+/// `api_get`, reporting `refused` instead when Xero still answers 401 after a forced
+/// refresh or answers 403: what a token without the endpoint's scope receives.
+pub fn api_get_or_refuse(
+    http: &impl Http,
+    session: &TokenSession,
+    credentials: &Credentials,
+    url: &str,
+    tenant: Option<&str>,
+    query: &[(&str, &str)],
+    refused: Option<&str>,
+) -> Result<Json> {
     let token = |forced| {
         session.access_token(forced, |refresh_token| {
             refresh(http, credentials, refresh_token)
@@ -314,15 +331,18 @@ pub fn api_get(
             waited = true;
             continue;
         }
-        if response.status == 401 {
-            if refreshed {
-                return Err(Failure::message(
-                    "Xero rejected the access token even after a forced refresh. Re-authorise with: xero-tb-auth",
-                ));
-            }
+        if response.status == 401 && !refreshed {
             access = token(true)?;
             refreshed = true;
             continue;
+        }
+        if let Some(refused) = refused.filter(|_| matches!(response.status, 401 | 403)) {
+            return Err(Failure::message(refused));
+        }
+        if response.status == 401 {
+            return Err(Failure::message(
+                "Xero rejected the access token even after a forced refresh. Re-authorise with: xero-tb-auth",
+            ));
         }
         status(&response, url)?;
         return pyjson::loads_response(&response.body)
@@ -587,6 +607,19 @@ mod tests {
     }
 
     #[test]
+    fn a_non_json_api_response_is_refused() {
+        let scratch = Scratch::new();
+        let http = Scripted::new(
+            &scratch.0.join("token.json"),
+            vec![response(200, "not JSON", None)],
+        );
+        assert_eq!(
+            scripted_get(&http).unwrap_err().stderr.trim_end(),
+            "error: Xero returned a non-JSON API response."
+        );
+    }
+
+    #[test]
     fn long_rate_limit_names_the_reset_in_local_time_to_the_second() {
         let scratch = Scratch::new();
         let http = Scripted::new(
@@ -816,6 +849,37 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn a_retry_after_that_is_not_text_is_dropped() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: \xe9\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .unwrap();
+        });
+        let reply = http
+            .send(http.client.get(format!("http://{address}/")))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(reply.status, 429);
+        assert_eq!(reply.retry_after, None);
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,

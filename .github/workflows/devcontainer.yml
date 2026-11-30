@@ -36,9 +36,6 @@ jobs:
     outputs:
       run: ${{ steps.select.outputs.run }}
     steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -47,14 +44,16 @@ jobs:
         id: select
         env:
           # Only a pull request filters by path. A push to main or a manual run
-          # leaves CI_BASE empty so select_paths.py runs setup.
+          # leaves CI_BASE empty so the selector runs setup.
           CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
           CI_HEAD: ${{ github.sha }}
           CI_PATHS: |
             .devcontainer/**
             .github/workflows/devcontainer.yml
             uv.lock
-        run: python .github/ci/select_paths.py >> "$GITHUB_OUTPUT"
+          # The runner image's stable Rust; tools/xtask pins its toolchain only for its own checks.
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
 
   setup:
     needs: changes

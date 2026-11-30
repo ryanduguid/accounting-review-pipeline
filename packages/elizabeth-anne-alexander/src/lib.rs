@@ -19,6 +19,8 @@ pub mod textwrap;
 pub mod util;
 
 #[cfg(test)]
+mod faults;
+#[cfg(test)]
 mod tests;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -298,6 +298,81 @@ pub fn fetch_rows(
     validated_rows(&payload, date)
 }
 
+/// Xero's `SalesTaxBasis` values, from the accounting API's `Organisation` schema.
+const GST_BASES: [&str; 8] = [
+    "PAYMENTS",
+    "INVOICE",
+    "NONE",
+    "CASH",
+    "ACCRUAL",
+    "FLATRATECASH",
+    "FLATRATEACCRUAL",
+    "ACCRUALS",
+];
+
+/// Xero's 401 for a missing scope does not name it, so this does.
+const ORGANISATION_REFUSED: &str = "error: Xero refused the Organisation read. Grant the accounting.settings.read scope by re-running xero-tb-auth and approving access to organisation settings; the Xero user also needs a role that can view them.";
+
+/// The organisation's base currency, GST basis and country, and nothing else from
+/// Xero's response: its names, tax numbers and addresses are never kept or shown.
+pub fn organisation_fields(payload: &Json) -> Result<Json> {
+    let organisation = match payload.get("Organisations") {
+        Some(Json::Array(items)) if items.len() == 1 => &items[0],
+        _ => {
+            return Err(Failure::message(
+                "error: Xero's Organisation response does not hold exactly one organisation.",
+            ));
+        }
+    };
+    let field = |name: &str| {
+        organisation
+            .get(name)
+            .and_then(Json::as_pystr)
+            .map(|value| value.os_text())
+            .filter(|value| !pytext::strip(value).is_empty())
+            .ok_or_else(|| {
+                Failure::message(format!(
+                    "error: Xero's Organisation response has no {name}."
+                ))
+            })
+    };
+    let (currency, basis, country) = (
+        field("BaseCurrency")?,
+        field("SalesTaxBasis")?,
+        field("CountryCode")?,
+    );
+    if !GST_BASES.contains(&basis.as_str()) {
+        return Err(Failure::message(format!(
+            "error: Xero reported SalesTaxBasis {}, which is not one of its documented values.",
+            pytext::repr(&basis)
+        )));
+    }
+    Ok(Json::object([
+        ("base_currency", Json::str(&currency)),
+        ("gst_basis", Json::str(&basis)),
+        ("country_code", Json::str(&country)),
+    ]))
+}
+
+pub fn fetch_organisation(
+    http: &impl Http,
+    session: &TokenSession,
+    credentials: &Credentials,
+    tenant: &Json,
+) -> Result<Json> {
+    let payload = http::api_get_or_refuse(
+        http,
+        session,
+        credentials,
+        http::ORGANISATION_URL,
+        Some(&report::text(tenant.at("tenantId"))),
+        &[],
+        Some(ORGANISATION_REFUSED),
+    )?;
+    organisation_fields(&payload)
+}
+
+/// Writes the CSV, then its manifest unless `organisation` is `None` (`--no-manifest`).
 pub fn publish(
     rows: &[report::Record],
     tenant: &Json,
@@ -305,7 +380,7 @@ pub fn publish(
     path: &Path,
     cash: bool,
     quiet: bool,
-    no_manifest: bool,
+    organisation: Option<&Json>,
 ) -> Result<()> {
     let (output, totals) = report::build_rows(rows, tenant, date)?;
     amount::check_balanced(&totals, Some(output.len()))?;
@@ -340,11 +415,12 @@ pub fn publish(
             totals[2].grouped_two()
         );
     }
-    if !no_manifest {
+    if let Some(organisation) = organisation {
         let manifest = publication::write_manifest(
             path,
             &digest,
             tenant,
+            organisation,
             date,
             if cash { "cash" } else { "accrual" },
             quiet,
@@ -396,6 +472,135 @@ mod tests {
         )
     }
 
+    /// Fabricated names, numbers, an address, a phone, keys and a tax period that
+    /// must never leave the response.
+    const PRIVATE: [&str; 8] = [
+        "Synthetic Display Name",
+        "Synthetic Legal Name Pty Ltd",
+        "00 000 000 000",
+        "1 Synthetic Street",
+        "QUARTERLY1",
+        "0400 000 001",
+        "SYNTHETICAPIKEY0000",
+        "!Syn01",
+    ];
+
+    /// Member names of the reply's private fields, none of which may be echoed.
+    const PRIVATE_KEYS: [&str; 5] = [
+        "Phone",
+        "FinancialYearEnd",
+        "APIKey",
+        "ShortCode",
+        "Address",
+    ];
+
+    /// An Organisations reply holding the private fields plus `fields`.
+    fn organisation_with(fields: &str) -> Json {
+        crate::pyjson::loads(&format!(
+            r#"{{"Organisations":[{{"Name":"{}","LegalName":"{}","TaxNumber":"{}","Addresses":[{{"AddressLine1":"{}"}}],"SalesTaxPeriod":"{}","Phones":[{{"PhoneType":"MOBILE","PhoneNumber":"{}"}}],"FinancialYearEndDay":30,"FinancialYearEndMonth":6,"APIKey":"{}","ShortCode":"{}"{fields}}}]}}"#,
+            PRIVATE[0], PRIVATE[1], PRIVATE[2], PRIVATE[3], PRIVATE[4], PRIVATE[5], PRIVATE[6], PRIVATE[7]
+        ))
+        .unwrap()
+    }
+
+    /// None of the private values or member names appears in `text`.
+    fn assert_private(text: &str) {
+        for private in PRIVATE.iter().chain(&PRIVATE_KEYS) {
+            assert!(!text.contains(private), "{private}");
+        }
+    }
+
+    fn organisation_response(currency: &str, basis: &str) -> Json {
+        organisation_with(&format!(
+            r#","BaseCurrency":"{currency}","CountryCode":"AU","SalesTaxBasis":"{basis}""#
+        ))
+    }
+
+    fn organisation() -> Json {
+        organisation_fields(&organisation_response("AUD", "CASH")).unwrap()
+    }
+
+    #[test]
+    fn the_manifest_and_output_keep_only_currency_basis_and_country() {
+        let scratch = Scratch::new();
+        let path = scratch.0.join("synthetic.csv");
+        let (rows, tenant) = fabricated();
+        let organisation = organisation_fields(&organisation_response("NZD", "PAYMENTS")).unwrap();
+        let (result, stdout, stderr) = stdio::capture(|| {
+            publish(
+                &rows,
+                &tenant,
+                "2026-06-30",
+                &path,
+                false,
+                false,
+                Some(&organisation),
+            )
+        });
+        result.unwrap();
+        let text = fs::read_to_string(publication::manifest_path(&path)).unwrap();
+        let csv = fs::read_to_string(&path).unwrap();
+        for written in [&text, &csv, &stdout, &stderr] {
+            assert_private(written);
+        }
+        let manifest = crate::pyjson::loads(&text).unwrap();
+        assert!(manifest.has_exact_keys(&[
+            "schema_version",
+            "mode",
+            "source_system",
+            "entity_ref",
+            "organisation",
+            "report",
+            "export"
+        ]));
+        assert_eq!(
+            crate::pyjson::canonical(manifest.at("organisation")),
+            r#"{"base_currency":"NZD","country_code":"AU","gst_basis":"PAYMENTS"}"#
+        );
+    }
+
+    #[test]
+    fn an_incomplete_or_unrecognised_organisation_is_refused_without_its_details() {
+        let refused = |payload: &Json| organisation_fields(payload).unwrap_err().stderr;
+        for payload in [
+            "{}",
+            r#"{"Organisations":[]}"#,
+            r#"{"Organisations":[{},{}]}"#,
+            r#"{"Organisations":{}}"#,
+        ] {
+            assert_eq!(
+                refused(&crate::pyjson::loads(payload).unwrap()),
+                "error: Xero's Organisation response does not hold exactly one organisation.\n"
+            );
+        }
+        let complete = [
+            ("BaseCurrency", r#""AUD""#),
+            ("SalesTaxBasis", r#""ACCRUALS""#),
+            ("CountryCode", r#""AU""#),
+        ];
+        for (field, _) in complete {
+            for value in ["", r#"" ""#, "null"] {
+                let fields: String = complete
+                    .iter()
+                    .filter(|(name, _)| *name != field || !value.is_empty())
+                    .map(|(name, good)| {
+                        format!(r#","{name}":{}"#, if *name == field { value } else { good })
+                    })
+                    .collect();
+                assert_eq!(
+                    refused(&organisation_with(&fields)),
+                    format!("error: Xero's Organisation response has no {field}.\n")
+                );
+            }
+        }
+        let message = refused(&organisation_response("AUD", "QUARTERLY"));
+        assert_eq!(
+            message,
+            "error: Xero reported SalesTaxBasis 'QUARTERLY', which is not one of its documented values.\n"
+        );
+        assert_private(&message);
+    }
+
     #[test]
     fn as_at_titles_keep_the_calendar_and_years_1_to_9999() {
         for (title, date) in [
@@ -422,8 +627,17 @@ mod tests {
         let scratch = Scratch::new();
         let path = scratch.0.join("fabricated-organisation.csv");
         let (rows, tenant) = fabricated();
-        let (result, stdout, stderr) =
-            stdio::capture(|| publish(&rows, &tenant, "2026-06-30", &path, false, true, false));
+        let (result, stdout, stderr) = stdio::capture(|| {
+            publish(
+                &rows,
+                &tenant,
+                "2026-06-30",
+                &path,
+                false,
+                true,
+                Some(&organisation()),
+            )
+        });
         result.unwrap();
         assert_eq!(
             stdout,
@@ -455,8 +669,17 @@ mod tests {
         let scratch = Scratch::new();
         let path = scratch.0.join("synthetic-organisation.csv");
         let (rows, tenant) = fabricated();
-        let (result, stdout, stderr) =
-            stdio::capture(|| publish(&rows, &tenant, "2026-06-30", &path, true, false, false));
+        let (result, stdout, stderr) = stdio::capture(|| {
+            publish(
+                &rows,
+                &tenant,
+                "2026-06-30",
+                &path,
+                true,
+                false,
+                Some(&organisation()),
+            )
+        });
         result.unwrap();
         assert!(stderr.is_empty());
         assert!(stdout.contains("Wrote 2 accounts to "));
@@ -472,7 +695,7 @@ mod tests {
             .collect();
         assert!(manifest.at("export").at("sha256").is_str(&digest));
         let (result, stdout, stderr) =
-            stdio::capture(|| publish(&rows, &tenant, "2026-06-30", &path, false, true, true));
+            stdio::capture(|| publish(&rows, &tenant, "2026-06-30", &path, false, true, None));
         result.unwrap();
         assert!(stderr.is_empty());
         assert!(stdout.contains("Wrote 2 accounts to "));
@@ -514,7 +737,15 @@ mod tests {
                     .1 = Json::str("");
             }
             let (result, out, err) = stdio::capture(|| {
-                publish(&rows, &tenant, "2026-06-30", &path, false, false, false)
+                publish(
+                    &rows,
+                    &tenant,
+                    "2026-06-30",
+                    &path,
+                    false,
+                    false,
+                    Some(&organisation()),
+                )
             });
             assert!(result.is_err());
             assert!(out.is_empty());
@@ -536,7 +767,15 @@ mod tests {
             fs::write(&sidecar, b"synthetic prior manifest").unwrap();
             let (result, out, err) = stdio::capture(|| {
                 publication::with_failure(stage, || {
-                    publish(&rows, &tenant, "2026-06-30", &path, false, true, false)
+                    publish(
+                        &rows,
+                        &tenant,
+                        "2026-06-30",
+                        &path,
+                        false,
+                        true,
+                        Some(&organisation()),
+                    )
                 })
             });
             let failure = result.unwrap_err();
@@ -564,7 +803,15 @@ mod tests {
             fs::write(&sidecar, b"synthetic prior manifest").unwrap();
             let (result, out, err) = stdio::capture(|| {
                 publication::with_failure_after(stage, 1, || {
-                    publish(&rows, &tenant, "2026-06-30", &path, false, true, false)
+                    publish(
+                        &rows,
+                        &tenant,
+                        "2026-06-30",
+                        &path,
+                        false,
+                        true,
+                        Some(&organisation()),
+                    )
                 })
             });
             let failure = result.unwrap_err();

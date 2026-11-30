@@ -248,4 +248,10 @@ mod tests {
     fn a_cell_escapes_control_characters_non_ascii_text_and_table_separators() {
         assert_eq!(cell(&"x|y\n\u{1b}é".into()), r"x\|y\n\u001b\u00e9");
     }
+
+    #[test]
+    fn a_pack_path_with_a_nul_cannot_be_resolved() {
+        let error = render_queue(&[PathBuf::from("pack\0dir")], &Options::default()).unwrap_err();
+        assert_eq!(error, "Cannot resolve pack directory: path is unusable");
+    }
 }

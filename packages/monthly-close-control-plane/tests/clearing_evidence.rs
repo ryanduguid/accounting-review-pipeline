@@ -269,3 +269,82 @@ fn suggestions_do_not_reuse_retained_group_labels_or_clear_any_items() {
     assert!(groups[1].at("group").is_str("new-S1"));
     assert!(groups[1].at("decision").is_str(""));
 }
+
+/// The payment-processor example: 2 card sales, the fee and the payout that
+/// settle them, and a sale on the last day whose payout lands next month.
+fn processor(temp: &TempDir, closing: &str) -> Json {
+    let mut config = config(temp, "");
+    config.transactions =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/clearing-processor.csv");
+    config.closing_balance = closing.into();
+    record_decisions(
+        temp,
+        &mut config,
+        "PO-0905,sale-1,accept,Payout remittance\nPO-0905,sale-2,accept,Payout remittance\nPO-0905,fee-1,accept,Payout remittance\nPO-0905,payout-1,accept,Payout remittance\n",
+    );
+    reconciliation::reconcile(&config).unwrap()
+}
+
+fn hints(pack: &Json) -> Vec<String> {
+    pack.get("hints")
+        .and_then(Json::as_array)
+        .unwrap_or_default()
+        .iter()
+        .map(|hint| hint.as_pystr().unwrap().to_utf8().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_processor_payout_net_of_fees_clears_and_the_last_days_sale_is_a_timing_difference() {
+    let temp = TempDir::new();
+    let result = processor(&temp, "120");
+    assert!(result.at("status").is_str("REVIEW"));
+    assert!(result.at("movement").is_str("120.00"));
+    let outstanding = result.at("outstanding").as_array().unwrap();
+    assert_eq!(outstanding.len(), 1);
+    assert!(outstanding[0].at("TransactionID").is_str("sale-3"));
+    assert!(result.at("closing_difference").is_str("0.00"));
+    assert!(hints(&result).is_empty());
+}
+
+#[test]
+fn a_difference_divisible_by_9_hints_at_a_transposition_and_no_other_does() {
+    let hint = |side: &str, amount: &str| {
+        format!(
+            "The {side} difference of {amount} is divisible by 9, so 2 transposed digits in an amount are one possible cause. This is a hint, not a conclusion."
+        )
+    };
+    let temp = TempDir::new();
+    // 120 keyed as 102 leaves 18.00.
+    let keyed = processor(&temp, "102");
+    assert!(keyed.at("status").is_str("BLOCKED"));
+    assert_eq!(hints(&keyed), [hint("closing", "18.00")]);
+    let html = reconciliation_report::render_html(&keyed).unwrap();
+    assert!(html.contains(&format!(
+        "<p class='notice'>{}</p>",
+        hint("closing", "18.00")
+    )));
+    // 120 keyed as 138 leaves -18.00.
+    assert_eq!(
+        hints(&processor(&TempDir::new(), "138")),
+        [hint("closing", "-18.00")]
+    );
+    // A difference of 1.00 or of 0.10 is no multiple of 9 cents.
+    for closing in ["119", "119.90"] {
+        let result = processor(&TempDir::new(), closing);
+        assert!(result.at("status").is_str("BLOCKED"));
+        assert!(hints(&result).is_empty(), "{closing}");
+    }
+    // Both balances wrong: each difference is judged alone.
+    let temp = TempDir::new();
+    let mut config = config(&temp, "");
+    config.transactions =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/clearing-processor.csv");
+    config.opening_balance = "0.09".into();
+    config.closing_balance = "120".into();
+    let result = reconciliation::reconcile(&config).unwrap();
+    assert_eq!(
+        hints(&result),
+        [hint("opening", "-0.09"), hint("closing", "0.09")]
+    );
+}
