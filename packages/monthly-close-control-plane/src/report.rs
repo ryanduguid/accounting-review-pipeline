@@ -146,7 +146,7 @@ pub fn percentage(value: &Decimal) -> Result<String> {
         let scaled = value.mul(&Decimal::parse("100").unwrap());
         let fixed = scaled
             .format_places(2.max(-scaled.adjusted()))
-            .expect("a product fixed to the 28-digit context stays far below the output ceiling");
+            .expect("context arithmetic keeps the exponent within EMAX, far below the output ceiling");
         Ok(format!("{fixed}%"))
     })
 }

@@ -657,6 +657,7 @@ mod tests {
             seed: 16,
         };
         let refused = run(&settings, Path::new("unused")).unwrap_err();
+        super::super::FAULT.set("");
         assert_eq!(refused, "current_exe unavailable");
     }
 

@@ -254,8 +254,9 @@ pub fn drivers_with(
                     ("Amount", Json::str(&reconciliation::fixed(&item.amount))),
                 ]));
             }
-            // The exact subtraction above already bounds each figure to the
-            // 40-digit context, far below the fixed-output ceiling.
+            // The subtraction above asserts its result stays within EMAX, and
+            // `movement` differs from it only by the bounded `total`, so at 2
+            // places every figure is far below the fixed-output ceiling.
             let formatted = |value: &Decimal| {
                 value
                     .format_places(2)
