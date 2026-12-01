@@ -11,6 +11,8 @@ name: No AI attribution
 # It never runs pull request code.
 
 on:
+  merge_group:
+    types: [checks_requested]
   pull_request_target:
     types: [opened, edited, synchronize, reopened, ready_for_review]
   push:
@@ -35,9 +37,25 @@ jobs:
     # A branch deletion is also a push event, but GitHub then resolves
     # github.sha to the default branch tip, so the runner would scan an
     # unrelated range and post its status on an unrelated commit.
-    if: ${{ github.event_name != 'push' || github.event.deleted != true }}
+    if: ${{ github.event_name != 'merge_group' && (github.event_name != 'push' || github.event.deleted != true) }}
     permissions:
       contents: read
       pull-requests: read
       statuses: write
     uses: ryanduguid/release-policy/.github/workflows/attribution-policy.yml@c804e3f9ddfbb9ca86963680ea52d1f97ce6c4be
+
+  # The merge queue requires the context Attribution policy on its merge group
+  # commit, but the shared workflow posts that status only for pull_request_target.
+  # This job audits with the same action and reports under the same name as a
+  # check run. It runs on every event, not only merge_group: a skipped check with
+  # a required name would count as passed on a pull request whilst the status
+  # is still pending.
+  queue-policy:
+    name: Attribution policy
+    if: ${{ github.event_name != 'push' || github.event.deleted != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: ryanduguid/release-policy/.github/actions/no-ai-attribution@c35725073e82d8afc6ee2a0b0e0fd5d9a3efad38

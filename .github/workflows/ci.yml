@@ -7,6 +7,8 @@ name: tests
 # of its changed components and their dependents only (the changes job).
 
 on:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   pull_request:
@@ -45,6 +47,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned RustSec audit tool
+        id: install-cargo-audit
+        continue-on-error: true
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-audit@0.22.2
+          fallback: none
+      - name: Install the pinned RustSec audit tool (retry)
+        if: steps.install-cargo-audit.outcome == 'failure'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-audit@0.22.2
@@ -63,7 +73,18 @@ jobs:
           status=0
           while IFS= read -r -d '' lock; do
             echo "Auditing $lock"
-            if ! cargo audit --file "$lock" --deny unsound --deny yanked; then
+            # A network failure fetching the advisory database gets 2 more tries;
+            # any other failure fails the lock at once.
+            audited=0
+            for attempt in 1 2 3; do
+              if cargo audit --file "$lock" --deny unsound --deny yanked 2>&1 | tee "$RUNNER_TEMP/native-audit-output.log"; then
+                audited=1
+                break
+              fi
+              grep -qE "couldn't fetch advisory database|error sending request" "$RUNNER_TEMP/native-audit-output.log" || break
+              if [[ "$attempt" -lt 3 ]]; then sleep 20; fi
+            done
+            if [[ "$audited" -ne 1 ]]; then
               status=1
             fi
           done < "$lock_list"
@@ -243,7 +264,15 @@ jobs:
           rustup toolchain install
           rustup component add llvm-tools
       - name: install the pinned coverage tool
+        id: install-cargo-llvm-cov
+        continue-on-error: true
         if: env.SELECTED == 'true'
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-llvm-cov@0.9.1
+          fallback: none
+      - name: install the pinned coverage tool (retry)
+        if: steps.install-cargo-llvm-cov.outcome == 'failure'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-llvm-cov@0.9.1

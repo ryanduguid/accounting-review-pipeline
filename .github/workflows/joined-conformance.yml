@@ -8,6 +8,8 @@ name: Joined Xero Trial Balance Conformance
 # The joined crate also compares the observable behaviour of the blocks Monthly
 # Close Controls and the Workpaper Review Gate share, through their probes.
 on:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   pull_request:

@@ -12,6 +12,8 @@ name: Standard-library components
 # job on Linux and Windows. The report also runs Microsoft's PBIR validator once.
 
 on:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   pull_request:
