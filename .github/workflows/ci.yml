@@ -115,7 +115,7 @@ jobs:
           tar -xzf "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" actionlint
       - name: Shellcheck the tracked shell scripts
         shell: bash
-        run: git ls-files -z -- '*.sh' | xargs -0 "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" -x
+        run: git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" -x
       - name: Actionlint the workflows
         shell: bash
         run: |
