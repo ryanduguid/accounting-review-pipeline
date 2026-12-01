@@ -195,7 +195,12 @@ pub fn pinned(bin_dir: &Path, command: &str, args: &[String], expected: &Value) 
 }
 
 fn timestamp() -> Result<String> {
-    let now = std::time::SystemTime::now()
+    let now = std::time::SystemTime::now();
+    // A hooked clock reads one second before 1970.
+    #[cfg(test)]
+    let now =
+        crate::faults::check("clock", Path::new("")).map_or(std::time::UNIX_EPOCH - Duration::from_secs(1), |()| now);
+    let now = now
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| error.to_string())?;
     Ok(iso_timestamp(now))
@@ -379,6 +384,15 @@ mod tests {
             iso_timestamp(Duration::new(1_725_152_461, 1_000)),
             "2024-09-01T01:01:01.000001+00:00"
         );
+    }
+
+    #[test]
+    fn a_clock_before_1970_is_reported_when_stamping_an_invocation() {
+        let _hook = crate::faults::install(|point, _| {
+            assert_eq!(point, "clock");
+            Err(std::io::Error::other("clock unavailable"))
+        });
+        assert!(timestamp().unwrap_err().contains("later than"));
     }
 
     #[test]

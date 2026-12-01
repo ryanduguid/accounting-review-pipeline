@@ -320,3 +320,94 @@ fn an_equity_account_the_equity_reconciliation_computed_is_covered() {
     assert_eq!(run("without-equity", false), ["100", "900"]);
     assert_eq!(run("with-equity", true), ["100"]);
 }
+
+/// A pack's equity result is revalidated: a linked movement or a sum of them
+/// past 28 exact digits is refused.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds a real pack, then revalidates it with tampered credits"
+)]
+fn equity_movements_past_exact_precision_are_refused() {
+    // validate_result rewrites the arithmetic refusal as an evidence refusal.
+    const REFUSAL: &str = "Equity evidence exceeds supported exact decimal precision.";
+    let temp = TempDir::new();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let current = examples.join("current_trial_balance.csv");
+    let prior = examples.join("prior_trial_balance.csv");
+    let digest = |path: &Path| monthly_close_control_plane::sha256(&fs::read(path).unwrap());
+    let schedule = temp.join("equity.json");
+    fs::write(
+        &schedule,
+        format!(
+            r#"{{"schema_version":1,"tenant":"Varrock Ventures Pty Ltd","opening_date":"2026-06-30",
+            "closing_date":"2026-07-31","currency":"AUD","basis":"ledger_equity",
+            "prior_source_sha256":"{}","current_source_sha256":"{}",
+            "equity_account_ids":["900"],"complete":true,"movements":[{{
+            "movement_id":"m1","date":"2026-07-15","account_id":"900","debit":"0",
+            "credit":"10.00","description":"Synthetic","evidence_reference":"Synthetic"}}]}}"#,
+            digest(&prior),
+            digest(&current)
+        ),
+    )
+    .unwrap();
+    let output = temp.join("pack");
+    let result = child_profile::command(BIN)
+        .arg("review")
+        .arg("--current")
+        .arg(&current)
+        .arg("--prior")
+        .arg(&prior)
+        .arg("--equity-schedule")
+        .arg(&schedule)
+        .args(["--equity-currency", "AUD"])
+        .args([
+            "--equity-currency-evidence",
+            "Fabricated report metadata: AUD",
+        ])
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(viewer::verify_pack(&output).is_ok());
+    let document = pack(&output);
+    let validate = |equity: &Json| {
+        monthly_close_control_plane::equity::validate_result(
+            equity,
+            document.at("source_sha256"),
+            document.at("exceptions").as_array().unwrap(),
+        )
+        .unwrap_err()
+    };
+    let original = document.at("equity_reconciliation");
+    let row = &original.at("movements").as_array().unwrap()[0];
+    let with_credits = |credits: &[(&str, &str)]| {
+        let mut equity = original.clone();
+        let rows = credits
+            .iter()
+            .map(|(id, credit)| {
+                let mut row = row.clone();
+                row.set("movement_id", Json::str(id));
+                row.set("credit", Json::str(credit));
+                row
+            })
+            .collect();
+        equity.set("movements", Json::Array(rows));
+        equity
+    };
+    // One credit past 28 digits is refused as evidence; 2 that each fit
+    // overflow when summed.
+    assert_eq!(
+        validate(&with_credits(&[("m1", "1".repeat(30).as_str())])),
+        REFUSAL
+    );
+    let nines = "9".repeat(28);
+    assert_eq!(
+        validate(&with_credits(&[
+            ("m1", nines.as_str()),
+            ("m2", nines.as_str())
+        ])),
+        REFUSAL
+    );
+}

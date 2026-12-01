@@ -144,10 +144,10 @@ fn optional_money(value: Option<&Decimal>) -> Result<String> {
 pub fn percentage(value: &Decimal) -> Result<String> {
     decimal::with_precision(28, || {
         let scaled = value.mul(&Decimal::parse("100").unwrap());
-        scaled
+        let fixed = scaled
             .format_places(2.max(-scaled.adjusted()))
-            .map(|s| format!("{s}%"))
-            .ok_or_else(|| "decimal fixed-point output exceeds available memory".into())
+            .expect("a product fixed to the 28-digit context stays far below the output ceiling");
+        Ok(format!("{fixed}%"))
     })
 }
 pub fn percentage_cell(item: &ExceptionItem) -> Result<String> {
@@ -735,5 +735,62 @@ mod source_commit_tests {
                 .unwrap(),
             SOURCE_COMMIT
         );
+    }
+}
+
+#[cfg(test)]
+mod output_ceiling_tests {
+    use super::*;
+    use crate::engine::{ReviewConfig, review_close};
+
+    const CEILING: &str = "decimal fixed-point output exceeds available memory";
+
+    fn pack() -> CloseReviewPack {
+        let examples = crate::test_support::examples();
+        let mut config = ReviewConfig::new(
+            examples.join("current_trial_balance.csv"),
+            examples.join("prior_trial_balance.csv"),
+        );
+        config.subledger_path = Some(examples.join("subledger_balances.csv"));
+        review_close(&config).unwrap()
+    }
+
+    fn huge() -> Decimal {
+        Decimal::parse("1E+999999999999999999").unwrap()
+    }
+
+    #[test]
+    fn calculation_evidence_past_the_output_ceiling_is_refused() {
+        let mut pack = pack();
+        pack.calculation_evidence.push(CalculationEvidence {
+            label: "synthetic".into(),
+            path: "evidence.json".into(),
+            sha256: "0".repeat(64),
+            schema: "synthetic".into(),
+            provider: "synthetic".into(),
+            calculator: "synthetic".into(),
+            period: "2026-07".into(),
+            status: "COMPUTED".into(),
+            engine: "synthetic".into(),
+            calculation_sha256: "0".repeat(64),
+            values: [("levy".to_owned(), huge())].into(),
+            rate_tables: vec![],
+            advisory_notes: vec![],
+            synthetic_input: true,
+            findings: vec![],
+        });
+        assert_eq!(as_json(&pack).unwrap_err(), CEILING);
+        assert_eq!(as_markdown(&pack).unwrap_err(), CEILING);
+    }
+
+    #[test]
+    fn a_client_query_difference_past_the_output_ceiling_is_refused() {
+        let mut pack = pack();
+        assert!(!pack.client_queries().unwrap().is_empty());
+        for item in &mut pack.exceptions {
+            item.difference = Some(huge());
+        }
+        assert_eq!(as_json(&pack).unwrap_err(), CEILING);
+        assert_eq!(as_query_csv(&pack).unwrap_err(), CEILING);
     }
 }

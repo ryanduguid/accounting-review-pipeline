@@ -21,6 +21,8 @@ mod commands;
 pub mod disclosure;
 pub mod email;
 pub mod entities;
+#[cfg(test)]
+mod faults;
 pub mod files;
 pub mod hook;
 pub mod oserror;

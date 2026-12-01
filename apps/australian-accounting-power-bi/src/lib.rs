@@ -8,6 +8,8 @@
 pub mod calendar;
 pub mod date;
 pub mod decimal;
+#[cfg(test)]
+mod faults;
 pub mod fixtures;
 pub mod payday;
 pub mod workflow;
