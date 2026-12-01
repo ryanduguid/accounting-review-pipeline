@@ -477,6 +477,28 @@ mod tests {
     }
 
     #[test]
+    fn a_digit_with_no_decimal_value_fails_the_check_as_int_does() {
+        // '²' is a digit to str.isdigit, but int() refuses it.
+        assert_eq!(
+            valid("tfn", "12345678\u{b2}").unwrap_err(),
+            "invalid literal for int() in identifier checksum"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "synthetic: ")]
+    fn a_pattern_that_does_not_compile_names_itself() {
+        let _ = compile("synthetic", "(");
+    }
+
+    #[test]
+    fn an_email_crossing_a_wrapped_identifier_is_left_to_the_identifier() {
+        let text = "x@y.TFN: 12345678\n1. Next item";
+        assert!(!ambiguous(text).unwrap().is_empty());
+        assert!(structured_spans(text).unwrap().iter().all(|s| s.kind != "email"));
+    }
+
+    #[test]
     fn kinds_without_a_checksum_accept_any_digits_of_the_default_length() {
         assert_eq!(valid("passport", "000000000"), Ok(true));
         assert_eq!(valid("passport", "00000000"), Ok(false));

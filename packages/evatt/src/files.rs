@@ -336,9 +336,12 @@ fn git(subcommand: &[&str], target: &Path) -> Result<i64> {
     ] {
         command.env_remove(var);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("{}{}{ending}", preface(), oserror::file_error(&e, &text(&executable))))?;
+    #[cfg(test)]
+    let spawned = crate::faults::check("spawn_git", &executable).and_then(|()| command.spawn());
+    #[cfg(not(test))]
+    let spawned = command.spawn();
+    let mut child =
+        spawned.map_err(|e| format!("{}{}{ending}", preface(), oserror::file_error(&e, &text(&executable))))?;
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| format!("{}{e}{ending}", preface()))? {
@@ -470,11 +473,13 @@ fn one_link_before(path: &Path, metadata: &std::fs::Metadata) -> Result<bool> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
-        let file = std::fs::OpenOptions::new()
+        let opened = std::fs::OpenOptions::new()
             .access_mode(0)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)
-            .map_err(|e| oserror::os_error(&e, &text(path), None))?;
+            .open(path);
+        #[cfg(test)]
+        let opened = crate::faults::check("one_link_before", path).and(opened);
+        let file = opened.map_err(|e| oserror::os_error(&e, &text(path), None))?;
         one_link_open(&file)
     }
 }
@@ -534,9 +539,12 @@ pub fn record_read(path: &Path) -> Result<Vec<u8>> {
     }
     let file = open_record(path)?;
     let mut bytes = Vec::new();
-    file.take((crate::disclosure::MAX_RECORD_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    let read = file
+        .take((crate::disclosure::MAX_RECORD_BYTES + 1) as u64)
+        .read_to_end(&mut bytes);
+    #[cfg(test)]
+    let read = crate::faults::check("record_read", path).and(read);
+    read.map_err(|e| e.to_string())?;
     Ok(bytes)
 }
 
@@ -617,6 +625,45 @@ mod tests {
         assert!(!one_link_open(&file).unwrap());
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"fabricated directory contents\n");
         drop(file);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let record = directory.path().join("record.json");
+        std::fs::write(&record, b"{}").unwrap();
+        let _hook = crate::faults::install(crate::faults::failing("record_read"));
+        assert_eq!(record_read(&record).unwrap_err(), "injected");
+        #[cfg(windows)]
+        {
+            let _hook = crate::faults::install(crate::faults::failing("one_link_before"));
+            assert_eq!(record_read(&record).unwrap_err(), "injected");
+        }
+    }
+
+    #[test]
+    fn a_path_with_no_name_takes_no_suffix() {
+        for path in ["..", ""] {
+            let path = Path::new(path);
+            assert_eq!(
+                suffix(path, ".manifest.json").unwrap_err(),
+                format!("{} has an empty name", text(path))
+            );
+        }
+    }
+
+    #[test]
+    fn git_that_cannot_start_refuses_the_check() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = resolve(&directory.path().join("out.md")).unwrap();
+        let _hook = crate::faults::install(crate::faults::failing("spawn_git"));
+        assert_eq!(
+            ignored(&target, "the output").unwrap_err(),
+            format!(
+                "cannot ask git about out.md in {}: injected; put git on PATH and re-run once the repository is idle",
+                text(target.parent().unwrap())
+            )
+        );
     }
 
     #[cfg(windows)]

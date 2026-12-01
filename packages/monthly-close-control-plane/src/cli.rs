@@ -567,13 +567,14 @@ fn review(command: &str, args: &Arguments) -> i32 {
     let output = args.path("--output");
     let checked = || -> Result<()> {
         publication::require_output_outside_repository(&output)?;
-        let destinations = report::PACK_FILE_NAMES
+        // The output itself resolved above, and a pack file name adds no NUL.
+        let destinations: Vec<_> = report::PACK_FILE_NAMES
             .iter()
             .map(|name| {
                 pypath::resolve(&output.join(name), false)
-                    .map_err(|_| "cannot resolve output path".to_owned())
+                    .expect("a resolved output joined with a pack file name resolves")
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
         let mut sources: Vec<_> = [
             "--current",
             "--prior",
@@ -751,7 +752,10 @@ fn write_demo_inputs(output: &Path) -> Result<Vec<(&'static str, PathBuf)>> {
     let mut written = Vec::new();
     for (flag, name, bytes) in DEMO_INPUTS {
         let path = inputs.join(name);
-        std::fs::File::create_new(&path)
+        let created = std::fs::File::create_new(&path);
+        #[cfg(test)]
+        let created = crate::faults::check("demo_input", &path).and(created);
+        created
             .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
             .map_err(|error| format!("cannot write {}: {error}", pypath::text(&path)))?;
         written.push((flag, path));
@@ -1182,6 +1186,64 @@ mod tests {
         assert!(error.starts_with("cannot create "), "{error}");
         assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep");
     }
+    #[test]
+    fn demo_has_distinct_usage_and_help_text() {
+        assert_ne!(text("demo", true), text("demo", false));
+    }
+
+    #[test]
+    fn malformed_arguments_and_inputs_are_refused() {
+        let examples = crate::test_support::examples();
+        let temp = crate::test_support::TempDir::new();
+        let review = |extra: Vec<OsString>| {
+            let mut args: Vec<OsString> = vec![
+                "review".into(),
+                "--current".into(),
+                examples.join("current_trial_balance.csv").into(),
+                "--prior".into(),
+                examples.join("prior_trial_balance.csv").into(),
+                "--output".into(),
+                temp.join("pack").into(),
+            ];
+            args.extend(extra);
+            stdio::capture(|| main(args))
+        };
+        let mut lone = String::from("A");
+        pytext::push_code_point(&mut lone, 0xDC80);
+        for flag in ["--equity-currency", "--require-control"] {
+            let (code, _, stderr) = review(vec![flag.into(), pypath::encode_os(&lone)]);
+            assert_eq!(code, 1);
+            assert!(
+                stderr.contains(&format!(
+                    "{flag} contains a control or formatting character."
+                )),
+                "{stderr}"
+            );
+        }
+        let (code, _, stderr) = review(vec![
+            "--equity-schedule".into(),
+            temp.join("missing.json").into(),
+        ]);
+        assert_eq!(code, 1);
+        assert!(
+            stderr.contains("Equity schedule does not exist"),
+            "{stderr}"
+        );
+        let (code, _, stderr) = stdio::capture(|| main(vec!["review".into(), "--current".into()]));
+        assert_eq!(code, 1);
+        assert!(stderr.contains("argument --current: expected one argument"));
+    }
+
+    #[test]
+    fn a_demo_input_that_cannot_be_written_is_reported() {
+        let temp = crate::test_support::TempDir::new();
+        let _hook =
+            crate::faults::install(|_, _| Err(std::io::Error::other("fabricated full disk")));
+        let error = write_demo_inputs(&temp.join("demo")).unwrap_err();
+        assert!(error.starts_with("cannot write "), "{error}");
+        assert!(error.ends_with(": fabricated full disk"), "{error}");
+    }
+
     #[test]
     fn a_panicking_command_returns_failure() {
         assert_eq!(command_thread(|| panic!("synthetic command failure")), 1);

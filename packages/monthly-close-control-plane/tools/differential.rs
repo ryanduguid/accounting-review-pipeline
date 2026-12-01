@@ -810,14 +810,13 @@ fn evidence(c: &mut Corpus, root: &Path) -> Result<()> {
                 put(&mut calculation, field, value.clone());
                 let mut record = base.clone();
                 put(&mut record, "calculation", calculation.clone());
-                if let Ok(bytes) = monthly_close_control_plane::pyjson::canonical_utf8(&calculation)
-                {
-                    put(
-                        &mut record,
-                        "calculation_sha256",
-                        Json::str(&monthly_close_control_plane::sha256(bytes.as_bytes())),
-                    );
-                }
+                let bytes = monthly_close_control_plane::pyjson::canonical_utf8(&calculation)
+                    .expect("a fixture calculation holds no lone surrogate or non-finite number");
+                put(
+                    &mut record,
+                    "calculation_sha256",
+                    Json::str(&monthly_close_control_plane::sha256(bytes.as_bytes())),
+                );
                 let encoded = probe::encode(&record);
                 c.push(
                     format!("evidence-{file}-{index}-{j}"),
@@ -3434,10 +3433,12 @@ fn cli_cases(corpus: &Corpus, drivers: &Corpus, reads: &Corpus) -> Result<Corpus
         format!("$TMP/{name}")
     }
     fn pack(files: &mut Vec<(PyStr, Json)>, directory: &str, payloads: &Json) -> String {
+        // Every payload set zips a full 4-file render with `PACK_NAMES`.
         for name in PACK_NAMES {
-            if let Some(bytes) = payloads.get(name) {
-                files.push((format!("{directory}/{name}").as_str().into(), bytes.clone()));
-            }
+            files.push((
+                format!("{directory}/{name}").as_str().into(),
+                payloads.at(name).clone(),
+            ));
         }
         format!("$TMP/{directory}")
     }
@@ -4268,10 +4269,13 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
 }
 fn main() -> Result<()> {
     let args = env::args_os().skip(1).collect();
-    thread::Builder::new()
+    let worker = thread::Builder::new()
         .name("close-control-differential".into())
         .stack_size(32 * 1024 * 1024)
-        .spawn(|| run(args))?
-        .join()
-        .map_err(|_| "differential thread panicked")?
+        .spawn(|| run(args))?;
+    finish_worker(worker.join())
+}
+
+fn finish_worker(joined: thread::Result<Result<()>>) -> Result<()> {
+    joined.map_err(|_| "differential thread panicked")?
 }

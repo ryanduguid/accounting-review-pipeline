@@ -183,7 +183,10 @@ fn execute(args: &Arguments) -> Result<String> {
     };
     // The executable directory locates sibling producers. It grants no privilege.
     // nosemgrep: rust.lang.security.current-exe.current-exe
-    let default = std::env::current_exe()
+    let executable = std::env::current_exe();
+    #[cfg(test)]
+    let executable = crate::faults::check("current_exe", Path::new("")).and(executable);
+    let default = executable
         .map_err(|error| error.to_string())?
         .parent()
         .ok_or("Cannot locate the native producer directory.")?
@@ -311,6 +314,53 @@ mod tests {
         let parsed = parse(&args).unwrap();
         assert_eq!(parsed.path("previous"), Some(Path::new("unused")));
         assert!(parse(&["verify", "--run", "unused", "--month", "8"].map(OsString::from)).is_ok());
+    }
+
+    #[test]
+    fn single_dash_unknown_and_non_unicode_month_options_are_refused() {
+        assert_eq!(
+            parse(&["verify", "-r", "unused"].map(OsString::from)).err().unwrap(),
+            "unrecognised arguments: -r"
+        );
+        assert_eq!(
+            parse(&["verify", "--zzz", "unused"].map(OsString::from)).err().unwrap(),
+            "unrecognised arguments: --zzz"
+        );
+        #[cfg(unix)]
+        let month = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![0xff])
+        };
+        #[cfg(windows)]
+        let month = {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        };
+        let args = [
+            OsString::from("verify"),
+            "--run".into(),
+            "unused".into(),
+            "--month".into(),
+            month,
+        ];
+        assert_eq!(parse(&args).err().unwrap(), "--month requires an integer.");
+    }
+
+    #[test]
+    fn an_unknown_executable_path_is_refused_before_any_producer_runs() {
+        let _hook = crate::faults::install(|point, _| {
+            assert_eq!(point, "current_exe");
+            Err(std::io::Error::other("executable path unavailable"))
+        });
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = ["build", "--run", "unused"].map(OsString::from).to_vec();
+        assert_eq!(entry(args, &mut out, &mut err), 1);
+        assert!(out.is_empty());
+        let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            format!("Review workflow refused: executable path unavailable{newline}")
+        );
     }
 
     #[test]

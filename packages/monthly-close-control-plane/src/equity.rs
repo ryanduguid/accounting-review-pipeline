@@ -829,6 +829,27 @@ mod tests {
     }
 
     #[test]
+    fn an_equity_account_id_that_is_not_text_is_refused() {
+        let digest = "0".repeat(64);
+        let raw = format!(
+            r#"{{"schema_version":1,"tenant":"Demo","opening_date":"2026-06-30",
+            "closing_date":"2026-07-31","currency":"AUD","basis":"ledger_equity",
+            "prior_source_sha256":"{digest}","current_source_sha256":"{digest}",
+            "equity_account_ids":[9],"complete":true,"movements":[{{
+            "movement_id":"m1","date":"2026-07-15","account_id":"900","debit":"0",
+            "credit":"10.00","description":"Synthetic","evidence_reference":"Synthetic"}}]}}"#
+        );
+        let error = load_schedule(&SourceSnapshot::new(
+            std::path::Path::new("equity.json"),
+            raw.into_bytes(),
+        ));
+        assert_eq!(
+            error.unwrap_err(),
+            "Equity account ID must be non-empty text without control characters."
+        );
+    }
+
+    #[test]
     fn a_duplicated_field_name_is_redacted_from_the_refusal() {
         let member = concat!("token=Wombat77", "plum");
         let raw = format!(r#"{{"{member}":1,"{member}":2}}"#);

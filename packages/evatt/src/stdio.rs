@@ -399,7 +399,8 @@ mod tests {
     }
     #[test]
     fn only_implemented_codecs_are_accepted_by_their_cpython_spellings() {
-        for name in ["utf-8", "UTF8", "utf_8", "U8", "cp65001"] {
+        // As CPython normalises: leading punctuation dropped, a run of it one '_'.
+        for name in ["utf-8", "UTF8", "utf_8", "U8", "cp65001", "-utf-8", "utf--8"] {
             assert!(matches!(codec(name), Ok(Encoding::Utf8)), "{name}");
         }
         assert!(matches!(codec("utf-8-sig"), Ok(Encoding::Utf8Sig)));

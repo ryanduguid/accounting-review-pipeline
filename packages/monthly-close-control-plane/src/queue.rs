@@ -372,6 +372,18 @@ mod tests {
         assert_eq!(cell("x|y\n\u{1b}é".into()), r"x\|y\n\u001b\u00e9");
     }
     #[test]
+    fn an_unusable_pack_path_is_refused() {
+        assert_eq!(
+            render_with(
+                &[PathBuf::from("pa\0ck")],
+                &Filters::default(),
+                &mut viewer::verify_pack,
+            )
+            .unwrap_err(),
+            "Cannot resolve pack directory: path is unusable"
+        );
+    }
+    #[test]
     fn a_control_a_pack_lists_twice_counts_that_pack_once() {
         let entry = |client: &str, not_run: &[&str]| Entry {
             path: PathBuf::from(client),

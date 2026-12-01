@@ -869,6 +869,8 @@ mod tests {
             ("\"a\\x\"", "Invalid \\escape: line 1 column 3 (char 2)"),
             ("\"\\u123\"", "Invalid \\uXXXX escape: line 1 column 3 (char 2)"),
             (r#""\u123"#, "Invalid \\uXXXX escape: line 1 column 3 (char 2)"),
+            (r#""\ud800\u12g4""#, "Invalid \\uXXXX escape: line 1 column 9 (char 8)"),
+            (r#""abc\"#, "Unterminated string starting at: line 1 column 1 (char 0)"),
             (
                 "\"unterminated",
                 "Unterminated string starting at: line 1 column 1 (char 0)",
