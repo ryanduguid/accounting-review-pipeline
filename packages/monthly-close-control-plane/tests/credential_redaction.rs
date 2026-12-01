@@ -133,24 +133,10 @@ fn texts(output: &Output, directories: &[&Path]) -> Vec<(String, String)> {
     found
 }
 
-/// Fails on any 12 characters in a row of any secret, in any output's text or
-/// file path.
+/// Fails when any output holds a planted [`SECRETS`] credential as written,
+/// in base64, percent-encoded, or as any 12 bytes of it in a row.
 fn assert_no_secret(label: &str, output: &Output, directories: &[&Path]) {
-    assert!(
-        matches!(output.status.code(), Some(0 | 2)),
-        "{label} refused the planted export: {output:?}"
-    );
-    for (source, text) in texts(output, directories) {
-        for (index, secret) in SECRETS.iter().enumerate() {
-            for start in 0..=secret.len() - 12 {
-                let part = &secret[start..start + 12];
-                assert!(
-                    !text.contains(part) && !source.contains(part),
-                    "{label}: {source} holds part of planted credential {index}"
-                );
-            }
-        }
-    }
+    assert_none_of(label, output, directories, &SECRETS);
 }
 
 fn path(value: &Path) -> &str {
@@ -220,18 +206,7 @@ fn review_pack_redacts_and_counts_planted_credentials() {
 fn reconcile_redacts_planted_credentials() {
     let temp = TempDir::new();
     let transactions = temp.join("clearing.csv");
-    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
-    let mut csv = format!("{header}\r\n");
-    for index in 0..SECRETS.len() {
-        let planted = planted(index);
-        let id = format!("june{index}");
-        let description = format!("Receipt {planted}");
-        let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
-        let mut record = fields.to_vec();
-        record.extend([planted.as_str(), description.as_str(), "20", "0"]);
-        csv += &pycsv::write_record(&record);
-    }
-    fs::write(&transactions, csv).unwrap();
+    clearing_csv(&transactions, SECRETS.len(), "20", &planted);
     let out = temp.join("out");
     let args = format!(
         "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
@@ -241,6 +216,7 @@ fn reconcile_redacts_planted_credentials() {
     );
     let output = run_with("reconcile", &args, &transactions);
     assert_no_secret("reconcile", &output, &[&out]);
+    assert!(out.join("carry-forward.json").is_file(), "{output:?}");
 }
 
 /// Each listing command, the export it reads and the columns planted in it.
@@ -311,7 +287,8 @@ fn listing_commands_redact_planted_credentials() {
 }
 
 /// Starts `mcp` in a fresh directory holding a planted `journal_entries.csv`
-/// and asserts its `jet` tool response leaks none of `secrets`.
+/// and asserts its `jet` tool response emits redaction markers and leaks none
+/// of `secrets`.
 fn assert_mcp_jet_redacts(
     temp: &TempDir,
     label: &str,
@@ -324,7 +301,7 @@ fn assert_mcp_jet_redacts(
     plant_with(
         "journal_entries.csv",
         &journals,
-        &["Reference", "Description"],
+        &["TransactionID", "Reference", "Description"],
         nth,
     );
     let mut child = child_profile::command(BIN)
@@ -350,6 +327,7 @@ fn assert_mcp_jet_redacts(
     let response = String::from_utf8_lossy(&output.stdout);
     assert!(response.contains(r#""id":1"#), "{output:?}");
     assert!(!response.contains(r#""isError":true"#), "{response}");
+    assert!(response.contains(MARKER), "{response}");
     assert_none_of("mcp", &output, &[], secrets);
 }
 
@@ -418,19 +396,28 @@ fn a_credential_used_as_a_column_heading_is_redacted_from_the_refusal() {
     }
 }
 
-#[test]
-fn a_credential_in_an_amount_cell_is_redacted_from_the_refusal() {
-    let temp = TempDir::new();
-    let current = temp.join("current.csv");
+/// Checks the refusal of a Debit cell holding `value` emits a redaction
+/// marker and leaks no 12-byte window of `secret`.
+fn assert_amount_refusal_redacts(temp: &TempDir, value: &str, secret: &str) {
+    assert!(secret.len() >= 12, "secret shorter than 12 bytes");
+    let current = temp.join("refused-current.csv");
     let text = fs::read_to_string(example("current_trial_balance.csv")).unwrap();
-    let planted = format!(",\"{}\",0.00,", planted(0));
-    fs::write(&current, text.replacen(",15000.00,0.00,", &planted, 1)).unwrap();
-    let output = review(&current, &temp.join("pack"));
+    let cell = format!(",\"{value}\",0.00,");
+    fs::write(&current, text.replacen(",15000.00,0.00,", &cell, 1)).unwrap();
+    let output = review(&current, &temp.join("refused"));
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("has invalid Debit"), "{stderr}");
     assert!(stderr.contains(MARKER), "{stderr}");
-    assert!(!stderr.contains(&SECRETS[0][..12]), "{stderr}");
+    for start in 0..=secret.len() - 12 {
+        assert!(!stderr.contains(&secret[start..start + 12]), "{stderr}");
+    }
+}
+
+#[test]
+fn a_credential_in_an_amount_cell_is_redacted_from_the_refusal() {
+    let temp = TempDir::new();
+    assert_amount_refusal_redacts(&temp, &planted(0), SECRETS[0]);
 }
 
 /// 2 random-looking journal ids, which are redacted. Each is split in the
@@ -880,15 +867,10 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Fails when any output holds a planted credential as written, in base64,
-/// percent-encoded, or as any 12 characters of it in a row.
-fn assert_none_of_ten(label: &str, output: &Output, directories: &[&Path]) {
-    let secrets: Vec<&str> = TEN.iter().map(|(_, secret, _)| *secret).collect();
-    assert_none_of(label, output, directories, &secrets);
-}
-
-/// [`assert_none_of_ten`] for any `secrets`.
+/// Fails when any output holds a planted credential in `secrets` as written,
+/// in base64, percent-encoded, or as any 12 bytes of it in a row.
 fn assert_none_of(label: &str, output: &Output, directories: &[&Path], secrets: &[&str]) {
+    assert!(!secrets.is_empty(), "{label}: no secrets supplied");
     assert!(
         matches!(output.status.code(), Some(0 | 2)),
         "{label} refused the planted export: {output:?}"
@@ -896,10 +878,10 @@ fn assert_none_of(label: &str, output: &Output, directories: &[&Path], secrets: 
     let mut raw = vec![output.stdout.clone(), output.stderr.clone()];
     let mut pending: Vec<PathBuf> = directories.iter().map(|d| d.to_path_buf()).collect();
     while let Some(path) = pending.pop() {
-        raw.push(path.to_string_lossy().into_owned().into_bytes());
         if path.is_dir() {
             pending.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
         } else {
+            raw.push(path.to_string_lossy().into_owned().into_bytes());
             raw.push(fs::read(&path).unwrap());
         }
     }
@@ -910,6 +892,10 @@ fn assert_none_of(label: &str, output: &Output, directories: &[&Path], secrets: 
     let holds =
         |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
     for (index, secret) in secrets.iter().enumerate() {
+        assert!(
+            secret.len() >= 12,
+            "{label}: secret {index} shorter than 12"
+        );
         let percent: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
         let mut forms = vec![
             base64(secret.as_bytes()),
@@ -935,40 +921,60 @@ fn base64_matches_the_standard_alphabet() {
     assert_eq!(base64(b"abc"), "YWJj");
 }
 
-/// A clearing-account listing whose 10 rows carry the 10 credentials.
-fn clearing_with_ten(temp: &TempDir) -> PathBuf {
-    let clearing = temp.join("clearing.csv");
+/// Writes a clearing-account listing of `rows` debits of `debit`, carrying
+/// `nth(0..rows)` in `Reference` and `Description`.
+fn clearing_csv(clearing: &Path, rows: usize, debit: &str, nth: &dyn Fn(usize) -> String) {
     let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
     let mut csv = format!("{header}\r\n");
-    for index in 0..TEN.len() {
-        let (id, planted) = (format!("june{index}"), ten(index));
+    for index in 0..rows {
+        let (id, text) = (format!("june{index}"), nth(index));
+        let description = format!("Receipt {text}");
         let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
         let mut record = fields.to_vec();
-        record.extend([planted.as_str(), planted.as_str(), "10", "0"]);
+        record.extend([text.as_str(), description.as_str(), debit, "0"]);
         csv += &pycsv::write_record(&record);
     }
-    fs::write(&clearing, csv).unwrap();
-    clearing
+    fs::write(clearing, csv).unwrap();
 }
 
-/// Every command that writes files, run on exports carrying all 10
-/// credentials, writes none of them.
-#[test]
-fn no_output_file_holds_any_of_ten_planted_credentials() {
-    let temp = TempDir::new();
+/// Plants `nth` credentials into trial balances, variance transactions and
+/// clearing rows, returning `[current, prior, transactions, clearing]` and
+/// the total credentials planted in the 2 trial balances.
+fn plant_close_inputs(
+    temp: &TempDir,
+    nth: &dyn Fn(usize) -> String,
+    prior_offset: usize,
+    clearing_rows: usize,
+    clearing_debit: &str,
+) -> ([PathBuf; 4], usize) {
     let (current, prior) = (temp.join("current.csv"), temp.join("prior.csv"));
-    plant_with(
-        "current_trial_balance.csv",
-        &current,
-        &["AccountName"],
-        &ten,
-    );
-    let offset = |index| ten(index + 7);
-    plant_with("prior_trial_balance.csv", &prior, &["AccountName"], &offset);
+    let current_planted = plant_with("current_trial_balance.csv", &current, &["AccountName"], nth);
+    let offset = |index| nth(index + prior_offset);
+    let prior_planted = plant_with("prior_trial_balance.csv", &prior, &["AccountName"], &offset);
     let transactions = temp.join("transactions.csv");
     let columns = ["Reference", "Description"];
-    plant_with("variance_transactions.csv", &transactions, &columns, &ten);
-    let clearing = clearing_with_ten(&temp);
+    plant_with("variance_transactions.csv", &transactions, &columns, nth);
+    let clearing = temp.join("clearing.csv");
+    clearing_csv(&clearing, clearing_rows, clearing_debit, nth);
+    (
+        [current, prior, transactions, clearing],
+        current_planted + prior_planted,
+    )
+}
+
+/// Runs `review`, `workbench`, `view`, `drivers` and `reconcile` (including
+/// `carry-forward.json`) on planted inputs and checks none of `secrets` leaks;
+/// returns the total credentials planted in the 2 trial balances.
+fn assert_pack_and_downstream_redact(
+    temp: &TempDir,
+    nth: &dyn Fn(usize) -> String,
+    prior_offset: usize,
+    clearing_rows: usize,
+    clearing_debit: &str,
+    secrets: &[&str],
+) -> usize {
+    let ([current, prior, transactions, clearing], total) =
+        plant_close_inputs(temp, nth, prior_offset, clearing_rows, clearing_debit);
     for command in ["review", "workbench"] {
         let pack = temp.join(command);
         let output = run(&[
@@ -980,13 +986,14 @@ fn no_output_file_holds_any_of_ten_planted_credentials() {
             "--output",
             path(&pack),
         ]);
-        assert_none_of_ten(command, &output, &[&pack]);
+        assert_none_of(command, &output, &[&pack], secrets);
     }
     let pack = temp.join("review");
-    assert_none_of_ten("view", &run(&["view", "--pack-dir", path(&pack)]), &[]);
+    let view = run(&["view", "--pack-dir", path(&pack)]);
+    assert_none_of("view", &view, &[], secrets);
     let drivers = temp.join("drivers");
     let output = run_with("drivers", &drivers_args(&pack, &drivers), &transactions);
-    assert_none_of_ten("drivers", &output, &[&drivers]);
+    assert_none_of("drivers", &output, &[&drivers], secrets);
     let out = temp.join("reconcile");
     let args = format!(
         "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
@@ -995,7 +1002,20 @@ fn no_output_file_holds_any_of_ten_planted_credentials() {
         path(&out)
     );
     let output = run_with("reconcile", &args, &clearing);
-    assert_none_of_ten("reconcile", &output, &[&out]);
+    assert_none_of("reconcile", &output, &[&out], secrets);
+    let carry = out.join("carry-forward.json");
+    assert!(carry.is_file(), "{output:?}");
+    assert!(fs::read_to_string(&carry).unwrap().contains(MARKER));
+    total
+}
+
+/// Every pack and downstream command, run on exports carrying all 10
+/// credentials, writes none of them.
+#[test]
+fn no_output_file_holds_any_of_ten_planted_credentials() {
+    let temp = TempDir::new();
+    let secrets: Vec<&str> = TEN.iter().map(|(_, secret, _)| *secret).collect();
+    assert_pack_and_downstream_redact(&temp, &ten, 7, TEN.len(), "10", &secrets);
 }
 
 /// Credentials as a person types them into a ledger, each value split in the
@@ -1240,89 +1260,10 @@ fn xero_shaped(token: &str, index: usize) -> String {
     }
 }
 
-/// Writes a clearing-account listing whose 4 rows carry the Xero token forms.
-fn write_xero_clearing_csv(clearing: &Path, shaped: &dyn Fn(usize) -> String) {
-    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
-    let mut csv = format!("{header}\r\n");
-    for index in 0..4 {
-        let (id, text) = (format!("june{index}"), shaped(index));
-        let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
-        let mut record = fields.to_vec();
-        record.extend([text.as_str(), text.as_str(), "10", "0"]);
-        csv += &pycsv::write_record(&record);
-    }
-    fs::write(clearing, csv).unwrap();
-}
-
-/// Checks the refusal of an amount cell holding the token leaks no part of it.
-fn assert_xero_refusal_redacts(temp: &TempDir, token: &str) {
-    let refused_input = temp.join("refused-current.csv");
-    let text = fs::read_to_string(example("current_trial_balance.csv")).unwrap();
-    let cell = format!(",\"{token}\",0.00,");
-    fs::write(&refused_input, text.replacen(",15000.00,0.00,", &cell, 1)).unwrap();
-    let output = review(&refused_input, &temp.join("refused"));
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("has invalid Debit"), "{stderr}");
-    assert!(stderr.contains(MARKER), "{stderr}");
-    for start in 0..=token.len() - 12 {
-        assert!(!stderr.contains(&token[start..start + 12]), "{stderr}");
-    }
-}
-
-/// Prepares planted trial balances, variance transactions and clearing rows
-/// carrying the Xero token forms, returning `[current, prior, transactions, clearing]`
-/// and the total credentials planted in the 2 trial balances.
-fn prepare_xero_inputs(temp: &TempDir, shaped: &dyn Fn(usize) -> String) -> ([PathBuf; 4], usize) {
-    let current = temp.join("current.csv");
-    let prior = temp.join("prior.csv");
-    let transactions = temp.join("transactions.csv");
-    let clearing = temp.join("clearing.csv");
-    let current_planted = plant_with(
-        "current_trial_balance.csv",
-        &current,
-        &["AccountName"],
-        shaped,
-    );
-    let offset = |index| shaped(index + 1);
-    let prior_planted = plant_with("prior_trial_balance.csv", &prior, &["AccountName"], &offset);
-    plant_with(
-        "variance_transactions.csv",
-        &transactions,
-        &["Reference", "Description"],
-        shaped,
-    );
-    write_xero_clearing_csv(&clearing, shaped);
-    (
-        [current, prior, transactions, clearing],
-        current_planted + prior_planted,
-    )
-}
-
-/// Runs `drivers` and `reconcile` against planted Xero inputs and checks no secret leaks.
-fn assert_xero_downstream_redacts(
-    temp: &TempDir,
-    pack: &Path,
-    transactions: &Path,
-    clearing: &Path,
-    secrets: &[&str],
-) {
-    let drivers = temp.join("drivers");
-    let output = run_with("drivers", &drivers_args(pack, &drivers), transactions);
-    assert_none_of("drivers", &output, &[&drivers], secrets);
-    let out = temp.join("reconcile");
-    let args = format!(
-        "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
-         --period-start 2026-06-01 --period-end 2026-06-30 --opening-balance 0 \
-         --closing-balance 100 --output {}",
-        path(&out)
-    );
-    let output = run_with("reconcile", &args, clearing);
-    assert_none_of("reconcile", &output, &[&out], secrets);
-}
-
-/// A fake Xero access token planted in free text of every input reaches no
-/// pack file, report, log, MCP response or error output of any command.
+/// A fake Xero access token planted in free text of trial balances, variance
+/// transactions, clearing listings, `jet` MCP inputs and a refused Debit cell
+/// reaches no `review`, `workbench`, `view`, `drivers`, `reconcile` (including
+/// `carry-forward.json`), `mcp` (`jet`) or refusal stderr output.
 #[test]
 fn a_xero_access_token_reaches_no_pack_file_report_log_or_error() {
     let token = xero_access_token();
@@ -1330,31 +1271,14 @@ fn a_xero_access_token_reaches_no_pack_file_report_log_or_error() {
     let secrets = [token.as_str()];
     let shaped = |index: usize| xero_shaped(&token, index);
     let temp = TempDir::new();
-    let ([current, prior, transactions, clearing], total) = prepare_xero_inputs(&temp, &shaped);
-    for command in ["review", "workbench"] {
-        let pack = temp.join(command);
-        let output = run(&[
-            command,
-            "--current",
-            path(&current),
-            "--prior",
-            path(&prior),
-            "--output",
-            path(&pack),
-        ]);
-        assert_none_of(command, &output, &[&pack], &secrets);
-    }
-    let pack = temp.join("review");
-    let json = fs::read_to_string(pack.join("close-review-pack.json")).unwrap();
+    let total = assert_pack_and_downstream_redact(&temp, &shaped, 1, 4, "25", &secrets);
+    let json = fs::read_to_string(temp.join("review").join("close-review-pack.json")).unwrap();
     let document = pyjson::loads(&json).unwrap();
     assert_eq!(
         document.at("redacted_credentials").as_plain_int(),
         Some(&total.into()),
         "{json}"
     );
-    let view = run(&["view", "--pack-dir", path(&pack)]);
-    assert_none_of("view", &view, &[], &secrets);
-    assert_xero_downstream_redacts(&temp, &pack, &transactions, &clearing, &secrets);
     assert_mcp_jet_redacts(&temp, "mcp-xero", &shaped, &secrets);
-    assert_xero_refusal_redacts(&temp, &token);
+    assert_amount_refusal_redacts(&temp, &token, &token);
 }
