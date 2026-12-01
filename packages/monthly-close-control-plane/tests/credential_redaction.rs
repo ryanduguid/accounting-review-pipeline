@@ -310,16 +310,22 @@ fn listing_commands_redact_planted_credentials() {
     }
 }
 
-#[test]
-fn mcp_responses_redact_planted_credentials() {
-    let temp = TempDir::new();
-    let root = temp.join("client");
+/// Starts `mcp` in a fresh directory holding a planted `journal_entries.csv`
+/// and asserts its `jet` tool response leaks none of `secrets`.
+fn assert_mcp_jet_redacts(
+    temp: &TempDir,
+    label: &str,
+    nth: &dyn Fn(usize) -> String,
+    secrets: &[&str],
+) {
+    let root = temp.join(label);
     fs::create_dir(&root).unwrap();
     let journals = root.join("journal_entries.csv");
-    plant(
+    plant_with(
         "journal_entries.csv",
         &journals,
         &["Reference", "Description"],
+        nth,
     );
     let mut child = child_profile::command(BIN)
         .arg("mcp")
@@ -344,7 +350,13 @@ fn mcp_responses_redact_planted_credentials() {
     let response = String::from_utf8_lossy(&output.stdout);
     assert!(response.contains(r#""id":1"#), "{output:?}");
     assert!(!response.contains(r#""isError":true"#), "{response}");
-    assert_no_secret("mcp", &output, &[]);
+    assert_none_of("mcp", &output, &[], secrets);
+}
+
+#[test]
+fn mcp_responses_redact_planted_credentials() {
+    let temp = TempDir::new();
+    assert_mcp_jet_redacts(&temp, "client", &planted, &SECRETS);
 }
 
 #[test]
@@ -871,6 +883,12 @@ fn base64(bytes: &[u8]) -> String {
 /// Fails when any output holds a planted credential as written, in base64,
 /// percent-encoded, or as any 12 characters of it in a row.
 fn assert_none_of_ten(label: &str, output: &Output, directories: &[&Path]) {
+    let secrets: Vec<&str> = TEN.iter().map(|(_, secret, _)| *secret).collect();
+    assert_none_of(label, output, directories, &secrets);
+}
+
+/// [`assert_none_of_ten`] for any `secrets`.
+fn assert_none_of(label: &str, output: &Output, directories: &[&Path], secrets: &[&str]) {
     assert!(
         matches!(output.status.code(), Some(0 | 2)),
         "{label} refused the planted export: {output:?}"
@@ -891,7 +909,7 @@ fn assert_none_of_ten(label: &str, output: &Output, directories: &[&Path]) {
     );
     let holds =
         |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
-    for (index, (_, secret, _)) in TEN.iter().enumerate() {
+    for (index, secret) in secrets.iter().enumerate() {
         let percent: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
         let mut forms = vec![
             base64(secret.as_bytes()),
@@ -1166,4 +1184,177 @@ fn equity_currency_evidence_is_redacted() {
         summary.contains("FX memo, portal Bearer [REDACTED credential"),
         "{summary}"
     );
+}
+
+/// Base64url of `bytes`, unpadded, as a JWT segment.
+fn base64url(bytes: &[u8]) -> String {
+    let text = base64(bytes).replace('+', "-").replace('/', "_");
+    text.trim_end_matches('=').to_owned()
+}
+
+/// A fabricated Xero access token in Xero's format: an RS256 JWT of a header
+/// with `kid`, `typ` and `x5t`, Xero's claims, and a 256-byte signature. It is
+/// built at run time, so no line of this file holds it.
+fn xero_access_token() -> String {
+    let header = concat!(
+        r#"{"alg":"RS256","kid":"#,
+        r#""1CAF8E66772D6DC028D6726FD0261581570EFC19","typ":"JWT","x5t":"#,
+        r#""HK-OZncnbcAo1nJv0CYVgVcO_Bk"}"#,
+    );
+    let claims = concat!(
+        r#"{"nbf":1796088000,"exp":1796089800,"iss":"https://identity.xero.com","#,
+        r#""aud":"https://identity.xero.com/resources","client_id":"#,
+        r#""0123456789ABCDEF0123456789ABCDEF","sub":"#,
+        r#""c4f8a0d2e1b34f6a8d7c9e5b3a1f2d4c","authentication_event_id":"#,
+        r#""7d1e9b3a-5c2f-4e8a-9b6d-0f3a2c1e4d5b","xero_userid":"#,
+        r#""5e2c8a1b9d3f4a6c8b7e0d1f2a3b4c5d","global_session_id":"#,
+        r#""a1b2c3d4e5f60718293a4b5c6d7e8f90","jti":"#,
+        r#""F0E1D2C3B4A5968778695A4B3C2D1E0F","scope":"#,
+        r#"["accounting.transactions.read","accounting.reports.read","offline_access"]}"#,
+    );
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let signature: Vec<u8> = (0..256)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 56) as u8
+        })
+        .collect();
+    format!(
+        "{}.{}.{}",
+        base64url(header.as_bytes()),
+        base64url(claims.as_bytes()),
+        base64url(&signature)
+    )
+}
+
+/// The token as it is pasted into a ledger: bare, as a bearer header, as a
+/// `token.json` fragment and as a query parameter.
+fn xero_shaped(token: &str, index: usize) -> String {
+    match index % 4 {
+        0 => token.to_owned(),
+        1 => format!("Bearer {token}"),
+        2 => format!(r#"{{"access_token":"{token}","expires_in":1800}}"#),
+        _ => format!("https://api.xero.com/api.xro/2.0/Reports?access_token={token}"),
+    }
+}
+
+/// Writes a clearing-account listing whose 4 rows carry the Xero token forms.
+fn write_xero_clearing_csv(clearing: &Path, shaped: &dyn Fn(usize) -> String) {
+    let header = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit";
+    let mut csv = format!("{header}\r\n");
+    for index in 0..4 {
+        let (id, text) = (format!("june{index}"), shaped(index));
+        let fields = ["Demo", "clearing", "AUD", id.as_str(), "2026-06-30"];
+        let mut record = fields.to_vec();
+        record.extend([text.as_str(), text.as_str(), "10", "0"]);
+        csv += &pycsv::write_record(&record);
+    }
+    fs::write(clearing, csv).unwrap();
+}
+
+/// Checks the refusal of an amount cell holding the token leaks no part of it.
+fn assert_xero_refusal_redacts(temp: &TempDir, token: &str) {
+    let refused_input = temp.join("refused-current.csv");
+    let text = fs::read_to_string(example("current_trial_balance.csv")).unwrap();
+    let cell = format!(",\"{token}\",0.00,");
+    fs::write(&refused_input, text.replacen(",15000.00,0.00,", &cell, 1)).unwrap();
+    let output = review(&refused_input, &temp.join("refused"));
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("has invalid Debit"), "{stderr}");
+    assert!(stderr.contains(MARKER), "{stderr}");
+    for start in 0..=token.len() - 12 {
+        assert!(!stderr.contains(&token[start..start + 12]), "{stderr}");
+    }
+}
+
+/// Prepares planted trial balances, variance transactions and clearing rows
+/// carrying the Xero token forms, returning `[current, prior, transactions, clearing]`
+/// and the total credentials planted in the 2 trial balances.
+fn prepare_xero_inputs(temp: &TempDir, shaped: &dyn Fn(usize) -> String) -> ([PathBuf; 4], usize) {
+    let current = temp.join("current.csv");
+    let prior = temp.join("prior.csv");
+    let transactions = temp.join("transactions.csv");
+    let clearing = temp.join("clearing.csv");
+    let current_planted = plant_with(
+        "current_trial_balance.csv",
+        &current,
+        &["AccountName"],
+        shaped,
+    );
+    let offset = |index| shaped(index + 1);
+    let prior_planted = plant_with("prior_trial_balance.csv", &prior, &["AccountName"], &offset);
+    plant_with(
+        "variance_transactions.csv",
+        &transactions,
+        &["Reference", "Description"],
+        shaped,
+    );
+    write_xero_clearing_csv(&clearing, shaped);
+    (
+        [current, prior, transactions, clearing],
+        current_planted + prior_planted,
+    )
+}
+
+/// Runs `drivers` and `reconcile` against planted Xero inputs and checks no secret leaks.
+fn assert_xero_downstream_redacts(
+    temp: &TempDir,
+    pack: &Path,
+    transactions: &Path,
+    clearing: &Path,
+    secrets: &[&str],
+) {
+    let drivers = temp.join("drivers");
+    let output = run_with("drivers", &drivers_args(pack, &drivers), transactions);
+    assert_none_of("drivers", &output, &[&drivers], secrets);
+    let out = temp.join("reconcile");
+    let args = format!(
+        "--transactions {{file}} --tenant Demo --account-id clearing --currency AUD \
+         --period-start 2026-06-01 --period-end 2026-06-30 --opening-balance 0 \
+         --closing-balance 100 --output {}",
+        path(&out)
+    );
+    let output = run_with("reconcile", &args, clearing);
+    assert_none_of("reconcile", &output, &[&out], secrets);
+}
+
+/// A fake Xero access token planted in free text of every input reaches no
+/// pack file, report, log, MCP response or error output of any command.
+#[test]
+fn a_xero_access_token_reaches_no_pack_file_report_log_or_error() {
+    let token = xero_access_token();
+    assert!(token.len() > 900 && token.matches('.').count() == 2);
+    let secrets = [token.as_str()];
+    let shaped = |index: usize| xero_shaped(&token, index);
+    let temp = TempDir::new();
+    let ([current, prior, transactions, clearing], total) = prepare_xero_inputs(&temp, &shaped);
+    for command in ["review", "workbench"] {
+        let pack = temp.join(command);
+        let output = run(&[
+            command,
+            "--current",
+            path(&current),
+            "--prior",
+            path(&prior),
+            "--output",
+            path(&pack),
+        ]);
+        assert_none_of(command, &output, &[&pack], &secrets);
+    }
+    let pack = temp.join("review");
+    let json = fs::read_to_string(pack.join("close-review-pack.json")).unwrap();
+    let document = pyjson::loads(&json).unwrap();
+    assert_eq!(
+        document.at("redacted_credentials").as_plain_int(),
+        Some(&total.into()),
+        "{json}"
+    );
+    let view = run(&["view", "--pack-dir", path(&pack)]);
+    assert_none_of("view", &view, &[], &secrets);
+    assert_xero_downstream_redacts(&temp, &pack, &transactions, &clearing, &secrets);
+    assert_mcp_jet_redacts(&temp, "mcp-xero", &shaped, &secrets);
+    assert_xero_refusal_redacts(&temp, &token);
 }
