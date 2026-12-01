@@ -229,6 +229,10 @@ pub fn drivers_with(
                 // Native 1.0 refuses non-finite values in hand-edited packs.
                 return Err("The variance difference must be a finite decimal.".into());
             }
+            if movement.exceeds_context() {
+                // Refuse before the subtraction, whose rounding asserts the exponent range.
+                return Err("The variance difference is outside the decimal range.".into());
+            }
             let total = window
                 .iter()
                 .fold(Decimal::zero(), |sum, row| sum.add(&row.amount).value);
@@ -254,19 +258,22 @@ pub fn drivers_with(
                     ("Amount", Json::str(&reconciliation::fixed(&item.amount))),
                 ]));
             }
+            // The subtraction above asserts its result stays within EMAX, and
+            // `movement` differs from it only by the bounded `total`, so at 2
+            // places every figure is far below the fixed-output ceiling.
             let formatted = |value: &Decimal| {
                 value
                     .format_places(2)
-                    .ok_or_else(|| "decimal fixed-point output exceeds available memory".to_owned())
+                    .expect("a context-bounded amount fits the fixed-output ceiling")
             };
             accounts.push(Json::object([
                 ("tenant", finding.at("tenant").clone()),
                 ("account_id", finding.at("account_id").clone()),
                 ("account_code", finding.at("account_code").clone()),
                 ("account_name", finding.at("account_name").clone()),
-                ("movement", Json::str(&formatted(&movement)?)),
-                ("transactions_total", Json::str(&formatted(&total)?)),
-                ("unexplained", Json::str(&formatted(&difference)?)),
+                ("movement", Json::str(&formatted(&movement))),
+                ("transactions_total", Json::str(&formatted(&total))),
+                ("unexplained", Json::str(&formatted(&difference))),
                 ("transactions_in_window", Json::int(window.len() as i64)),
                 ("drivers", Json::Array(drivers)),
             ]));
@@ -357,6 +364,66 @@ pub fn write_drivers(result: &Json, output: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn drivers_for(difference: &str) -> Result<Json> {
+        let pack = VerifiedPack {
+            document: Json::object([
+                (
+                    "prior_report_dates",
+                    Json::Array(vec![Json::str("2026-08-31")]),
+                ),
+                (
+                    "current_report_dates",
+                    Json::Array(vec![Json::str("2026-09-30")]),
+                ),
+                (
+                    "exceptions",
+                    Json::Array(vec![Json::object([
+                        ("control", Json::str("period_variance")),
+                        ("tenant", Json::str("Synthetic")),
+                        ("account_id", Json::str("A")),
+                        ("account_code", Json::str("001")),
+                        ("account_name", Json::str("Synthetic account")),
+                        ("difference", Json::str(difference)),
+                    ])]),
+                ),
+            ]),
+            summary_text: String::new(),
+            exceptions: vec![],
+            queries: None,
+            artefact_sha256: BTreeMap::new(),
+        };
+        let csv = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit\nSynthetic,A,AUD,X,2026-09-02,,,10,0\n";
+        drivers_with(
+            &pack,
+            Path::new("transactions.csv"),
+            "AUD",
+            &5.into(),
+            &mut |path, _| Ok(SourceSnapshot::new(path, csv.as_bytes().to_vec())),
+        )
+    }
+
+    #[test]
+    fn a_variance_difference_that_is_not_a_decimal_is_refused() {
+        assert_eq!(
+            drivers_for("twenty").unwrap_err(),
+            "[<class 'decimal.ConversionSyntax'>]"
+        );
+    }
+
+    #[test]
+    fn a_variance_difference_outside_the_decimal_range_is_refused() {
+        // The subtraction would assert on these; the largest accepted exponent is below EMAX.
+        for difference in ["1E+2000000000", "-1E+999999", "1E+999999999999999999"] {
+            assert_eq!(
+                drivers_for(difference).unwrap_err(),
+                "The variance difference is outside the decimal range.",
+                "{difference}"
+            );
+        }
+        assert!(drivers_for("1E+999998").is_ok());
+        assert!(drivers_for("1E-2000000000").is_ok());
+    }
 
     #[test]
     fn pack_dates_match_cpython_basic_formats_and_errors() {

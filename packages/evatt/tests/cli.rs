@@ -1052,6 +1052,29 @@ fn stream_settings_cpython_refuses_at_start_up_write_nothing() {
     }
 }
 
+#[test]
+fn every_implemented_stdout_error_handler_starts_normally() {
+    let repo = Repo::new();
+    let plain = repo.run(&["--version"]);
+    assert_eq!(code(&plain), 0);
+    for handler in [
+        "strict",
+        "surrogateescape",
+        "surrogatepass",
+        "ignore",
+        "replace",
+        "backslashreplace",
+    ] {
+        let output = repo
+            .command(&["--version"])
+            .env("PYTHONIOENCODING", format!("utf-8:{handler}"))
+            .output()
+            .unwrap();
+        assert_eq!(code(&output), 0, "{handler}");
+        assert_eq!(output.stdout, plain.stdout, "{handler}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn undecodable_python_variables_refuse_and_pathext_is_ignored_on_posix() {

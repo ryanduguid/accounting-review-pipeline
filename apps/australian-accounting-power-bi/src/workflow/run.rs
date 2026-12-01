@@ -145,7 +145,7 @@ pub fn verify(run: &Path) -> Result<Verified> {
     let sources = verified_sources(case, &snapshot)?;
     let month: u32 = receipt["period"].as_str().unwrap()[5..7]
         .parse()
-        .map_err(|_| "Invalid receipt period.")?;
+        .expect("schema::receipt admits only the periods 2024-08-31 and 2024-09-30");
     let (current, prior, transactions) = ledger::trial_balances(case, &sources, month)?;
     for (name, expected) in [
         ("inputs/trial_balance.csv", &current),
@@ -477,6 +477,14 @@ fn output_hashes(run: &Path) -> Result<BTreeMap<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_review_artefact_is_named() {
+        assert_eq!(
+            snapshot_file(&Snapshot::new(), "close/close-review-pack.json").unwrap_err(),
+            "Required review artefact is missing: close/close-review-pack.json"
+        );
+    }
 
     #[test]
     fn unsettled_or_linked_readiness_revision_is_not_admitted() {

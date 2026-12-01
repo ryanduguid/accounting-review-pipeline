@@ -1017,6 +1017,12 @@ mod tests {
     }
 
     #[test]
+    fn object_representations_follow_python() {
+        let value = loads(r#"{"a": [1, null], "b": {}}"#).unwrap();
+        assert_eq!(repr(&value), "{'a': [1, None], 'b': {}}");
+    }
+
+    #[test]
     fn object_keys_preserve_order_and_reject_other_values() {
         let object = loads(r#"{"second":null,"first":false}"#).unwrap();
         assert_eq!(
@@ -1094,6 +1100,12 @@ mod tests {
                 (LoadError::Invalid, Some(diagnostic.into()))
             );
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "key absent checked present")]
+    fn at_panics_for_a_key_the_caller_did_not_prove_present() {
+        Json::Null.at("absent");
     }
 
     #[test]

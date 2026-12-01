@@ -487,4 +487,21 @@ mod tests {
         );
         assert_eq!(reads, 2);
     }
+
+    #[test]
+    fn classification_refuses_coding_evidence_that_is_not_utf8() {
+        let paths = ["original.csv", "current.csv", "coding.json"]
+            .map(|name| pypath::resolve(Path::new(name), false).unwrap());
+        let error = classify_with(&paths, "AUD", &mut |path, _| {
+            Ok(SourceSnapshot::new(path, vec![0xff]))
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "Invalid coding evidence JSON: Coding evidence could not be read as UTF-8: {}.",
+                pypath::text(&paths[2])
+            )
+        );
+    }
 }

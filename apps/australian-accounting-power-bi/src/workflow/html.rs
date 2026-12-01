@@ -135,7 +135,7 @@ fn document(projected: &Snapshot, receipt: &Value, comparison: Option<&(String, 
     let headers = super::pycsv::Reader::new(csv)
         .next()
         .unwrap()
-        .map_err(|_| "Invalid projection header.")?;
+        .expect("ledger::rows parsed this header above");
     let metadata: String = headers
         .iter()
         .map(|key| format!("<dt>{}</dt><dd>{}</dd>", esc(key), esc(&context[key])))

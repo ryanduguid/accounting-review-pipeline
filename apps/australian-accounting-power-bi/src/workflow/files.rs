@@ -67,9 +67,9 @@ fn resolve_existing_prefix(mut path: PathBuf) -> Result<PathBuf> {
                 {
                     use std::os::windows::ffi::{OsStrExt, OsStringExt};
                     let wide: Vec<_> = resolved.as_os_str().encode_wide().collect();
-                    if wide.starts_with(&[92, 92, 63, 92]) {
-                        resolved = std::ffi::OsString::from_wide(&wide[4..]).into();
-                    }
+                    // fs::canonicalize always returns a verbatim `\\?\` path on Windows.
+                    resolved =
+                        std::ffi::OsString::from_wide(wide.strip_prefix(&[92, 92, 63, 92]).unwrap_or(&wide)).into();
                 }
                 for component in missing.into_iter().rev() {
                     resolved.push(component);
@@ -240,7 +240,12 @@ impl Temporary {
     pub fn new(prefix: &str) -> Result<Self> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let stamp = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now();
+        // A hooked clock reads one second before 1970.
+        #[cfg(test)]
+        let now = crate::faults::check("clock", Path::new(""))
+            .map_or(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1), |()| now);
+        let stamp = now
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|error| error.to_string())?
             .as_nanos();
@@ -388,6 +393,26 @@ mod tests {
         let code = if cfg!(windows) { 3 } else { 2 };
         let orphan = Temporary::create_in(&temporary.0.join("missing"), || "child".into());
         assert!(orphan.err().unwrap().ends_with(&format!("(os error {code})")));
+    }
+
+    #[test]
+    fn a_clock_before_1970_is_reported_when_naming_a_temporary_directory() {
+        let _hook = crate::faults::install(|point, _| {
+            assert_eq!(point, "clock");
+            Err(std::io::Error::other("clock unavailable"))
+        });
+        let error = Temporary::new("pbi-clock-").err().unwrap();
+        assert!(error.contains("later than"), "{error}");
+    }
+
+    /// This process's memory file is a regular file, but reading from address 0 fails.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_read_that_fails_after_opening_a_regular_file_is_reported() {
+        let memory = PathBuf::from(format!("/proc/{}/mem", std::process::id()));
+        let expected = "Input/output error (os error 5)";
+        assert_eq!(read(&memory).unwrap_err(), expected);
+        assert_eq!(bounded_read(&memory, 4).unwrap_err(), expected);
     }
 
     #[cfg(unix)]
