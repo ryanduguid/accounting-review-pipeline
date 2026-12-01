@@ -256,6 +256,7 @@ Filenames inside the pack directory are fixed. Header-only CSV schemas live unde
   "prepared_on": "2026-04-10",
   "engagement_type": "bas",
   "period_end": "2026-03-31",
+  "bank_accounts": ["100"],
   "assertions": {
     "pack_complete": true,
     "tie_outs_done": true,
@@ -274,7 +275,7 @@ A self-review may also hold these additional keys:
 
 - `items`: optional questions answered against the figures. Each is `{"name": ..., "answer": true or false, "covers": [...]}`, where `covers` lists activity-statement labels or trial-balance `AccountCode`s or `AccountID`s, with an optional `requires_artefact` naming a pack file. A `false` answer with a non-zero figure on a covered code, a `true` answer with none, or a `true` answer whose artefact is missing or empty is `NOT_READY` with `SELF_REVIEW_CONTRADICTION`.
 - `schedules`: optional list holding any of `fixed_assets`, `depreciation`, `loans`, `inventory` and `prepayments`. Each needs its file in the pack (`fixed_asset_register.csv`, `depreciation_schedule.csv`, `loan_schedule.csv`, `stock_valuation.csv`, `prepayments_schedule.csv`), or it is `MISSING_ARTEFACT` or `EMPTY_ARTEFACT`.
-- `bank_accounts` (required in `bas`, `month_end` and `year_end`; refused in `ias`) and `bank_evidence_searched` (optional): see the bank reconciliation above. An `ias` self-review refuses both.
+- `bank_accounts` (required for `bas`, `month_end` and `year_end`) and `bank_evidence_searched` (optional): see the bank reconciliation above. An `ias` self-review refuses both.
 
 Every regular file at the top of the pack directory must be cited by a profile slot, a tie-out `SourceFile`, an item's `requires_artefact`, a schedule or the review note; any other file is `UNREFERENCED_EVIDENCE`. A schedule named twice is checked once, and a symlink to a file is inspected as the file. Subdirectories, such as document bundles, are not inspected, and `requires_artefact` names a top-level file. A `.pdf` without a `%PDF-` header or a `%%EOF` trailer, or a `.xlsx` without a workbook and at least one worksheet, is `DAMAGED_ARTEFACT`. These findings are `NOT_READY` and carry evidence entries (`file`, `sha256`, `locator`) in the pack JSON, an `Evidence` column in the summary (file, locator and digest) and an `evidence_file` column in `findings.csv`, and `view` refuses a pack whose 3 files disagree on them. Each `file` is relative to the reviewed pack directory. Names with spaces, parentheses and brackets, such as `Bank statement (June).pdf`, are accepted. The gate, `requires_artefact`, `view`, `queue` and `compare` share one rule: they refuse a backslash, `<` or `>`, a control or formatting character, leading or trailing whitespace (`requires_artefact` is trimmed first), an absolute path, a URI scheme or drive prefix (any colon in a top-level name), and an empty, `.` or `..` segment. An unreferenced, `.pdf` or `.xlsx` pack file whose name breaks that rule stops the review with an error naming it.
 
