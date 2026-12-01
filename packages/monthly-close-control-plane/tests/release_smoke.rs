@@ -42,8 +42,8 @@ fn every_command_runs_from_an_empty_directory() {
     let binary = env!("CARGO_BIN_EXE_close-control");
     let version = Command::new(binary).arg("--version").output().unwrap();
     assert_eq!(
-        String::from_utf8(version.stdout).unwrap(),
-        "close-control 1.2.0\n"
+        String::from_utf8(version.stdout).unwrap().trim_end(),
+        "close-control 1.2.0"
     );
 
     for (command, output) in [("review", "pack"), ("workbench", "workbench")] {
