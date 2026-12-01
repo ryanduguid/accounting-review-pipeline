@@ -206,3 +206,9 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      rust-toolchain:
+        # One PR for every directory, not one per directory.
+        group-by: dependency-name
+        patterns:
+          - "*"
