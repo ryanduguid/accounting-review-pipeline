@@ -890,6 +890,45 @@ mod tests {
     }
 
     #[test]
+    fn cli_parses_explicit_tolerance_and_rejects_args_after_double_dash() {
+        let tmp = TempDir::new();
+        let ready = tmp.join("ready");
+        let (code, stdout, stderr) = crate::stdio::capture(|| {
+            main(vec![
+                "gate".into(),
+                "--profile=bas".into(),
+                "--pack".into(),
+                test_support::examples().join("bas-ready").into_os_string(),
+                "--output".into(),
+                ready.into_os_string(),
+                "--tieout-tolerance=.010".into(),
+            ])
+        });
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(stdout.contains("review-ready: READY;"), "{stdout}");
+
+        let rejected = tmp.join("rejected");
+        let (code, _, stderr) = crate::stdio::capture(|| {
+            main(vec![
+                "gate".into(),
+                "--profile=bas".into(),
+                "--pack".into(),
+                test_support::examples().join("bas-ready").into_os_string(),
+                "--output".into(),
+                rejected.into_os_string(),
+                "--".into(),
+                "extra".into(),
+            ])
+        });
+        assert_eq!(code, 1);
+        assert!(
+            stderr.contains("unrecognized arguments: -- extra"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
     fn source_checks_refuse_unusable_output_and_unlistable_inputs() {
         let temp = TempDir::new();
         let error =
