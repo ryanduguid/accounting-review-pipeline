@@ -16,6 +16,8 @@ pub mod drivers;
 pub mod duplicates;
 pub mod engine;
 pub mod equity;
+#[cfg(test)]
+mod faults;
 pub mod fixed_assets;
 #[cfg(feature = "tools")]
 #[doc(hidden)]

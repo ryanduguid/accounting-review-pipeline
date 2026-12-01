@@ -54,8 +54,10 @@ fn value(request: &Value) -> Result<Value> {
             document(request["kind"].as_str().unwrap(), &request["value"])?;
             Ok(Value::Null)
         }
-        "csv" => serde_json::to_value(ledger::rows(request["text"].as_str().unwrap().as_bytes())?)
-            .map_err(|error| error.to_string()),
+        "csv" => Ok(
+            serde_json::to_value(ledger::rows(request["text"].as_str().unwrap().as_bytes())?)
+                .expect("rows of string maps always serialise"),
+        ),
         "ledger" => ledger_case(request),
         "zip" => {
             let members: archive::Members = request["members"]

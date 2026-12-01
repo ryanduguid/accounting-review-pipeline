@@ -879,6 +879,38 @@ mod tests {
     }
 
     #[test]
+    fn malformed_or_unreadable_sources_are_refused() {
+        let error = reconcile_with(&config(), &mut |path, _| {
+            // One heading longer than the CSV field limit of 131,072 characters.
+            Ok(SourceSnapshot::new(path, "T".repeat(131_073).into_bytes()))
+        })
+        .unwrap_err();
+        assert!(
+            error.starts_with("transactions.csv: Transactions is not valid CSV: "),
+            "{error}"
+        );
+        for (opening_items, decisions, label) in [
+            (Some("opening.json".into()), None, "Opening items"),
+            (None, Some("decisions.csv".into()), "Decisions"),
+        ] {
+            let config = ReconcileConfig {
+                opening_items,
+                decisions,
+                ..config()
+            };
+            let error = reconcile_with(&config, &mut |path, _| {
+                if path == Path::new("transactions.csv") {
+                    Ok(SourceSnapshot::new(path, TRANSACTIONS.as_bytes().to_vec()))
+                } else {
+                    Err(format!("{label} is unreadable."))
+                }
+            })
+            .unwrap_err();
+            assert_eq!(error, format!("{label} is unreadable."));
+        }
+    }
+
+    #[test]
     fn suggestions_leave_items_outstanding_until_an_explicit_accepted_allocation() {
         let mut config = config();
         let mut capture = |path: &Path, _: &str| {
