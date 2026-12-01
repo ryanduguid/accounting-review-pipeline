@@ -197,7 +197,7 @@ fn bank_pack(tmp: &TempDir, example: &str, extra: &str) -> std::path::PathBuf {
     let dir = copy_pack(tmp, example, &format!("{example}-bank"));
     fs::write(dir.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
     fs::write(dir.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
-    year_end_review_without_bank_accounts(&dir);
+    review_without_bank_accounts(&dir);
     let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace(
@@ -539,7 +539,7 @@ fn an_unlistable_pack_directory_stops_the_review() {
     );
 }
 
-fn year_end_review_without_bank_accounts(dir: &std::path::Path) {
+fn review_without_bank_accounts(dir: &std::path::Path) {
     let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace("\"bank_accounts\": [\"100\"],", "");
@@ -573,7 +573,7 @@ fn a_year_end_pack_holding_a_bank_account_is_not_ready_without_its_reconciliatio
     assert!(not_run.iter().any(|c| c.slot == "bank_rec"));
 
     // The example as first shipped: no reconciliation and no declared account.
-    year_end_review_without_bank_accounts(&dir);
+    review_without_bank_accounts(&dir);
     let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "BLOCKED");
     assert!(undeclared(&pack));
@@ -651,7 +651,7 @@ fn month_end_and_bas_require_declared_bank_accounts() {
             if remove_rec {
                 fs::remove_file(dir.join("bank_rec.csv")).unwrap();
             }
-            year_end_review_without_bank_accounts(&dir);
+            review_without_bank_accounts(&dir);
             let pack = engine::review_pack(profile, &dir, None, tolerance(), &[]).unwrap();
             assert_eq!(pack.status, "NOT_READY", "{profile}/{remove_rec}");
             assert!(undeclared(&pack), "{profile}/{remove_rec}");
@@ -717,7 +717,7 @@ fn an_undeclared_unreconciled_bank_account_blocks_year_end() {
         .replace("0.00,180000.00\n", "0.00,185000.00\n")
         + "2026-06-30,Varrock Ventures Pty Ltd,Assets,101,Savings Bank,1010,0.00,0.00,5000.00,0.00\n";
     fs::write(dir.join("trial_balance.csv"), tb).unwrap();
-    year_end_review_without_bank_accounts(&dir);
+    review_without_bank_accounts(&dir);
     let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "BLOCKED", "{:?}", pack.findings);
     assert!(undeclared(&pack));

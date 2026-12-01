@@ -6,7 +6,7 @@ commit `8061079d0b4206d064c54751aa047af8588fa265`. Inputs are fabricated.
 | Original behaviour | Native coverage |
 | --- | --- |
 | Loader grammar, dates, identifiers and JSON | `tools/differential.rs`: money, dates, CSV and self-review corpora; `src/contract_tests.rs`: acknowledgement validation |
-| Profile controls, precision, status and review separation | `src/engine.rs` tests; profile/tolerance and acknowledgement differential cases |
+| Profile controls, precision, status and review separation | `src/engine.rs`, `src/engine/controls/tests.rs`, `src/cli.rs`, `tests/native_cli.rs` and `tests/queue.rs` tests; CLI help/refusal and acknowledgement-validation differential cases |
 | Pack rendering and checkout protection | Three-file byte comparisons; checkout marker, environment, alias and refusal-before-read process tests |
 | Publication failures, recovery and concurrency | `src/publication.rs` fault matrix and cleanup/startup tests; real contention, process death and Unix SIGTERM tests |
 | Viewer schemas, witnesses and file admission | Saved-pack mutation corpus; finding/member/encoding tests; real symlink, hardlink, directory and Unix FIFO refusals |

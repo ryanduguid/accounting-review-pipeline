@@ -73,8 +73,10 @@ behaviour, not as a benchmark.
 
 ## Product and fixture version
 
-Product release `1.0.0`. The results come from the source after release 0.3.0
-and first ship in 1.0.0; fixture version `1`.
+Baseline change: `1.0.0` (when `month_end` began requiring `bank_rec.csv` rather
+than treating it as optional as in `0.3.0`), updated in the unreleased source
+after `1.1.0` to include `BANK_REC_UNVERIFIED` alongside the missing or empty
+bank-reconciliation artefact finding; fixture version `1`.
 
 Published 0.3.0 gives different results, checked on 2 November 2026 UTC (3 November AEST) with
 `uvx --from review-ready-gate==0.3.0`. It reports the `no_bank_reconciliation`

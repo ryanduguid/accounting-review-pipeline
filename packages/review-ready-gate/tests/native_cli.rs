@@ -2916,3 +2916,48 @@ fn probe_request_errors_precede_a_fatal_protocol_error() {
     assert!(responses[3].at("ok").is_str("1.00"));
     assert!(fs::read_dir(&tmp.0).unwrap().next().is_none());
 }
+
+#[test]
+fn month_end_with_cleared_prior_finding_runs_every_control_and_does_not_repeat() {
+    let tmp = TempDir::new();
+    let input = pack_copy(&tmp, "month-end-ready");
+    fs::write(
+        input.join("prior_findings.csv"),
+        "FindingCode,Slot,Status\nBANK_REC_BREAK,bank_rec,CLEARED\n",
+    )
+    .unwrap();
+    let output = tmp.join("complete");
+    let result = fixture_command("month_end", &input, &output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    assert!(result.stderr.is_empty());
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(!stdout.contains("control(s) did not run:"), "{stdout}");
+    let pack = review_ready_gate::viewer::verify_pack(&output).unwrap();
+    assert!(pack.document.at("overall_status").is_str("READY"));
+    assert!(json_array(pack.document.at("controls_not_run")).is_empty());
+    let summary = fs::read_to_string(output.join("readiness-summary.md")).unwrap();
+    assert!(
+        summary.contains("Every control this engagement profile configures ran."),
+        "{summary}"
+    );
+
+    let bank_rec = fs::read_to_string(input.join("bank_rec.csv")).unwrap();
+    fs::write(
+        input.join("bank_rec.csv"),
+        bank_rec.replacen("100,120000.00,", "100,119000.00,", 1),
+    )
+    .unwrap();
+    let broken = tmp.join("broken");
+    let result = fixture_command("month_end", &input, &broken)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let verified = review_ready_gate::viewer::verify_pack(&broken).unwrap();
+    let findings = json_array(verified.document.at("findings"));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].at("code").is_str("BANK_REC_BREAK"));
+    assert!(findings[0].at("repeat").is_str("false"));
+    assert!(!pack_json(&broken).contains("OPEN on the prior pack"));
+}

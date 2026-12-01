@@ -892,15 +892,15 @@ mod tests {
     #[test]
     fn cli_parses_explicit_tolerance_and_rejects_args_after_double_dash() {
         let tmp = TempDir::new();
-        let ready = tmp.join("ready");
+        let pack = test_support::examples().join("bas-ready").into_os_string();
         let (code, stdout, stderr) = crate::stdio::capture(|| {
             main(vec![
                 "gate".into(),
                 "--profile=bas".into(),
                 "--pack".into(),
-                test_support::examples().join("bas-ready").into_os_string(),
+                pack.clone(),
                 "--output".into(),
-                ready.into_os_string(),
+                tmp.join("ready").into_os_string(),
                 "--tieout-tolerance=.010".into(),
             ])
         });
@@ -908,24 +908,44 @@ mod tests {
         assert!(stderr.is_empty(), "{stderr}");
         assert!(stdout.contains("review-ready: READY;"), "{stdout}");
 
-        let rejected = tmp.join("rejected");
-        let (code, _, stderr) = crate::stdio::capture(|| {
+        for (i, tail) in [&["--"][..], &["--", "extra"][..]].into_iter().enumerate() {
+            let out = tmp.join(format!("rejected-{i}")).into_os_string();
+            let mut args: Vec<OsString> = ["gate", "--profile=bas"]
+                .into_iter()
+                .map(Into::into)
+                .collect();
+            args.extend(["--pack".into(), pack.clone(), "--output".into(), out]);
+            args.extend(tail.iter().map(Into::into));
+            let (code, _, stderr) = crate::stdio::capture(|| main(args));
+            assert_eq!(code, 1);
+            assert!(
+                stderr.contains(&format!("unrecognized arguments: {}", tail.join(" "))),
+                "{stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_accepts_leading_double_dash_abbreviations_and_repeated_profile() {
+        let tmp = TempDir::new();
+        let (code, stdout, stderr) = crate::stdio::capture(|| {
             main(vec![
-                "gate".into(),
-                "--profile=bas".into(),
-                "--pack".into(),
-                test_support::examples().join("bas-ready").into_os_string(),
-                "--output".into(),
-                rejected.into_os_string(),
                 "--".into(),
-                "extra".into(),
+                "gate".into(),
+                "--pro".into(),
+                "ias".into(),
+                "--pac".into(),
+                test_support::examples().join("bas-ready").into_os_string(),
+                "--out".into(),
+                tmp.join("abbrev").into_os_string(),
+                "--profile".into(),
+                "bas".into(),
+                "--tieout-tolerance=0.1234567890123456789".into(),
             ])
         });
-        assert_eq!(code, 1);
-        assert!(
-            stderr.contains("unrecognized arguments: -- extra"),
-            "{stderr}"
-        );
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(stdout.contains("review-ready: READY;"), "{stdout}");
     }
 
     #[test]
