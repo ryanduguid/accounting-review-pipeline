@@ -229,6 +229,10 @@ pub fn drivers_with(
                 // Native 1.0 refuses non-finite values in hand-edited packs.
                 return Err("The variance difference must be a finite decimal.".into());
             }
+            if movement.exceeds_context() {
+                // Refuse before the subtraction, whose rounding asserts the exponent range.
+                return Err("The variance difference is outside the decimal range.".into());
+            }
             let total = window
                 .iter()
                 .fold(Decimal::zero(), |sum, row| sum.add(&row.amount).value);
@@ -361,8 +365,7 @@ pub fn write_drivers(result: &Json, output: &Path) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_variance_difference_that_is_not_a_decimal_is_refused() {
+    fn drivers_for(difference: &str) -> Result<Json> {
         let pack = VerifiedPack {
             document: Json::object([
                 (
@@ -381,7 +384,7 @@ mod tests {
                         ("account_id", Json::str("A")),
                         ("account_code", Json::str("001")),
                         ("account_name", Json::str("Synthetic account")),
-                        ("difference", Json::str("twenty")),
+                        ("difference", Json::str(difference)),
                     ])]),
                 ),
             ]),
@@ -391,15 +394,35 @@ mod tests {
             artefact_sha256: BTreeMap::new(),
         };
         let csv = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit\nSynthetic,A,AUD,X,2026-09-02,,,10,0\n";
-        let error = drivers_with(
+        drivers_with(
             &pack,
             Path::new("transactions.csv"),
             "AUD",
             &5.into(),
             &mut |path, _| Ok(SourceSnapshot::new(path, csv.as_bytes().to_vec())),
         )
-        .unwrap_err();
-        assert_eq!(error, "[<class 'decimal.ConversionSyntax'>]");
+    }
+
+    #[test]
+    fn a_variance_difference_that_is_not_a_decimal_is_refused() {
+        assert_eq!(
+            drivers_for("twenty").unwrap_err(),
+            "[<class 'decimal.ConversionSyntax'>]"
+        );
+    }
+
+    #[test]
+    fn a_variance_difference_outside_the_decimal_range_is_refused() {
+        // The subtraction would assert on these; the largest accepted exponent is below EMAX.
+        for difference in ["1E+2000000000", "-1E+999999", "1E+999999999999999999"] {
+            assert_eq!(
+                drivers_for(difference).unwrap_err(),
+                "The variance difference is outside the decimal range.",
+                "{difference}"
+            );
+        }
+        assert!(drivers_for("1E+999998").is_ok());
+        assert!(drivers_for("1E-2000000000").is_ok());
     }
 
     #[test]

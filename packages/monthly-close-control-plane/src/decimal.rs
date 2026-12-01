@@ -191,6 +191,13 @@ impl Decimal {
         self.exp + self.digits.len() as i128 - 1
     }
 
+    /// Whether arithmetic could overflow the context: a finite value needs one
+    /// exponent of headroom below EMAX so that adding a bounded amount, which may
+    /// carry into the next digit, still rounds within it.
+    pub fn exceeds_context(&self) -> bool {
+        self.adjusted() >= EMAX
+    }
+
     fn negate(&self) -> Decimal {
         Decimal {
             negative: !self.negative,
