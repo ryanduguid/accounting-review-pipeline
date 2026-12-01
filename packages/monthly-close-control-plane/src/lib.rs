@@ -56,12 +56,44 @@ pub mod viewer;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
+}
+
+pub(crate) struct HashingReader<R> {
+    reader: R,
+    hasher: sha2::Sha256,
+}
+
+impl<R: std::io::Read> HashingReader<R> {
+    pub fn new(reader: R) -> Self {
+        use sha2::Digest;
+        Self {
+            reader,
+            hasher: sha2::Sha256::new(),
+        }
+    }
+
+    pub fn finish(self) -> String {
+        use sha2::Digest;
+        hex(&self.hasher.finalize())
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.reader.read(buf)?;
+        if n > 0 {
+            use sha2::Digest;
+            self.hasher.update(&buf[..n]);
+        }
+        Ok(n)
+    }
 }
 
 #[cfg(any(test, feature = "probe"))]

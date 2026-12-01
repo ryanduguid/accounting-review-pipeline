@@ -236,12 +236,30 @@ const MAX_INT_DIGITS: usize = 4300;
 // shortcut: recursive decoding stops at 1,000 containers; deeper inputs need an iterative decoder.
 const MAX_DEPTH: usize = 1_000;
 
-type Step<'a> = fn(&mut Parser<'a>, usize) -> Result<(Json, usize), LoadError>;
+#[derive(Debug)]
+pub enum StreamError {
+    Io(std::io::Error),
+    Utf8,
+}
 
-struct Parser<'a> {
-    text: &'a [u32],
+struct ReaderState<R> {
+    reader: R,
+    carry: [u8; 4],
+    carry_len: usize,
+}
+
+pub struct Stream<R> {
+    reader: Option<ReaderState<R>>,
+    buf: Vec<u32>,
+    cursor: usize,
+    base: usize,
+    line: usize,
+    line_start: usize,
+    eof: bool,
+    utf8_error: bool,
+    io_error: Option<std::io::Error>,
     depth: usize,
-    diagnostic: std::cell::Cell<Option<(&'static str, usize)>>,
+    diagnostic: Option<(&'static str, usize, usize, usize)>,
 }
 
 /// A backslash escape other than `\u`.
@@ -263,6 +281,10 @@ fn is_ws(cp: u32) -> bool {
     matches!(cp, 0x20 | 0x09 | 0x0A | 0x0D)
 }
 
+fn is_digit(cp: u32) -> bool {
+    (0x30..=0x39).contains(&cp)
+}
+
 /// `json.loads(text, object_pairs_hook=<refuse duplicates>)`.
 pub fn loads(text: &str) -> Result<Json, LoadError> {
     loads_detailed(text).map_err(|(error, _)| error)
@@ -270,104 +292,295 @@ pub fn loads(text: &str) -> Result<Json, LoadError> {
 
 /// Keep Python's line/column diagnostics where a command exposes JSONDecodeError.
 pub fn loads_detailed(text: &str) -> Result<Json, (LoadError, Option<String>)> {
-    let cps: Vec<u32> = text.chars().map(|ch| ch as u32).collect();
-    let mut parser = Parser {
-        text: &cps,
+    let mut stream: Stream<std::io::Empty> = Stream {
+        reader: None,
+        buf: text.chars().map(u32::from).collect(),
+        cursor: 0,
+        base: 0,
+        line: 1,
+        line_start: 0,
+        eof: true,
+        utf8_error: false,
+        io_error: None,
         depth: 0,
-        diagnostic: std::cell::Cell::new(None),
+        diagnostic: None,
     };
-    let result = (|| {
-        if cps.first() == Some(&0xFEFF) {
-            return Err(parser.invalid("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0));
-        }
-        let start = parser.skip_ws(0);
-        let (value, end) = parser.value(start)?;
-        let end = parser.skip_ws(end);
-        if end != cps.len() {
-            return Err(parser.invalid("Extra data", end));
-        }
-        Ok(value)
-    })();
-    result.map_err(|error| {
-        let diagnostic = parser.diagnostic.get().map(|(message, pos)| {
-            let line = cps[..pos].iter().filter(|&&c| c == 10).count() + 1;
-            let column = pos
-                - cps[..pos]
-                    .iter()
-                    .rposition(|&c| c == 10)
-                    .map_or(0, |p| p + 1)
-                + 1;
-            format!("{message}: line {line} column {column} (char {pos})")
-        });
-        (error, diagnostic)
-    })
+    stream.parse_document()
 }
 
-impl<'a> Parser<'a> {
-    fn invalid(&self, message: &'static str, position: usize) -> LoadError {
-        self.diagnostic.set(Some((message, position)));
+pub fn from_reader<R: std::io::Read>(reader: R) -> Stream<R> {
+    Stream {
+        reader: Some(ReaderState {
+            reader,
+            carry: [0; 4],
+            carry_len: 0,
+        }),
+        buf: Vec::new(),
+        cursor: 0,
+        base: 0,
+        line: 1,
+        line_start: 0,
+        eof: false,
+        utf8_error: false,
+        io_error: None,
+        depth: 0,
+        diagnostic: None,
+    }
+}
+
+impl<R: std::io::Read> Stream<R> {
+    pub fn take_stream_error(&mut self) -> Option<StreamError> {
+        if let Some(error) = self.io_error.take() {
+            return Some(StreamError::Io(error));
+        }
+        if self.utf8_error {
+            return Some(StreamError::Utf8);
+        }
+        None
+    }
+
+    pub fn parse_document(&mut self) -> Result<Json, (LoadError, Option<String>)> {
+        let result = (|| {
+            if self.peek(0) == Some(0xFEFF) {
+                return Err(self.invalid("Unexpected UTF-8 BOM (decode using utf-8-sig)"));
+            }
+            self.skip_ws();
+            let value = self.value()?;
+            self.skip_ws();
+            if self.peek(0).is_some() {
+                return Err(self.invalid("Extra data"));
+            }
+            Ok(value)
+        })();
+        result.map_err(|error| (error, self.format_diagnostic()))
+    }
+
+    pub fn parse_object_with_array(
+        &mut self,
+        array_key: &str,
+        mut on_element: impl FnMut(&mut Self, usize) -> Result<(), LoadError>,
+    ) -> Result<(Json, bool), (LoadError, Option<String>)> {
+        let result = (|| {
+            if self.peek(0) == Some(0xFEFF) {
+                return Err(self.invalid("Unexpected UTF-8 BOM (decode using utf-8-sig)"));
+            }
+            self.skip_ws();
+            let value = if self.peek(0) == Some(b'{' as u32) {
+                self.depth += 1;
+                let mut index = 0;
+                let res = self.object_with_hook(Some(array_key), &mut |stream| {
+                    let r = on_element(stream, index);
+                    index += 1;
+                    r
+                });
+                self.depth -= 1;
+                res?
+            } else {
+                (self.value()?, false)
+            };
+            self.skip_ws();
+            if self.peek(0).is_some() {
+                return Err(self.invalid("Extra data"));
+            }
+            Ok(value)
+        })();
+        result.map_err(|error| (error, self.format_diagnostic()))
+    }
+
+    fn format_diagnostic(&self) -> Option<String> {
+        self.diagnostic.map(|(message, line, column, pos)| {
+            format!("{message}: line {line} column {column} (char {pos})")
+        })
+    }
+
+    fn fill(&mut self) {
+        let state = self.reader.as_mut().expect("reader while not at EOF");
+        let mut chunk = [0u8; 16384];
+        chunk[..state.carry_len].copy_from_slice(&state.carry[..state.carry_len]);
+        let read = match state.reader.read(&mut chunk[state.carry_len..]) {
+            Ok(n) => n,
+            Err(error) => {
+                self.io_error = Some(error);
+                self.eof = true;
+                return;
+            }
+        };
+        let total = state.carry_len + read;
+        if read == 0 {
+            if state.carry_len > 0 {
+                self.utf8_error = true;
+            }
+            self.eof = true;
+            return;
+        }
+        match std::str::from_utf8(&chunk[..total]) {
+            Ok(valid) => {
+                state.carry_len = 0;
+                self.buf.extend(valid.chars().map(u32::from));
+            }
+            Err(error) => {
+                let valid = std::str::from_utf8(&chunk[..error.valid_up_to()]).unwrap();
+                self.buf.extend(valid.chars().map(u32::from));
+                if error.error_len().is_some() {
+                    self.utf8_error = true;
+                    self.eof = true;
+                    return;
+                }
+                let rem = total - error.valid_up_to();
+                state.carry[..rem].copy_from_slice(&chunk[error.valid_up_to()..total]);
+                state.carry_len = rem;
+            }
+        }
+    }
+
+    fn ensure(&mut self, offset: usize) {
+        if self.cursor + offset < self.buf.len() || self.eof {
+            return;
+        }
+        if self.cursor >= 8192 {
+            self.buf.drain(..self.cursor);
+            self.base += self.cursor;
+            self.cursor = 0;
+        }
+        while self.cursor + offset >= self.buf.len() && !self.eof {
+            self.fill();
+        }
+    }
+
+    pub fn peek(&mut self, offset: usize) -> Option<u32> {
+        self.ensure(offset);
+        self.buf.get(self.cursor + offset).copied()
+    }
+
+    pub fn advance(&mut self, count: usize) {
+        for _ in 0..count {
+            self.ensure(0);
+            if self.buf[self.cursor] == 10 {
+                self.line += 1;
+                self.line_start = self.base + self.cursor + 1;
+            }
+            self.cursor += 1;
+        }
+    }
+
+    fn loc(&self) -> (usize, usize, usize) {
+        let pos = self.base + self.cursor;
+        (self.line, pos - self.line_start + 1, pos)
+    }
+
+    fn invalid(&mut self, message: &'static str) -> LoadError {
+        self.invalid_at(message, self.loc())
+    }
+
+    fn invalid_at(&mut self, message: &'static str, loc: (usize, usize, usize)) -> LoadError {
+        self.diagnostic = Some((message, loc.0, loc.1, loc.2));
         LoadError::Invalid
     }
-    fn at(&self, idx: usize) -> Option<u32> {
-        self.text.get(idx).copied()
-    }
 
-    fn skip_ws(&self, mut idx: usize) -> usize {
-        while self.at(idx).is_some_and(is_ws) {
-            idx += 1;
+    pub fn skip_ws(&mut self) {
+        while self.peek(0).is_some_and(is_ws) {
+            self.advance(1);
         }
-        idx
     }
 
-    fn literal(&self, idx: usize, word: &str) -> bool {
+    fn literal(&mut self, word: &str) -> bool {
         word.chars()
             .enumerate()
-            .all(|(i, ch)| self.at(idx + i) == Some(ch as u32))
+            .all(|(i, ch)| self.peek(i) == Some(ch as u32))
     }
 
-    fn value(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
-        let c = self
-            .at(idx)
-            .ok_or_else(|| self.invalid("Expecting value", idx))?;
+    pub fn value(&mut self) -> Result<Json, LoadError> {
+        let Some(c) = self.peek(0) else {
+            return Err(self.invalid("Expecting value"));
+        };
         match char::from_u32(c) {
-            Some('"') => self.string(idx + 1).map(|(s, end)| (Json::Str(s), end)),
-            Some('{') => self.nested(idx, Self::object),
-            Some('[') => self.nested(idx, Self::array),
-            Some('n') if self.literal(idx, "null") => Ok((Json::Null, idx + 4)),
-            Some('t') if self.literal(idx, "true") => Ok((Json::Bool(true), idx + 4)),
-            Some('f') if self.literal(idx, "false") => Ok((Json::Bool(false), idx + 5)),
-            Some('N') if self.literal(idx, "NaN") => Ok((Json::Float(f64::NAN), idx + 3)),
-            Some('I') if self.literal(idx, "Infinity") => Ok((Json::Float(f64::INFINITY), idx + 8)),
-            Some('-') if self.literal(idx, "-Infinity") => {
-                Ok((Json::Float(f64::NEG_INFINITY), idx + 9))
+            Some('"') => self.string().map(Json::Str),
+            Some('{') => self.nested(Self::object),
+            Some('[') => self.nested(Self::array),
+            Some('n') if self.literal("null") => {
+                self.advance(4);
+                Ok(Json::Null)
             }
-            _ => self.number(idx),
+            Some('t') if self.literal("true") => {
+                self.advance(4);
+                Ok(Json::Bool(true))
+            }
+            Some('f') if self.literal("false") => {
+                self.advance(5);
+                Ok(Json::Bool(false))
+            }
+            Some('N') if self.literal("NaN") => {
+                self.advance(3);
+                Ok(Json::Float(f64::NAN))
+            }
+            Some('I') if self.literal("Infinity") => {
+                self.advance(8);
+                Ok(Json::Float(f64::INFINITY))
+            }
+            Some('-') if self.literal("-Infinity") => {
+                self.advance(9);
+                Ok(Json::Float(f64::NEG_INFINITY))
+            }
+            _ => self.number(),
         }
     }
 
-    fn nested(&mut self, idx: usize, parse: Step<'a>) -> Result<(Json, usize), LoadError> {
+    fn nested<T>(&mut self, parse: fn(&mut Self) -> Result<T, LoadError>) -> Result<T, LoadError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(LoadError::Crash(
                 "maximum recursion depth exceeded while decoding a JSON document".into(),
             ));
         }
-        let result = parse(self, idx + 1);
+        let result = parse(self);
         self.depth -= 1;
         result
     }
 
-    fn number(&self, start: usize) -> Result<(Json, usize), LoadError> {
-        let (idx, is_float) = self.scan_number(start)?;
-        let numstr: String = self.text[start..idx]
-            .iter()
-            .map(|&c| char::from_u32(c).unwrap())
-            .collect();
+    fn push_digits(&mut self, out: &mut String) {
+        while let Some(d) = self.peek(0).filter(|&d| is_digit(d)) {
+            out.push(char::from_u32(d).unwrap());
+            self.advance(1);
+        }
+    }
+
+    fn number(&mut self) -> Result<Json, LoadError> {
+        let mut numstr = String::new();
+        let mut is_float = false;
+        if self.peek(0) == Some(b'-' as u32) {
+            numstr.push('-');
+            self.advance(1);
+        }
+        match self.peek(0) {
+            Some(c) if (0x31..=0x39).contains(&c) => self.push_digits(&mut numstr),
+            Some(0x30) => {
+                numstr.push('0');
+                self.advance(1);
+            }
+            _ => return Err(self.invalid("Expecting value")),
+        }
+        if self.peek(0) == Some(b'.' as u32) && self.peek(1).is_some_and(is_digit) {
+            is_float = true;
+            numstr.push('.');
+            self.advance(1);
+            self.push_digits(&mut numstr);
+        }
+        let has_exp = matches!(self.peek(0), Some(0x65 | 0x45))
+            && (self.peek(1).is_some_and(is_digit)
+                || (matches!(self.peek(1), Some(0x2B | 0x2D))
+                    && self.peek(2).is_some_and(is_digit)));
+        if has_exp {
+            is_float = true;
+            numstr.push(char::from_u32(self.peek(0).unwrap()).unwrap());
+            self.advance(1);
+            if matches!(self.peek(0), Some(0x2B | 0x2D)) {
+                numstr.push(char::from_u32(self.peek(0).unwrap()).unwrap());
+                self.advance(1);
+            }
+            self.push_digits(&mut numstr);
+        }
         if is_float {
-            return Ok((
-                Json::Float(numstr.parse().expect("JSON float grammar")),
-                idx,
-            ));
+            return Ok(Json::Float(numstr.parse().expect("JSON float grammar")));
         }
         let digits = numstr.trim_start_matches('-').len();
         if digits > MAX_INT_DIGITS {
@@ -375,121 +588,81 @@ impl<'a> Parser<'a> {
                 "Exceeds the limit ({MAX_INT_DIGITS} digits) for integer string conversion: value has {digits} digits"
             )));
         }
-        Ok((
-            Json::Int(numstr.parse().expect("JSON integer grammar")),
-            idx,
-        ))
+        Ok(Json::Int(numstr.parse().expect("JSON integer grammar")))
     }
 
-    /// The scanner's NUMBER_RE: where the number ends and whether it is a float.
-    fn scan_number(&self, start: usize) -> Result<(usize, bool), LoadError> {
-        let digit = |idx: usize| self.at(idx).is_some_and(|c| (0x30..=0x39).contains(&c));
-        let mut idx = start;
-        if self.at(idx) == Some('-' as u32) {
-            idx += 1;
-        }
-        match self.at(idx) {
-            Some(c) if (0x31..=0x39).contains(&c) => {
-                idx += 1;
-                while digit(idx) {
-                    idx += 1;
-                }
-            }
-            Some(0x30) => idx += 1,
-            _ => return Err(self.invalid("Expecting value", start)),
-        }
-        let mut is_float = false;
-        if self.at(idx) == Some('.' as u32) && digit(idx + 1) {
-            is_float = true;
-            idx += 2;
-            while digit(idx) {
-                idx += 1;
-            }
-        }
-        if matches!(self.at(idx), Some(0x65 | 0x45)) && idx + 1 < self.text.len() {
-            let e_start = idx;
-            idx += 1;
-            if matches!(self.at(idx), Some(0x2B | 0x2D)) && idx + 1 < self.text.len() {
-                idx += 1;
-            }
-            while digit(idx) {
-                idx += 1;
-            }
-            if digit(idx - 1) {
-                is_float = true;
-            } else {
-                idx = e_start;
-            }
-        }
-        Ok((idx, is_float))
-    }
-
-    fn string(&self, begin: usize) -> Result<(PyStr, usize), LoadError> {
+    pub fn string(&mut self) -> Result<PyStr, LoadError> {
         let mut out = Vec::new();
-        let mut idx = begin;
+        let start_loc = self.loc();
+        self.advance(1);
         loop {
-            let c = self
-                .at(idx)
-                .ok_or_else(|| self.invalid("Unterminated string starting at", begin - 1))?;
-            idx += 1;
+            let Some(c) = self.peek(0) else {
+                return Err(self.invalid_at("Unterminated string starting at", start_loc));
+            };
             match c {
-                0x22 => return Ok((PyStr(out), idx)),
+                0x22 => {
+                    self.advance(1);
+                    return Ok(PyStr(out));
+                }
                 0x5C => {}
-                c if c <= 0x1F => return Err(self.invalid("Invalid control character at", idx - 1)),
+                c if c <= 0x1F => return Err(self.invalid("Invalid control character at")),
                 c => {
                     out.push(c);
+                    self.advance(1);
                     continue;
                 }
             }
-            let escape = self
-                .at(idx)
-                .ok_or_else(|| self.invalid("Unterminated string starting at", begin - 1))?;
-            let (unit, next) = if escape == 'u' as u32 {
-                self.unicode_escape(idx)?
+            let backslash_loc = self.loc();
+            self.advance(1);
+            let Some(escape) = self.peek(0) else {
+                return Err(self.invalid_at("Unterminated string starting at", start_loc));
+            };
+            let unit = if escape == 'u' as u32 {
+                self.unicode_escape()?
             } else {
-                (
-                    simple_escape(escape).map_err(|_| self.invalid("Invalid \\escape", idx - 1))?,
-                    idx + 1,
-                )
+                let mapped = simple_escape(escape)
+                    .map_err(|_| self.invalid_at("Invalid \\escape", backslash_loc))?;
+                self.advance(1);
+                mapped
             };
             out.push(unit);
-            idx = next;
         }
     }
 
-    /// `\uXXXX` with the `u` at `idx`, joining a following low surrogate escape.
-    fn unicode_escape(&self, idx: usize) -> Result<(u32, usize), LoadError> {
-        let len = self.text.len();
-        // A complete escape may end at EOF; string() then reports the missing quote.
-        let end = idx + 5;
-        if end > len {
-            return Err(self.invalid("Invalid \\uXXXX escape", idx));
-        }
+    /// `\uXXXX` with the `u` at cursor, joining a following low surrogate escape.
+    fn unicode_escape(&mut self) -> Result<u32, LoadError> {
+        let u_loc = self.loc();
+        self.advance(1);
         let mut unit = self
-            .hex4(idx + 1)
-            .map_err(|_| self.invalid("Invalid \\uXXXX escape", idx))?;
-        let mut next = end;
+            .hex4_at(0)
+            .map_err(|_| self.invalid_at("Invalid \\uXXXX escape", u_loc))?;
+        self.advance(4);
         if (0xD800..=0xDBFF).contains(&unit)
-            && end + 6 < len
-            && self.at(end) == Some(0x5C)
-            && self.at(end + 1) == Some('u' as u32)
+            && self.peek(0) == Some(0x5C)
+            && self.peek(1) == Some('u' as u32)
+            && self.peek(6).is_some()
         {
-            let low = self
-                .hex4(end + 2)
-                .map_err(|_| self.invalid("Invalid \\uXXXX escape", end + 1))?;
-            if (0xDC00..=0xDFFF).contains(&low) {
-                unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-                next = end + 6;
+            match self.hex4_at(2) {
+                Ok(low) if (0xDC00..=0xDFFF).contains(&low) => {
+                    unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+                    self.advance(6);
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    self.advance(1);
+                    let low_u_loc = self.loc();
+                    return Err(self.invalid_at("Invalid \\uXXXX escape", low_u_loc));
+                }
             }
         }
-        Ok((unit, next))
+        Ok(unit)
     }
 
-    fn hex4(&self, idx: usize) -> Result<u32, LoadError> {
+    fn hex4_at(&mut self, offset: usize) -> Result<u32, LoadError> {
         let mut value = 0;
         for i in 0..4 {
             let digit = self
-                .at(idx + i)
+                .peek(offset + i)
                 .and_then(char::from_u32)
                 .and_then(|c| c.to_digit(16));
             value = value * 16 + digit.ok_or(LoadError::Invalid)?;
@@ -497,68 +670,211 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
-    fn array(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
+    fn array(&mut self) -> Result<Json, LoadError> {
         let mut items = Vec::new();
-        let mut idx = self.skip_ws(idx);
-        if self.at(idx) == Some(']' as u32) {
-            return Ok((Json::Array(items), idx + 1));
+        self.stream_array(|stream| {
+            items.push(stream.value()?);
+            Ok(())
+        })?;
+        Ok(Json::Array(items))
+    }
+
+    fn stream_array(
+        &mut self,
+        mut on_element: impl FnMut(&mut Self) -> Result<(), LoadError>,
+    ) -> Result<(), LoadError> {
+        self.advance(1);
+        self.skip_ws();
+        if self.peek(0) == Some(']' as u32) {
+            self.advance(1);
+            return Ok(());
         }
         loop {
-            let (item, next) = self.value(idx)?;
-            items.push(item);
-            idx = self.skip_ws(next);
-            let delimiter = idx;
-            match self.at(idx).and_then(char::from_u32) {
-                Some(']') => return Ok((Json::Array(items), idx + 1)),
-                Some(',') => idx = self.skip_ws(idx + 1),
-                _ => return Err(self.invalid("Expecting ',' delimiter", idx)),
+            on_element(self)?;
+            self.skip_ws();
+            let comma_loc = self.loc();
+            match self.peek(0).and_then(char::from_u32) {
+                Some(']') => {
+                    self.advance(1);
+                    return Ok(());
+                }
+                Some(',') => {
+                    self.advance(1);
+                    self.skip_ws();
+                }
+                _ => return Err(self.invalid("Expecting ',' delimiter")),
             }
-            if self.at(idx) == Some(']' as u32) {
-                return Err(self.invalid("Illegal trailing comma before end of array", delimiter));
+            if self.peek(0) == Some(']' as u32) {
+                return Err(
+                    self.invalid_at("Illegal trailing comma before end of array", comma_loc)
+                );
             }
         }
     }
 
-    fn object(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
+    fn object(&mut self) -> Result<Json, LoadError> {
+        let (value, _) = self.object_with_hook(None, &mut |_| unreachable!())?;
+        Ok(value)
+    }
+
+    fn object_step(&mut self) -> Result<bool, LoadError> {
+        self.skip_ws();
+        let comma_loc = self.loc();
+        match self.peek(0).and_then(char::from_u32) {
+            Some('}') => {
+                self.advance(1);
+                Ok(false)
+            }
+            Some(',') => {
+                self.advance(1);
+                self.skip_ws();
+                if self.peek(0) == Some('}' as u32) {
+                    return Err(
+                        self.invalid_at("Illegal trailing comma before end of object", comma_loc)
+                    );
+                }
+                Ok(true)
+            }
+            _ => Err(self.invalid("Expecting ',' delimiter")),
+        }
+    }
+
+    fn read_member_key(&mut self) -> Result<PyStr, LoadError> {
+        if self.peek(0) != Some('"' as u32) {
+            return Err(self.invalid("Expecting property name enclosed in double quotes"));
+        }
+        let key = self.string()?;
+        self.skip_ws();
+        if self.peek(0) != Some(':' as u32) {
+            return Err(self.invalid("Expecting ':' delimiter"));
+        }
+        self.advance(1);
+        self.skip_ws();
+        Ok(key)
+    }
+
+    fn object_with_hook(
+        &mut self,
+        array_key: Option<&str>,
+        on_element: &mut impl FnMut(&mut Self) -> Result<(), LoadError>,
+    ) -> Result<(Json, bool), LoadError> {
         let mut pairs: Vec<(PyStr, Json)> = Vec::new();
-        let mut idx = self.skip_ws(idx);
-        if self.at(idx) != Some('}' as u32) {
+        let mut streamed_array = false;
+        self.advance(1);
+        self.skip_ws();
+        if self.peek(0) == Some('}' as u32) {
+            self.advance(1);
+        } else {
             loop {
-                if self.at(idx) != Some('"' as u32) {
-                    return Err(
-                        self.invalid("Expecting property name enclosed in double quotes", idx)
-                    );
-                }
-                let (key, next) = self.string(idx + 1)?;
-                idx = self.skip_ws(next);
-                if self.at(idx) != Some(':' as u32) {
-                    return Err(self.invalid("Expecting ':' delimiter", idx));
-                }
-                idx = self.skip_ws(idx + 1);
-                let (value, next) = self.value(idx)?;
+                let key = self.read_member_key()?;
+                let value = if array_key.is_some_and(|target| key.is(target))
+                    && self.peek(0) == Some('[' as u32)
+                {
+                    streamed_array = true;
+                    self.depth += 1;
+                    let res = self.stream_array(|s| on_element(s));
+                    self.depth -= 1;
+                    res?;
+                    Json::Null
+                } else {
+                    self.value()?
+                };
                 pairs.push((key, value));
-                idx = self.skip_ws(next);
-                let delimiter = idx;
-                match self.at(idx).and_then(char::from_u32) {
-                    Some('}') => break,
-                    Some(',') => idx = self.skip_ws(idx + 1),
-                    _ => return Err(self.invalid("Expecting ',' delimiter", idx)),
-                }
-                if self.at(idx) == Some('}' as u32) {
-                    return Err(
-                        self.invalid("Illegal trailing comma before end of object", delimiter)
-                    );
+                if !self.object_step()? {
+                    break;
                 }
             }
         }
-        // The hook runs once the object is complete, before parsing continues.
         let mut seen = std::collections::HashSet::new();
         for (key, _) in &pairs {
             if !seen.insert(key) {
                 return Err(LoadError::DuplicateKey(key.clone()));
             }
         }
-        Ok((Json::Object(pairs), idx + 1))
+        Ok((Json::Object(pairs), streamed_array))
+    }
+
+    pub fn object_strings<const N: usize>(
+        &mut self,
+        columns: [&str; N],
+    ) -> Result<Result<[String; N], Option<usize>>, LoadError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            self.depth -= 1;
+            return Err(LoadError::Crash(
+                "maximum recursion depth exceeded while decoding a JSON document".into(),
+            ));
+        }
+        let res = self.read_flat_strings(columns);
+        self.depth -= 1;
+        res
+    }
+
+    fn check_fallback_dups<const N: usize>(
+        columns: [&str; N],
+        seen_mask: u16,
+        seen_extra: Vec<PyStr>,
+    ) -> Result<(), LoadError> {
+        let mut seen = std::collections::HashSet::new();
+        for (col, slot) in columns.iter().enumerate() {
+            if (seen_mask & (1 << col)) != 0 {
+                seen.insert(PyStr::from(*slot));
+            }
+        }
+        for key in seen_extra {
+            if !seen.insert(key.clone()) {
+                return Err(LoadError::DuplicateKey(key));
+            }
+        }
+        Ok(())
+    }
+
+    fn read_flat_strings<const N: usize>(
+        &mut self,
+        columns: [&str; N],
+    ) -> Result<Result<[String; N], Option<usize>>, LoadError> {
+        let mut values: [Option<String>; N] = std::array::from_fn(|_| None);
+        let mut seen_extra: Vec<PyStr> = Vec::new();
+        let (mut seen_mask, mut surrogate_mask, mut fallback) = (0u16, 0u16, false);
+        self.advance(1);
+        self.skip_ws();
+        if self.peek(0) == Some('}' as u32) {
+            self.advance(1);
+        } else {
+            loop {
+                let key = self.read_member_key()?;
+                if !fallback
+                    && self.peek(0) == Some('"' as u32)
+                    && let Some(col) = columns.iter().position(|name| key.is(name))
+                    && (seen_mask & (1 << col)) == 0
+                {
+                    seen_mask |= 1 << col;
+                    let text = self.string()?;
+                    values[col] = Some(text.to_utf8().unwrap_or_else(|| {
+                        surrogate_mask |= 1 << col;
+                        String::new()
+                    }));
+                } else {
+                    fallback = true;
+                    let _ = self.value()?;
+                    seen_extra.push(key);
+                }
+                if !self.object_step()? {
+                    break;
+                }
+            }
+        }
+        if fallback {
+            Self::check_fallback_dups(columns, seen_mask, seen_extra)?;
+            return Ok(Err(None));
+        }
+        if seen_mask != (1u16 << N) - 1 {
+            return Ok(Err(None));
+        }
+        Ok(match (0..N).find(|&i| (surrogate_mask & (1 << i)) != 0) {
+            Some(col) => Err(Some(col)),
+            None => Ok(values.map(Option::unwrap)),
+        })
     }
 }
 
@@ -743,32 +1059,31 @@ pub fn canonical(value: &Json) -> String {
 }
 
 /// Canonical calculation evidence uses UTF-8 strings and refuses non-finite numbers.
-#[expect(
-    clippy::too_many_lines,
-    reason = "encoder with its nested writer functions"
-)]
-pub fn canonical_utf8(value: &Json) -> Result<String, &'static str> {
-    fn string(out: &mut String, text: &PyStr) -> Result<(), &'static str> {
-        out.push('"');
-        for &cp in &text.0 {
-            match cp {
-                8 => out.push_str("\\b"),
-                9 => out.push_str("\\t"),
-                10 => out.push_str("\\n"),
-                12 => out.push_str("\\f"),
-                13 => out.push_str("\\r"),
-                0..=31 => out.push_str(&format!("\\u{cp:04x}")),
-                34 => out.push_str("\\\""),
-                92 => out.push_str("\\\\"),
-                _ => out.push(char::from_u32(cp).ok_or("JSON string cannot be encoded as UTF-8")?),
-            }
+fn write_utf8_quoted(out: &mut String, text: &PyStr) -> std::result::Result<(), ()> {
+    out.push('"');
+    for &cp in &text.0 {
+        match cp {
+            8 => out.push_str("\\b"),
+            9 => out.push_str("\\t"),
+            10 => out.push_str("\\n"),
+            12 => out.push_str("\\f"),
+            13 => out.push_str("\\r"),
+            0..=31 => out.push_str(&format!("\\u{cp:04x}")),
+            34 => out.push_str("\\\""),
+            92 => out.push_str("\\\\"),
+            _ => out.push(char::from_u32(cp).ok_or(())?),
         }
-        out.push('"');
-        Ok(())
     }
+    out.push('"');
+    Ok(())
+}
+
+/// Exact compact JSON matching Python's `ensure_ascii=False`, failing on lone surrogates.
+pub fn canonical_utf8(value: &Json) -> Result<String, &'static str> {
     fn go(out: &mut String, value: &Json) -> Result<(), &'static str> {
+        let surrogate = "JSON string cannot be encoded as UTF-8";
         match value {
-            Json::Str(text) => string(out, text)?,
+            Json::Str(text) => write_utf8_quoted(out, text).map_err(|()| surrogate)?,
             Json::Float(value) if !value.is_finite() => return Err("non-finite JSON number"),
             Json::Array(items) => {
                 out.push('[');
@@ -786,7 +1101,7 @@ pub fn canonical_utf8(value: &Json) -> Result<String, &'static str> {
                     if index != 0 {
                         out.push(',');
                     }
-                    string(out, key)?;
+                    write_utf8_quoted(out, key).map_err(|()| surrogate)?;
                     out.push(':');
                     go(out, item)?;
                 }
@@ -850,9 +1165,118 @@ pub fn pretty_ordered(value: &Json) -> String {
     pretty_points(value, false, true).to_utf8().unwrap()
 }
 
+fn push_indent(out: &mut String, level: usize) {
+    match level {
+        0 => out.push('\n'),
+        1 => out.push_str("\n  "),
+        2 => out.push_str("\n    "),
+        3 => out.push_str("\n      "),
+        _ => {
+            out.push('\n');
+            for _ in 0..level * 2 {
+                out.push(' ');
+            }
+        }
+    }
+}
+
+fn pretty_capacity<'a>(values: impl Iterator<Item = &'a Json>) -> usize {
+    let items: usize = values.filter_map(|v| v.as_array().map(|a| a.len())).sum();
+    if items > 16 { items * 280 } else { 256 }
+}
+
+fn write_pretty_utf8(out: &mut String, value: &Json, level: usize) -> std::result::Result<(), ()> {
+    match value {
+        Json::Str(text) => write_utf8_quoted(out, text),
+        Json::Array(items) if items.is_empty() => {
+            out.push_str("[]");
+            Ok(())
+        }
+        Json::Object(pairs) if pairs.is_empty() => {
+            out.push_str("{}");
+            Ok(())
+        }
+        Json::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                push_indent(out, level + 1);
+                write_pretty_utf8(out, item, level + 1)?;
+            }
+            push_indent(out, level);
+            out.push(']');
+            Ok(())
+        }
+        Json::Object(pairs) => {
+            out.push('{');
+            for (i, (key, item)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                push_indent(out, level + 1);
+                write_utf8_quoted(out, key)?;
+                out.push_str(": ");
+                write_pretty_utf8(out, item, level + 1)?;
+            }
+            push_indent(out, level);
+            out.push('}');
+            Ok(())
+        }
+        scalar => {
+            write_canonical(out, scalar);
+            Ok(())
+        }
+    }
+}
+
 /// The clearing and driver exports preserve insertion order and literal Unicode.
 pub fn pretty_utf8(value: &Json) -> Result<String, String> {
-    encode_utf8(&pretty_points(value, false, false))
+    let cap = match value {
+        Json::Object(pairs) => pretty_capacity(pairs.iter().map(|(_, v)| v)),
+        _ => 256,
+    };
+    let mut out = String::with_capacity(cap);
+    match write_pretty_utf8(&mut out, value, 0) {
+        Ok(()) => Ok(out),
+        Err(()) => encode_utf8(&pretty_points(value, false, false)),
+    }
+}
+
+/// Like [`pretty_utf8`], without cloning borrowed object member values.
+pub fn pretty_utf8_object(pairs: &[(&str, &Json)]) -> Result<String, String> {
+    if pairs.is_empty() {
+        return Ok("{}".into());
+    }
+    let mut out = String::with_capacity(pretty_capacity(pairs.iter().map(|(_, v)| *v)));
+    out.push('{');
+    let ok = (|| -> std::result::Result<(), ()> {
+        for (i, (key, item)) in pairs.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            push_indent(&mut out, 1);
+            write_utf8_quoted(&mut out, &PyStr::from(*key))?;
+            out.push_str(": ");
+            write_pretty_utf8(&mut out, item, 1)?;
+        }
+        push_indent(&mut out, 0);
+        out.push('}');
+        Ok(())
+    })();
+    match ok {
+        Ok(()) => Ok(out),
+        Err(()) => {
+            let owned = Json::Object(
+                pairs
+                    .iter()
+                    .map(|(k, v)| (PyStr::from(*k), (*v).clone()))
+                    .collect(),
+            );
+            encode_utf8(&pretty_points(&owned, false, false))
+        }
+    }
 }
 
 #[expect(
@@ -1228,5 +1652,176 @@ mod tests {
         let mismatch_count = wrong.len();
         let examples = &wrong[..mismatch_count.min(10)];
         assert!(examples.is_empty(), "{mismatch_count} wrong: {examples:?}");
+    }
+
+    struct ChunkReader<'a> {
+        bytes: &'a [u8],
+        step: usize,
+        fail_after: Option<usize>,
+    }
+
+    impl std::io::Read for ChunkReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(left) = &mut self.fail_after {
+                if *left == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "synthetic read failure",
+                    ));
+                }
+                *left -= 1;
+            }
+            let n = self.bytes.len().min(self.step).min(buf.len());
+            buf[..n].copy_from_slice(&self.bytes[..n]);
+            self.bytes = &self.bytes[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn stream_decodes_chunked_utf8_long_docs_and_reports_stream_errors() {
+        let long_text = format!("é😀{}", "a".repeat(9500));
+        let doc = format!("{{\"s\": \"{long_text}\\ud800\\u0041\"}}");
+        let mut reader = from_reader(ChunkReader {
+            bytes: doc.as_bytes(),
+            step: 3,
+            fail_after: None,
+        });
+        let value = reader.parse_document().unwrap();
+        assert!(reader.take_stream_error().is_none());
+        let expected_points = format!("{long_text}\u{0041}");
+        let got = &value.at("s").as_pystr().unwrap().0;
+        assert_eq!(got.iter().filter(|&&c| c == 0xD800).count(), 1);
+        assert!(got.len() == expected_points.chars().count() + 1);
+
+        let mut bad_utf8 = from_reader(ChunkReader {
+            bytes: b"\"a\xff\"",
+            step: 2,
+            fail_after: None,
+        });
+        assert!(bad_utf8.parse_document().is_err());
+        assert!(matches!(
+            bad_utf8.take_stream_error(),
+            Some(StreamError::Utf8)
+        ));
+
+        let mut trunc_utf8 = from_reader(ChunkReader {
+            bytes: &[b'"', 0xC3],
+            step: 1,
+            fail_after: None,
+        });
+        assert!(trunc_utf8.parse_document().is_err());
+        assert!(matches!(
+            trunc_utf8.take_stream_error(),
+            Some(StreamError::Utf8)
+        ));
+
+        let mut io_fail = from_reader(ChunkReader {
+            bytes: b"{\"a\":1}",
+            step: 2,
+            fail_after: Some(1),
+        });
+        assert!(io_fail.parse_document().is_err());
+        assert!(matches!(
+            io_fail.take_stream_error(),
+            Some(StreamError::Io(_))
+        ));
+        assert_eq!(loads(r#""a\"#).unwrap_err(), LoadError::Invalid);
+        assert_eq!(loads(r#""\ud800\u123x""#).unwrap_err(), LoadError::Invalid);
+    }
+
+    #[test]
+    fn object_strings_covers_fast_and_fallback_paths() {
+        let doc = r#"{"items":[{},{"a":"1","b":"2"},{"a":"x"},{"a":"x","b":"y","c":"z"},{"a":"ok","b":"\ud800"}]}"#;
+        let mut seen = Vec::new();
+        let (meta, streamed) = from_reader(doc.as_bytes())
+            .parse_object_with_array("items", |s, _| {
+                seen.push(s.object_strings(["a", "b"])?);
+                Ok(())
+            })
+            .unwrap();
+        assert!(streamed);
+        assert!(matches!(meta.at("items"), Json::Null));
+        assert_eq!(
+            seen,
+            vec![
+                Err(None),
+                Ok(["1".into(), "2".into()]),
+                Err(None),
+                Err(None),
+                Err(Some(1)),
+            ]
+        );
+
+        for (dup_doc, key) in [
+            (
+                r#"{"items":[{"a":"1","b":"2"},{"a":"1","c":1,"a":"2"}]}"#,
+                "a",
+            ),
+            (r#"{"items":[{"c":1,"c":2}]}"#, "c"),
+        ] {
+            let err = from_reader(dup_doc.as_bytes())
+                .parse_object_with_array("items", |s, _| {
+                    let _ = s.object_strings(["a", "b"])?;
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(err.0, LoadError::DuplicateKey(PyStr::from(key)));
+        }
+    }
+
+    #[test]
+    fn parse_object_with_array_handles_non_objects_bom_trailing_and_depth() {
+        let (scalar, streamed_scalar) = from_reader(b"[1]".as_slice())
+            .parse_object_with_array("items", |_, _| Ok(()))
+            .unwrap();
+        assert!(!streamed_scalar);
+        assert!(scalar.as_array().is_some());
+        for bad in ["\u{feff}{}".as_bytes(), b"{} 1".as_slice()] {
+            assert_eq!(
+                from_reader(bad)
+                    .parse_object_with_array("items", |_, _| Ok(()))
+                    .unwrap_err()
+                    .0,
+                LoadError::Invalid
+            );
+        }
+        let mut deep = from_reader(b"{}".as_slice());
+        deep.depth = MAX_DEPTH;
+        assert!(matches!(
+            deep.object_strings(["a"]),
+            Err(LoadError::Crash(_))
+        ));
+    }
+
+    #[test]
+    fn pretty_utf8_object_matches_pretty_utf8_and_reports_surrogates() {
+        assert_eq!(pretty_utf8_object(&[]).unwrap(), "{}");
+        let empty = Json::Array(Vec::new());
+        let nested = Json::object([("k", Json::str("v")), ("n", Json::Float(f64::NAN))]);
+        let deep = loads("[[[[1]]]]").unwrap();
+        let many = Json::Array(vec![Json::Null; 20]);
+        let pairs = [
+            ("empty", &empty),
+            ("nested", &nested),
+            ("deep", &deep),
+            ("many", &many),
+        ];
+        let owned = Json::Object(
+            pairs
+                .iter()
+                .map(|(k, v)| (PyStr::from(*k), (*v).clone()))
+                .collect(),
+        );
+        assert_eq!(
+            pretty_utf8_object(&pairs).unwrap(),
+            pretty_utf8(&owned).unwrap()
+        );
+
+        let lone = loads(r#""a\ud800""#).unwrap();
+        assert_eq!(
+            pretty_utf8_object(&[("x", &lone)]).unwrap_err(),
+            pretty_utf8(&Json::object([("x", lone)])).unwrap_err()
+        );
     }
 }

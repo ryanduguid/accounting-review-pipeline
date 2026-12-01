@@ -102,6 +102,16 @@ struct Record {
 }
 
 impl Record {
+    fn new(strict: bool) -> Self {
+        Record {
+            fields: Vec::new(),
+            field: String::new(),
+            field_len: 0,
+            state: State::StartRecord,
+            strict,
+        }
+    }
+
     fn save_field(&mut self) {
         self.fields.push(std::mem::take(&mut self.field));
         self.field_len = 0;
@@ -114,6 +124,24 @@ impl Record {
         self.field.push(ch);
         self.field_len += 1;
         Ok(())
+    }
+
+    fn feed_line(&mut self, line: &str) -> Result<(), CsvError> {
+        for c in line.chars().map(Some).chain(std::iter::once(None)) {
+            self.step(c)?;
+        }
+        Ok(())
+    }
+
+    fn finish_eof(&mut self) -> Option<Result<Vec<String>, CsvError>> {
+        if self.strict && self.state == State::InQuotedField {
+            return Some(Err(CsvError::UnexpectedEnd));
+        }
+        if self.field_len != 0 || self.state == State::InQuotedField {
+            self.save_field();
+            return Some(Ok(std::mem::take(&mut self.fields)));
+        }
+        None
     }
 
     /// End the field at a line end (`None` is the end of the line's text).
@@ -213,29 +241,14 @@ impl Iterator for Reader<'_> {
     type Item = Result<Vec<String>, CsvError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut record = Record {
-            fields: Vec::new(),
-            field: String::new(),
-            field_len: 0,
-            state: State::StartRecord,
-            strict: self.strict,
-        };
+        let mut record = Record::new(self.strict);
         loop {
             let Some(line) = self.next_line() else {
-                if self.strict && record.state == State::InQuotedField {
-                    return Some(Err(CsvError::UnexpectedEnd));
-                }
-                if record.field_len != 0 || record.state == State::InQuotedField {
-                    record.save_field();
-                    return Some(Ok(record.fields));
-                }
-                return None;
+                return record.finish_eof();
             };
             self.line_num += 1;
-            for c in line.chars().map(Some).chain(std::iter::once(None)) {
-                if let Err(error) = record.step(c) {
-                    return Some(Err(error));
-                }
+            if let Err(error) = record.feed_line(line) {
+                return Some(Err(error));
             }
             if record.state == State::StartRecord {
                 return Some(Ok(record.fields));
@@ -249,6 +262,13 @@ impl Iterator for Reader<'_> {
 pub struct Row {
     pub values: Vec<Option<String>>,
     pub has_extra: bool,
+}
+
+fn map_row(row: Vec<String>, width: usize) -> Row {
+    let has_extra = row.len() > width;
+    let mut values: Vec<Option<String>> = row.into_iter().take(width).map(Some).collect();
+    values.resize(width, None);
+    Row { values, has_extra }
 }
 
 /// `csv.DictReader`: the header record, then rows with blank records skipped.
@@ -265,6 +285,118 @@ impl<'a> DictReader<'a> {
         let mut reader = Reader::new(text);
         let fieldnames = reader.next().transpose()?;
         Ok(DictReader { reader, fieldnames })
+    }
+}
+
+#[derive(Debug)]
+pub enum CsvStreamError {
+    Io(std::io::Error),
+    Utf8,
+    Csv(CsvError),
+}
+
+fn read_physical_line(
+    reader: &mut impl std::io::BufRead,
+    out: &mut Vec<u8>,
+) -> std::io::Result<bool> {
+    out.clear();
+    loop {
+        let chunk = reader.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(!out.is_empty());
+        }
+        if let Some(pos) = chunk.iter().position(|&b| matches!(b, b'\r' | b'\n')) {
+            let term = chunk[pos];
+            out.extend_from_slice(&chunk[..=pos]);
+            reader.consume(pos + 1);
+            if term == b'\r' && reader.fill_buf()?.first() == Some(&b'\n') {
+                out.push(b'\n');
+                reader.consume(1);
+            }
+            return Ok(true);
+        }
+        out.extend_from_slice(chunk);
+        let len = chunk.len();
+        reader.consume(len);
+    }
+}
+
+/// Streaming `csv.DictReader` reading one physical line at a time from `BufRead`.
+pub struct StreamDictReader<R> {
+    reader: R,
+    raw_line: Vec<u8>,
+    line_num: usize,
+    bom_checked: bool,
+    pub fieldnames: Option<Vec<String>>,
+}
+
+impl<R: std::io::BufRead> StreamDictReader<R> {
+    pub fn new(reader: R) -> Result<Self, CsvStreamError> {
+        let mut stream = Self {
+            reader,
+            raw_line: Vec::new(),
+            line_num: 0,
+            bom_checked: false,
+            fieldnames: None,
+        };
+        stream.fieldnames = stream.next_raw().transpose()?;
+        Ok(stream)
+    }
+
+    pub fn line_num(&self) -> usize {
+        self.line_num
+    }
+
+    fn next_raw(&mut self) -> Option<Result<Vec<String>, CsvStreamError>> {
+        let mut record = Record::new(false);
+        loop {
+            match read_physical_line(&mut self.reader, &mut self.raw_line) {
+                Err(error) => return Some(Err(CsvStreamError::Io(error))),
+                Ok(false) => {
+                    return record
+                        .finish_eof()
+                        .map(|res| res.map_err(CsvStreamError::Csv));
+                }
+                Ok(true) => {}
+            }
+            let Ok(text) = std::str::from_utf8(&self.raw_line) else {
+                return Some(Err(CsvStreamError::Utf8));
+            };
+            let line = if !self.bom_checked {
+                self.bom_checked = true;
+                let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
+                if stripped.is_empty() {
+                    continue;
+                }
+                stripped
+            } else {
+                text
+            };
+            self.line_num += 1;
+            if let Err(error) = record.feed_line(line) {
+                return Some(Err(CsvStreamError::Csv(error)));
+            }
+            if record.state == State::StartRecord {
+                return Some(Ok(record.fields));
+            }
+        }
+    }
+
+    pub fn next_record(&mut self) -> Option<Result<Vec<String>, CsvStreamError>> {
+        self.fieldnames.as_ref()?;
+        loop {
+            match self.next_raw()? {
+                Err(error) => return Some(Err(error)),
+                Ok(row) if row.is_empty() => continue,
+                Ok(row) => return Some(Ok(row)),
+            }
+        }
+    }
+
+    pub fn next_row(&mut self) -> Option<Result<Row, CsvStreamError>> {
+        let width = self.fieldnames.as_ref()?.len();
+        self.next_record()
+            .map(|res| res.map(|row| map_row(row, width)))
     }
 }
 
@@ -301,13 +433,7 @@ impl Iterator for DictReader<'_> {
             match self.reader.next()? {
                 Err(error) => return Some(Err(error)),
                 Ok(row) if row.is_empty() => continue,
-                Ok(row) => {
-                    let has_extra = row.len() > width;
-                    let mut values: Vec<Option<String>> =
-                        row.into_iter().take(width).map(Some).collect();
-                    values.resize(width, None);
-                    return Some(Ok(Row { values, has_extra }));
-                }
+                Ok(row) => return Some(Ok(map_row(row, width))),
             }
         }
     }
@@ -414,5 +540,59 @@ mod tests {
             Reader::new("\"ab\"c,d").next(),
             Some(Ok(vec!["abc".into(), "d".into()]))
         );
+    }
+
+    #[test]
+    fn stream_dict_reader_matches_physical_lines_and_reports_stream_errors() {
+        use std::io::{BufReader, Cursor, Read};
+        let input = "\u{feff}Name,Value\r\n\r\n\"First\r\nSecond\",1\r1\n1,2,3\n";
+        let mut reader =
+            StreamDictReader::new(BufReader::with_capacity(3, Cursor::new(input.as_bytes())))
+                .unwrap();
+        assert_eq!(reader.line_num(), 1);
+        let first = reader.next_row().unwrap().unwrap();
+        assert_eq!(
+            first.values,
+            [Some("First\r\nSecond".into()), Some("1".into())]
+        );
+        assert_eq!(reader.line_num(), 4);
+        let short = reader.next_row().unwrap().unwrap();
+        assert_eq!(short.values, [Some("1".into()), None]);
+        assert!(!short.has_extra);
+        assert!(reader.next_row().unwrap().unwrap().has_extra);
+        assert!(reader.next_row().is_none());
+
+        let bom_only = StreamDictReader::new(Cursor::new(b"\xef\xbb\xbf")).unwrap();
+        assert!(bom_only.fieldnames.is_none());
+
+        assert!(matches!(
+            StreamDictReader::new(Cursor::new(b"\xff")),
+            Err(CsvStreamError::Utf8)
+        ));
+        let mut bad_row = StreamDictReader::new(Cursor::new(b"A,B\n\"\"\"x\",1\n")).unwrap();
+        let newline = format!("A,B\n{}", "x".repeat(FIELD_LIMIT + 1));
+        let mut long_row = StreamDictReader::new(Cursor::new(newline.as_bytes())).unwrap();
+        assert!(matches!(
+            long_row.next_row(),
+            Some(Err(CsvStreamError::Csv(CsvError::FieldLimit)))
+        ));
+        assert!(bad_row.next_row().unwrap().is_ok());
+        let mut unclosed_eof = StreamDictReader::new(Cursor::new(b"A,B\n1,\"unclosed")).unwrap();
+        assert_eq!(
+            unclosed_eof.next_record().unwrap().unwrap(),
+            vec!["1", "unclosed"]
+        );
+        assert!(unclosed_eof.next_record().is_none());
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("broken"))
+            }
+        }
+        assert!(matches!(
+            StreamDictReader::new(BufReader::new(Broken)),
+            Err(CsvStreamError::Io(_))
+        ));
     }
 }

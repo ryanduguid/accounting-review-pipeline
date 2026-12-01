@@ -294,17 +294,19 @@ pub fn rendered(pack: &Json) -> Result<Vec<(String, Vec<u8>)>> {
                 })
                 .collect(),
         );
-        let carry = Json::object([
-            ("schema", Json::str("clearing-carry-v1")),
-            ("identity", pack.at("identity").clone()),
-            ("period_end", pack.at("period_end").clone()),
-            ("balance", pack.at("closing_balance").clone()),
-            ("items", pack.at("outstanding").clone()),
-            ("notes", carry_notes),
-        ]);
+        let carry_schema = Json::str("clearing-carry-v1");
+        let rendered_carry = pyjson::pretty_utf8_object(&[
+            ("schema", &carry_schema),
+            ("identity", pack.at("identity")),
+            ("period_end", pack.at("period_end")),
+            ("balance", pack.at("closing_balance")),
+            ("items", pack.at("outstanding")),
+            ("notes", &carry_notes),
+        ])
+        .expect("reconciliation.json validated UTF-8");
         files.push((
             "carry-forward.json".into(),
-            (pyjson::pretty_utf8(&carry)? + "\n").into_bytes(),
+            (rendered_carry + "\n").into_bytes(),
         ));
     }
     Ok(files)
