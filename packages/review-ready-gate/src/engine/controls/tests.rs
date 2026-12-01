@@ -197,7 +197,7 @@ fn bank_pack(tmp: &TempDir, example: &str, extra: &str) -> std::path::PathBuf {
     let dir = copy_pack(tmp, example, &format!("{example}-bank"));
     fs::write(dir.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
     fs::write(dir.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
-    year_end_review_without_bank_accounts(&dir);
+    review_without_bank_accounts(&dir);
     let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace(
@@ -539,7 +539,7 @@ fn an_unlistable_pack_directory_stops_the_review() {
     );
 }
 
-fn year_end_review_without_bank_accounts(dir: &std::path::Path) {
+fn review_without_bank_accounts(dir: &std::path::Path) {
     let review = fs::read_to_string(dir.join("self_review.json"))
         .unwrap()
         .replace("\"bank_accounts\": [\"100\"],", "");
@@ -573,7 +573,7 @@ fn a_year_end_pack_holding_a_bank_account_is_not_ready_without_its_reconciliatio
     assert!(not_run.iter().any(|c| c.slot == "bank_rec"));
 
     // The example as first shipped: no reconciliation and no declared account.
-    year_end_review_without_bank_accounts(&dir);
+    review_without_bank_accounts(&dir);
     let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "BLOCKED");
     assert!(undeclared(&pack));
@@ -597,7 +597,7 @@ fn a_year_end_pack_holding_a_bank_account_is_not_ready_without_its_reconciliatio
 }
 
 #[test]
-fn month_end_needs_its_bank_reconciliation_file_and_bas_runs_it_only_when_present() {
+fn month_end_and_bas_require_reconciled_declared_bank_accounts() {
     let tmp = TempDir::new();
     let month = copy_pack(&tmp, "month-end-ready", "month-no-bank-rec");
     fs::remove_file(month.join("bank_rec.csv")).unwrap();
@@ -608,8 +608,12 @@ fn month_end_needs_its_bank_reconciliation_file_and_bas_runs_it_only_when_presen
             .iter()
             .any(|f| f.code == "MISSING_ARTEFACT" && f.slot == "bank_rec")
     );
+    assert!(unverified(&pack).iter().any(|f| f.reason.starts_with(
+        "Bank account 100 is unverified at period end: no bank reconciliation row was supplied for it."
+    )));
     assert!(!undeclared(&pack));
-    let bas = engine::review_pack(
+
+    let ready = engine::review_pack(
         "bas",
         &test_support::examples().join("bas-ready"),
         None,
@@ -617,7 +621,90 @@ fn month_end_needs_its_bank_reconciliation_file_and_bas_runs_it_only_when_presen
         &[],
     )
     .unwrap();
-    assert_eq!(bas.status, "READY");
+    assert_eq!(ready.status, "READY");
+
+    let bas = copy_pack(&tmp, "bas-ready", "bas-no-bank-rec");
+    fs::remove_file(bas.join("bank_rec.csv")).unwrap();
+    let bas_pack = engine::review_pack("bas", &bas, None, tolerance(), &[]).unwrap();
+    assert_eq!(bas_pack.status, "NOT_READY");
+    assert!(unverified(&bas_pack).iter().any(|f| f.reason.starts_with(
+        "Bank account 100 is unverified at period end: no bank reconciliation row was supplied for it."
+    )));
+    assert!(
+        bas_pack
+            .controls_not_run
+            .unwrap()
+            .iter()
+            .any(|c| c.slot == "bank_rec")
+    );
+}
+
+#[test]
+fn month_end_and_bas_require_declared_bank_accounts() {
+    for (profile, example, period_end) in [
+        ("month_end", "month-end-ready", "2026-06-30"),
+        ("bas", "bas-ready", "2026-03-31"),
+    ] {
+        for remove_rec in [false, true] {
+            let tmp = TempDir::new();
+            let dir = copy_pack(&tmp, example, &format!("{profile}-{remove_rec}"));
+            if remove_rec {
+                fs::remove_file(dir.join("bank_rec.csv")).unwrap();
+            }
+            review_without_bank_accounts(&dir);
+            let pack = engine::review_pack(profile, &dir, None, tolerance(), &[]).unwrap();
+            assert_eq!(pack.status, "NOT_READY", "{profile}/{remove_rec}");
+            assert!(undeclared(&pack), "{profile}/{remove_rec}");
+            let link = &unverified(&pack)[0].evidence[0];
+            assert_eq!(
+                (link.file.as_str(), link.locator.as_str()),
+                ("self_review.json", "key:bank_accounts")
+            );
+        }
+
+        let tmp = TempDir::new();
+        let dir = copy_pack(&tmp, example, &format!("{profile}-empty-bank"));
+        let review = fs::read_to_string(dir.join("self_review.json"))
+            .unwrap()
+            .replace(
+                &format!("\"period_end\": \"{period_end}\",\n  \"bank_accounts\": [\"100\"],"),
+                &format!("\"period_end\": \"{period_end}\",\n  \"bank_accounts\": [],"),
+            );
+        assert!(review.contains("\"bank_accounts\": []"), "{review}");
+        fs::write(dir.join("self_review.json"), review).unwrap();
+        let pack = engine::review_pack(profile, &dir, None, tolerance(), &[]).unwrap();
+        assert_eq!(pack.status, "NOT_READY", "{profile}");
+        assert!(undeclared(&pack), "{profile}");
+    }
+}
+
+#[test]
+fn bas_checks_declared_accounts_and_ias_does_not_require_bank_accounts() {
+    let tmp = TempDir::new();
+    let extra = copy_pack(&tmp, "bas-ready", "bas-second-bank");
+    let review = fs::read_to_string(extra.join("self_review.json"))
+        .unwrap()
+        .replace(
+            "\"bank_accounts\": [\"100\"]",
+            "\"bank_accounts\": [\"100\", \"101\"]",
+        );
+    fs::write(extra.join("self_review.json"), review).unwrap();
+    let pack = engine::review_pack("bas", &extra, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "NOT_READY");
+    assert!(unverified(&pack).iter().any(|f| {
+        f.reason
+            .starts_with("Bank account 101 is unverified at period end:")
+    }));
+
+    let ias = engine::review_pack(
+        "ias",
+        &test_support::examples().join("ias-ready"),
+        None,
+        tolerance(),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(ias.status, "READY", "{:?}", ias.findings);
 }
 
 #[test]
@@ -630,7 +717,7 @@ fn an_undeclared_unreconciled_bank_account_blocks_year_end() {
         .replace("0.00,180000.00\n", "0.00,185000.00\n")
         + "2026-06-30,Varrock Ventures Pty Ltd,Assets,101,Savings Bank,1010,0.00,0.00,5000.00,0.00\n";
     fs::write(dir.join("trial_balance.csv"), tb).unwrap();
-    year_end_review_without_bank_accounts(&dir);
+    review_without_bank_accounts(&dir);
     let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "BLOCKED", "{:?}", pack.findings);
     assert!(undeclared(&pack));

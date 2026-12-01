@@ -178,15 +178,15 @@ fn unverified_reason(loaded: &Loaded, account_id: &str) -> Option<String> {
     }
 }
 
-/// The trial balance does not mark bank accounts, so a `year_end` pack whose
-/// self-review lists none cannot show that each is reconciled.
-fn no_declared_bank_accounts(evidence: &[SourceEvidence]) -> Finding {
+/// The trial balance does not mark bank accounts, so a pack whose self-review
+/// lists none cannot show that each is reconciled.
+fn no_declared_bank_accounts(status: &str, evidence: &[SourceEvidence]) -> Finding {
     let mut finding = Finding::new(
         "BANK_REC_UNVERIFIED",
-        "BLOCKED",
+        status,
         "bank_rec",
         "The self-review declares no bank_accounts, so no bank account can be confirmed reconciled at period end.",
-        "Return the pack. List every bank account's AccountID under bank_accounts; an entity without a bank account is outside the year_end profile.",
+        "Return the pack. List every bank account's AccountID under bank_accounts; an entity without a bank account is outside the year_end, month_end and bas profiles.",
     );
     let link = evidence_digest(evidence, "self_review.json").map(|sha| EvidenceLink {
         file: "self_review.json".into(),
@@ -199,7 +199,8 @@ fn no_declared_bank_accounts(evidence: &[SourceEvidence]) -> Finding {
 
 /// Each bank account the self-review declares, and each account `bank_rec.csv`
 /// lists, needs a verified reconciliation at period end: `BLOCKED` in
-/// `year_end`, `NOT_READY` otherwise.
+/// `year_end`, `NOT_READY` otherwise. Every profile but `ias` needs the
+/// declaration.
 pub(super) fn apply_bank_coverage(
     profile: &str,
     loaded: &Loaded,
@@ -214,8 +215,8 @@ pub(super) fn apply_bank_coverage(
     } else {
         "NOT_READY"
     };
-    if profile == "year_end" && review.bank_accounts.is_empty() {
-        findings.push(no_declared_bank_accounts(evidence));
+    if profile != "ias" && review.bank_accounts.is_empty() {
+        findings.push(no_declared_bank_accounts(status, evidence));
     }
     let tb_sha = evidence_digest(evidence, "trial_balance.csv");
     let accounts: BTreeSet<&String> = review
