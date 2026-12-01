@@ -144,9 +144,9 @@ fn optional_money(value: Option<&Decimal>) -> Result<String> {
 pub fn percentage(value: &Decimal) -> Result<String> {
     decimal::with_precision(28, || {
         let scaled = value.mul(&Decimal::parse("100").unwrap());
-        let fixed = scaled
-            .format_places(2.max(-scaled.adjusted()))
-            .expect("context arithmetic keeps the exponent within EMAX, far below the output ceiling");
+        let fixed = scaled.format_places(2.max(-scaled.adjusted())).expect(
+            "context arithmetic keeps the exponent within EMAX, far below the output ceiling",
+        );
         Ok(format!("{fixed}%"))
     })
 }
