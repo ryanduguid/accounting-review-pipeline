@@ -78,6 +78,43 @@ const REFUSALS: &[(&str, &str)] = &[
         r#"{"op":"arithmetic","precision":"28","a":"0","b":"-0.00","kind":"div"}"#,
         "[<class 'decimal.DivisionUndefined'>]",
     ),
+    (
+        r#"{"op":"format_money","value":null}"#,
+        "probe requires UTF-8 text",
+    ),
+    (
+        r#"{"op":"csv","kind":"mapping","path":"mapping.csv","hex":"zz"}"#,
+        "invalid probe hex",
+    ),
+    (r#"{"op":"cli","args":[1]}"#, "invalid probe argument"),
+    (
+        r#"{"op":"review","current":{"path":"current.csv","hex":""},"prior":{"path":"prior.csv","hex":""},"required":[1]}"#,
+        "probe requires UTF-8 text",
+    ),
+    (
+        r#"{"op":"arithmetic","precision":"x","a":"1","b":"0","kind":"div"}"#,
+        "invalid probe precision",
+    ),
+    (
+        r#"{"op":"parse_pack_json","hex":"ff"}"#,
+        "close-review-pack.json: not valid UTF-8",
+    ),
+    (
+        r#"{"op":"compare","previous":{"trial_balance":{"path":"prior.csv","hex":""}},"current":{"trial_balance":{"path":"current.csv","hex":""}},"responses":{"path":"responses.json","hex":"0"}}"#,
+        "invalid probe hex",
+    ),
+    (
+        r#"{"op":"queue","packs":[{"path":1}]}"#,
+        "probe requires UTF-8 text",
+    ),
+    (
+        r#"{"op":"drivers","top":1,"payloads":{"close-review-pack.json":1}}"#,
+        "probe requires UTF-8 text",
+    ),
+    (
+        r#"{"op":"verify","payloads":{"close-review-pack.json":1}}"#,
+        "probe requires UTF-8 text",
+    ),
 ];
 
 fn probe_command(scratch: &temp::TempDir, fixtures: &Path) -> Command {
@@ -108,6 +145,10 @@ fn wait_probe(mut child: Child) -> Output {
 }
 
 fn run_probe(requests: &[&str]) -> Output {
+    run_probe_input(format!("{}\n", requests.join("\n")).as_bytes())
+}
+
+fn run_probe_input(input: &[u8]) -> Output {
     let scratch = temp::TempDir::new();
     let fixtures = scratch.join("fixtures");
     fs::create_dir(&fixtures).unwrap();
@@ -115,12 +156,7 @@ fn run_probe(requests: &[&str]) -> Output {
         let _lock = PROBE_SPAWN.lock().unwrap();
         probe_command(&scratch, &fixtures).spawn().unwrap()
     };
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(format!("{}\n", requests.join("\n")).as_bytes())
-        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
     let output = wait_probe(child);
     assert_eq!(fs::read_dir(&fixtures).unwrap().count(), 0);
     fs::remove_dir(&fixtures).unwrap();
@@ -185,6 +221,17 @@ fn malformed_json_stops_the_stream_before_the_following_request() {
     );
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.starts_with("invalid probe JSON: "), "{stderr}");
+}
+
+#[test]
+fn a_request_line_that_is_not_utf8_stops_the_stream() {
+    let output = run_probe_input(b"\xff\n");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim_end(),
+        "stream did not contain valid UTF-8"
+    );
 }
 
 fn assert_probe_responses(requests: &[&str], expected: &[&str]) {

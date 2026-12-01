@@ -61,11 +61,11 @@ pub fn bundled_sources() -> Result<(Value, Snapshot)> {
         ),
     ];
     sources_with(|name| {
-        bundled
+        let (_, data) = bundled
             .iter()
             .find(|(key, _)| *key == name)
-            .map(|(_, data)| data.to_vec())
-            .ok_or_else(|| "Case source is outside the fixture whitelist.".into())
+            .expect("the bundled case names only bundled sources");
+        Ok(data.to_vec())
     })
 }
 
@@ -542,6 +542,9 @@ mod tests {
             .map(|line| format!("{line}\n"))
             .collect();
         assert_ne!(without_revenue, chart);
+        let ledger = std::str::from_utf8(&source["sample-general-ledger.csv"]).unwrap();
+        let without_description = ledger.replacen(",Description,", ",Memo,", 1);
+        assert_ne!(without_description, ledger);
         for (name, data, message) in [
             ("sample-chart-of-accounts.csv", long.clone(), "Invalid CSV header."),
             (
@@ -553,6 +556,12 @@ mod tests {
                 "sample-general-ledger.csv",
                 "EntityID\nENT001\n".into(),
                 "Missing ledger identity or date.",
+            ),
+            // Journal validation reads no description; the transaction export does.
+            (
+                "sample-general-ledger.csv",
+                without_description,
+                "Missing CSV field: Description",
             ),
             // The revenue account has postings, so the chart's balances no longer net to nil.
             (

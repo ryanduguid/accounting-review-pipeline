@@ -41,8 +41,11 @@ pub const MAX_RESULT_BYTES: usize = 4 << 20;
 /// to name it, beside an identifier's label or where a list marker cuts it.
 const HOOK_KINDS: [&str; 5] = ["tfn", "abn", "acn", "medicare", "number"];
 
+/// The greedy `[0-9]{2,}` already ends where the digits do, so the pattern needs
+/// no lookahead. With no lookaround, fancy_regex hands it whole to the regex
+/// crate, whose matching cannot fail.
 static HOOK_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    fancy_regex::RegexBuilder::new(r"HOOK_[0-9A-F]{8}_(?:TFN|ABN|ACN|MEDICARE|NUMBER)_[0-9]{2,}(?![0-9])")
+    fancy_regex::RegexBuilder::new(r"HOOK_[0-9A-F]{8}_(?:TFN|ABN|ACN|MEDICARE|NUMBER)_[0-9]{2,}")
         .backtrack_limit(patterns::BACKTRACK_LIMIT)
         .build()
         .expect("valid hook placeholder regex")
@@ -297,7 +300,10 @@ fn encode(map: &SessionMap) -> String {
 /// reissues a placeholder or restores the wrong value.
 fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Result<()> {
     let encoded = encode(map);
-    file.seek(SeekFrom::Start(0))
+    let start = file.seek(SeekFrom::Start(0));
+    #[cfg(test)]
+    let start = crate::faults::check("write_session_map", path).and(start);
+    start
         .and_then(|_| file.write_all(encoded.as_bytes()))
         .and_then(|()| file.set_len(encoded.len() as u64))
         .and_then(|()| file.sync_all())
@@ -313,10 +319,13 @@ fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Resu
 /// in an identifier's printed form (digits, spaces and hyphens) is keyed on its
 /// digits, so its spellings share a placeholder; any other on its exact text.
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
-    let held = HOOK_PLACEHOLDER
+    let held: Vec<_> = HOOK_PLACEHOLDER
         .find_iter(text)
-        .map(|m| m.map(|m| (m.start(), m.end())).map_err(patterns::runtime))
-        .collect::<Result<Vec<_>>>()?;
+        .map(|m| {
+            m.map(|m| (m.start(), m.end()))
+                .expect("a hook placeholder match cannot fail")
+        })
+        .collect();
     let (spans, ambiguous) = patterns::labelled_and_ambiguous_of(text, &HOOK_KINDS[..4])?;
     let mut found: Vec<(usize, usize, &str)> = spans.iter().map(|s| (s.start, s.end, s.kind.as_str())).collect();
     for a in &ambiguous {
@@ -431,7 +440,7 @@ pub fn restore_tool_arguments(text: &str, map: &SessionMap) -> Result<RestoreOut
     let mut missing = BTreeSet::new();
     let mut matches_found = Vec::new();
     for item in HOOK_PLACEHOLDER.find_iter(text) {
-        let matched = item.map_err(patterns::runtime)?;
+        let matched = item.expect("a hook placeholder match cannot fail");
         let token = matched.as_str();
         if !lookup.contains_key(token) {
             missing.insert(token.to_owned());

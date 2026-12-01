@@ -1734,6 +1734,28 @@ mod tests {
         );
     }
     #[test]
+    fn an_oversized_csv_heading_is_refused() {
+        // One heading longer than the CSV field limit of 131,072 characters.
+        let oversized = "T".repeat(131_073).into_bytes();
+        assert!(
+            read_csv(&oversized, C, &EXCEPTION_FIELDS)
+                .unwrap_err()
+                .starts_with(&format!("{C}: not readable as CSV ("))
+        );
+    }
+
+    #[test]
+    fn an_acknowledgement_without_a_comment_shows_no_comment_line() {
+        let mut pack = verify_payloads(&fixture("Synthetic", Some("Checked"))).unwrap();
+        let mut acknowledgement = pack.document.at("acknowledgement").clone();
+        acknowledgement.set("comment", Json::str(""));
+        pack.document.set("acknowledgement", acknowledgement);
+        let rendered = render_verified(&pack).unwrap();
+        assert!(rendered.contains("- Reviewer initials: RD"));
+        assert!(!rendered.contains("- Comment:"));
+    }
+
+    #[test]
     fn refuses_missing_mandatory_payloads() {
         for name in [J, S, C] {
             let mut payloads = fixture("Synthetic", None);

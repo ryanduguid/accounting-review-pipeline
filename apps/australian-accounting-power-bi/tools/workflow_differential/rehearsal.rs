@@ -16,7 +16,11 @@ impl Temporary {
     pub fn new() -> Result<Self> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let stamp = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now();
+        // A hooked clock reads one second before 1970.
+        #[cfg(test)]
+        let now = super::fault("clock").map_or(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1), |()| now);
+        let stamp = now
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|error| error.to_string())?
             .as_nanos();
@@ -124,7 +128,10 @@ fn unpublished(output: &Path) -> Result<()> {
 pub fn run(settings: &Settings, root: &Path) -> Result<[PathBuf; 2]> {
     // This comparison binary's sibling is the workflow under test.
     // nosemgrep: rust.lang.security.current-exe.current-exe
-    let binary = std::env::current_exe()
+    let binary = std::env::current_exe();
+    #[cfg(test)]
+    let binary = super::fault("current_exe").and(binary);
+    let binary = binary
         .map_err(|error| error.to_string())?
         .with_file_name(format!("review-workflow{}", std::env::consts::EXE_SUFFIX));
     let commands = Commands { settings, binary };
@@ -636,6 +643,22 @@ mod tests {
         let mut receipt = json!({"period":period,"files":hashes,"invocations":[{"command":"close-control","started":name,"finished":name}]});
         reseal(&run, &mut receipt).unwrap();
         run
+    }
+
+    #[test]
+    fn a_clock_before_1970_or_an_unknown_executable_path_is_reported() {
+        super::super::FAULT.set("clock");
+        assert!(Temporary::new().err().unwrap().contains("later than"));
+        super::super::FAULT.set("current_exe");
+        let settings = Settings {
+            python: "unused".into(),
+            oracle: "unused".into(),
+            bin: "unused".into(),
+            seed: 16,
+        };
+        let refused = run(&settings, Path::new("unused")).unwrap_err();
+        super::super::FAULT.set("");
+        assert_eq!(refused, "current_exe unavailable");
     }
 
     #[test]

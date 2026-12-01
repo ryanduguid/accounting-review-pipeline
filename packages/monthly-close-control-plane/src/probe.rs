@@ -121,7 +121,7 @@ fn cli(request: &Json) -> Result<Json> {
     let (code, stdout, stderr) = crate::stdio::capture(|| crate::cli::main(arguments));
     let resolved = pypath::text(
         &pypath::resolve(&directory.0, true)
-            .map_err(|_| "cannot resolve probe temporary directory")?,
+            .expect("the probe's own temporary directory exists until it is dropped"),
     );
     let normalise = |mut text: String| {
         for raw in [
@@ -521,11 +521,12 @@ fn review(request: &Json) -> Result<engine::CloseReviewPack> {
             inputs.insert(source.path.clone(), source);
         }
     }
-    engine::review_with(&config, &mut |path, label| {
-        inputs
+    // Every path set in the config above was also put in `inputs`.
+    engine::review_with(&config, &mut |path, _| {
+        Ok(inputs
             .get(path)
             .cloned()
-            .ok_or_else(|| format!("{label} does not exist: {}.", pypath::text(path)))
+            .expect("the review reads only paths the probe supplied"))
     })
 }
 fn csv(request: &Json) -> Result<Json> {
@@ -725,11 +726,11 @@ fn operation(request: &Json) -> Result<Json> {
                     .and_then(Json::as_bool)
                     .unwrap_or(false),
             };
-            let result = reconciliation::reconcile_with(&config, &mut |path, label| {
-                inputs
+            let result = reconciliation::reconcile_with(&config, &mut |path, _| {
+                Ok(inputs
                     .get(path)
                     .cloned()
-                    .ok_or_else(|| format!("{label} does not exist: {}.", pypath::text(path)))
+                    .expect("the reconciliation reads only paths the probe supplied"))
             })?;
             if request.at("op").is_str("reconcile_render") {
                 Ok(Json::Object(
@@ -762,11 +763,11 @@ fn operation(request: &Json) -> Result<Json> {
                 &paths,
                 &text(request.at("currency"))?,
                 &mut |path, _| {
-                    inputs
+                    Ok(inputs
                         .iter()
                         .find(|source| pypath::same_path(&source.path, path))
                         .cloned()
-                        .ok_or_else(|| "probe classification source missing".into())
+                        .expect("classification reads only the 3 paths it was given"))
                 },
             )
         }
