@@ -23,9 +23,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if seconds > 600 {
         return Err("seconds must be at most 600".into());
     }
-    let mut paths: Vec<_> = fs::read_dir(&args[0])?
-        .map(|entry| entry.map(|e| e.path()))
-        .collect::<Result<_, _>>()?;
+    let mut paths = fs::read_dir(&args[0]).and_then(|entries| {
+        entries
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<std::io::Result<Vec<_>>>()
+    })?;
     paths.sort();
     let mut seeds = Vec::new();
     for path in paths {
@@ -57,8 +59,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 1 => bytes[offset] ^= 1 << (state % 8),
                 _ => bytes[offset] = (state >> 24) as u8,
             }
-        } else if bytes.len() < 4096 {
+        } else {
+            // A seed holds at most 4096 bytes, so a full one stays unchanged.
             bytes.push((state >> 24) as u8);
+            bytes.truncate(4096);
         }
         exercise(&bytes);
         count += 1;

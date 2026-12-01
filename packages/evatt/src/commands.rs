@@ -387,6 +387,39 @@ pub fn run(args: &Parsed, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_identity_that_cannot_be_read_refuses_the_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = |name: &str| directory.path().join(name).to_str().unwrap().to_owned();
+        for name in ["in.md", "entities.json", "out.md"] {
+            std::fs::write(path(name), b"x").unwrap();
+        }
+        let args = Parsed {
+            command: "redact",
+            action: None,
+            values: std::collections::BTreeMap::from([
+                ("--in", path("in.md")),
+                ("--map", path("entities.json")),
+                ("--out", path("out.md")),
+            ]),
+        };
+        let _hook = crate::faults::install(crate::faults::failing("file_id"));
+        assert_eq!(collision(&args).unwrap_err(), "injected");
+    }
+
+    #[test]
+    fn a_wrapped_value_two_probes_read_at_one_place_is_located_once() {
+        // Both Medicare probes read this number from the same digit.
+        let found = ambiguous_locations("Medicare: 212345670\n1. Next item").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["212345670\n1"], [1]);
+    }
+}
+
+#[cfg(test)]
 mod verify_tests {
     use super::*;
 

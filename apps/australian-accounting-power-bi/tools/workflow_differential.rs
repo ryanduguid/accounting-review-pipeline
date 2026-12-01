@@ -17,6 +17,21 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 
+#[cfg(test)]
+thread_local! {
+    /// The operating-system call a test makes fail; no test can make it fail otherwise.
+    static FAULT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// Test-only failure injection at the call named by `FAULT`.
+#[cfg(test)]
+fn fault(point: &str) -> std::io::Result<()> {
+    if FAULT.get() == point {
+        return Err(std::io::Error::other(format!("{point} unavailable")));
+    }
+    Ok(())
+}
+
 struct Settings {
     python: PathBuf,
     oracle: PathBuf,
@@ -208,6 +223,42 @@ mod tests {
             std::fs::read(original.0.join("tools/review_workflow.py")).unwrap(),
             program
         );
+    }
+
+    #[test]
+    fn a_missing_frozen_program_or_python_is_reported() {
+        let original = rehearsal::Temporary::new().unwrap();
+        let workspace = rehearsal::Temporary::new().unwrap();
+        std::fs::create_dir(original.0.join("tools")).unwrap();
+        let mut settings = Settings {
+            python: original.0.join("missing-python"),
+            oracle: original.0.clone(),
+            bin: "unused".into(),
+            seed: 16,
+        };
+        let copied = stage_oracle(&mut settings, &workspace.0).unwrap_err();
+        assert!(copied.ends_with("(os error 2)"), "{copied}");
+        let spawned = Oracle::new(&settings).err().unwrap();
+        assert!(spawned.ends_with("(os error 2)"), "{spawned}");
+    }
+
+    /// Accepts every byte but cannot flush, as when the oracle has closed its input.
+    struct Unflushed;
+
+    impl Write for Unflushed {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("oracle input closed"))
+        }
+    }
+
+    #[test]
+    fn a_request_the_oracle_cannot_receive_is_reported() {
+        let refused = exchange(&mut Unflushed, &mut &b""[..], &request()).unwrap_err();
+        assert_eq!(refused, "oracle input closed");
     }
 
     fn request() -> Value {

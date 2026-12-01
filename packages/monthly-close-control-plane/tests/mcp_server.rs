@@ -448,6 +448,35 @@ fn the_server_needs_an_existing_allowed_directory() {
     );
 }
 
+/// A client that closes the server's output before asking anything makes the
+/// first reply fail, which the server reports and exits on.
+#[test]
+fn a_closed_client_output_is_reported() {
+    let temp = TempDir::new();
+    let mut child = child_profile::command(BIN)
+        .arg("mcp")
+        .arg(&temp.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#)
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.starts_with("close-control mcp: stdio failed: "),
+        "{error}"
+    );
+}
+
 #[test]
 fn the_bundle_manifest_matches_the_server() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

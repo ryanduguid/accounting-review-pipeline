@@ -196,3 +196,16 @@ fn comparison_cases(cases: &mut Vec<Value>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_whose_receipt_is_not_json_is_refused() {
+        let run = super::super::rehearsal::Temporary::new().unwrap();
+        fs::write(run.0.join("receipt.json"), b"not json").unwrap();
+        let refused = generate(&run.0, 16).unwrap_err();
+        assert_eq!(refused, "expected ident at line 1 column 2");
+    }
+}
