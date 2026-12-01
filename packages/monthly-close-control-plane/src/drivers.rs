@@ -393,9 +393,7 @@ mod tests {
             queries: None,
             artefact_sha256: BTreeMap::new(),
         };
-        let csv = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit
-Synthetic,A,AUD,X,2026-09-02,,,10,0
-";
+        let csv = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit\nSynthetic,A,AUD,X,2026-09-02,,,10,0\n";
         drivers_with(
             &pack,
             Path::new("transactions.csv"),
