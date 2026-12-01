@@ -481,6 +481,31 @@ mod tests {
         );
     }
     #[test]
+    fn an_unchanged_equity_scope_is_not_a_change() {
+        let document = Json::object([
+            ("controls_not_run", Json::Array(vec![])),
+            ("source_sha256", Json::object([])),
+            ("exceptions", Json::Array(vec![])),
+            ("overall_status", Json::str("PASS")),
+            (
+                "current_report_dates",
+                Json::Array(vec![Json::str("2026-09-30")]),
+            ),
+            (
+                "equity_reconciliation",
+                Json::object([
+                    ("currency", Json::str("AUD")),
+                    (
+                        "accounts",
+                        Json::Array(vec![Json::object([("account_id", Json::str("900"))])]),
+                    ),
+                ]),
+            ),
+        ]);
+        assert!(scope_changes(&document, &document).is_empty());
+    }
+
+    #[test]
     fn a_changed_gst_mapping_is_a_scope_change() {
         let pack = |prior: &str, current: &str, mapping: &str| {
             Json::object([

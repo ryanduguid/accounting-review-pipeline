@@ -304,26 +304,28 @@ enum Gap {
 /// What lies between 2 digit runs. A letter or a digit ends a number, and so does
 /// `#`, which is what a mask writes over a date, an address or a placeholder. Any
 /// other same-line gap is a possible number; a line break needs a wrap's shape.
-fn gap(text: &str) -> Result<Gap> {
+fn gap(text: &str) -> Gap {
     if text.chars().count() <= 2 && text.chars().all(|c| NUMBER_SEPARATORS.contains(c)) {
-        return Ok(Gap::Token);
+        return Gap::Token;
     }
     if text.chars().any(|c| c.is_alphanumeric() || c == '#') {
-        return Ok(Gap::Break);
+        return Gap::Break;
     }
     if !text.contains('\n') {
-        return Ok(Gap::Split);
+        return Gap::Split;
     }
     let marks: String = text
         .chars()
         .filter(|c| !('\u{2010}'..='\u{2015}').contains(c) && !['-', '\u{2212}', '\u{ad}', MARKUP_BLANK].contains(c))
         .collect();
     let one_line = marks.matches('\n').count() <= 1;
-    Ok(if one_line && patterns::full("_JOIN_SPLIT", &marks)? {
+    // _JOIN_SPLIT has no lookaround or backreference, so fancy_regex hands it
+    // whole to the regex crate, whose matching cannot fail.
+    if one_line && patterns::full("_JOIN_SPLIT", &marks).expect("_JOIN_SPLIT cannot fail to match") {
         Gap::Wrap
     } else {
         Gap::Break
-    })
+    }
 }
 
 /// `text` with its tags and character references blanked byte for byte, so
@@ -561,14 +563,14 @@ fn split_identifiers(text: &str, kept: Option<&[bool]>, stats: &mut ScanStats) -
         .map(|(pair, money)| {
             let between = &text[pair[0].1..pair[1].0];
             let inside = money[0] && money[1] && matches!(between, "." | ",");
-            let plain = gap(between)?;
-            Ok(if (money[0] || money[1]) && !inside && plain != Gap::Break {
+            let plain = gap(between);
+            if (money[0] || money[1]) && !inside && plain != Gap::Break {
                 Gap::Money
             } else {
                 plain
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let mut found = Vec::new();
     let mut first = 0;
     while first < runs.len() {
@@ -814,10 +816,10 @@ fn residual_with_lines(text: &str, lines: &Lines) -> Result<Vec<Unknown>> {
     }
     let masked = Mask::new(text).blank("ADDRESS")?.blank("DOB")?;
     let mut names = Vec::new();
+    // A name holds only letters, apostrophes, hyphens, commas and spaces, never a
+    // placeholder's underscore and digits, so every name found is a candidate.
     for s in patterns::person_names(&masked.text)? {
-        if !patterns::has("PLACEHOLDER", &s.value)? {
-            names.push(lines.unknown("name", &s.value, (masked.original[s.start], masked.original[s.end])));
-        }
+        names.push(lines.unknown("name", &s.value, (masked.original[s.start], masked.original[s.end])));
     }
     names.sort_by(|a, b| (a.line, &a.value).cmp(&(b.line, &b.value)));
     let numeric = masked.blank("CARRIED_PLACEHOLDER")?;
@@ -950,13 +952,9 @@ pub fn redact(text: &str, entries: &[Entity]) -> Result<Redaction> {
         u.spans = u.spans.iter().filter_map(|s| source_span(&origin, s.0, s.1)).collect();
     }
     unknowns.extend(cut_numbers(&text, &lines, &kept)?);
-    for (kind, n) in entities {
-        let at = counts.iter().position(|(k, _)| k == &kind).unwrap_or(counts.len());
-        if at == counts.len() {
-            counts.push((kind, 0));
-        }
-        counts[at].1 += n;
-    }
+    // Entity kinds (client, person, staff, entity) are already one row each
+    // and never among the scan's structured kinds.
+    counts.extend(entities);
     Ok(Redaction {
         source: text,
         text: redacted,

@@ -406,6 +406,28 @@ mod tests {
         assert!(aliased.1.contains("GIT_WORK_TREE"));
     }
     #[test]
+    fn an_unresolvable_work_tree_or_output_is_refused() {
+        let temp = TempDir::new();
+        let error = enclosing_repository(
+            &temp.join("outside/july"),
+            Some(std::ffi::OsStr::new("client\0files")),
+            &mut pypath::file_id,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "cannot resolve GIT_WORK_TREE");
+        let error = require_output_outside_repository(Path::new("pack\0july")).unwrap_err();
+        assert!(error.contains("cannot resolve output path"), "{error}");
+    }
+    #[test]
+    fn a_directory_at_a_pack_file_name_fails_publication() {
+        let temp = TempDir::new();
+        let output = temp.join("pack");
+        let blocker = output.join(crate::report::PACK_FILE_NAMES[0]);
+        fs::create_dir_all(blocker.join("kept")).unwrap();
+        assert!(write_review_pack_with(&output, || Ok(data("new"))).is_err());
+        assert!(blocker.join("kept").is_dir());
+    }
+    #[test]
     fn refusing_only_the_work_trees_identity_leaves_the_inspection_incomplete() {
         let temp = TempDir::new();
         let tree = temp.join("client-files");
@@ -912,7 +934,7 @@ mod tests {
         fs::set_permissions(&sealed, fs::Permissions::from_mode(0o500)).unwrap();
         // A privileged user creates directories anywhere, so nothing is refused.
         let privileged = fs::create_dir(sealed.join("probe")).is_ok();
-        let mut write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        let mut write = <fs::File as Write>::write_all;
         let result = write_new_with(
             &sealed.join("pack"),
             || Ok(vec![("report.txt".into(), b"report".to_vec())]),
@@ -936,7 +958,7 @@ mod tests {
             .map(|letter| PathBuf::from(format!("{}:\\", letter as char)))
             .find(|root| !root.exists())
             .expect("a drive letter with no volume");
-        let mut write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        let mut write = <fs::File as Write>::write_all;
         let result = write_new_with(
             &root,
             || Ok(vec![("report.txt".into(), b"report".to_vec())]),

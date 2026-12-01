@@ -418,6 +418,8 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 
 /// `(st_dev, st_ino)`-style identity, for `os.path.samefile` and the persist guards.
 pub fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+    #[cfg(test)]
+    crate::faults::check("file_id", path)?;
     let meta = std::fs::metadata(path)?;
     identity(path, &meta)
 }

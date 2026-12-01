@@ -733,6 +733,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wrapped_usage_after_a_long_prog_keeps_parts_that_fit_on_one_line() {
+        // argparse 3.15: a prog past 3/4 of the width puts the parts on the next
+        // line, options and positionals together when they fit there.
+        let part = |name: &str| Part {
+            plain: name.into(),
+            coloured: name.into(),
+        };
+        let prog = "a-long-program-name";
+        assert_eq!(
+            format!(
+                "usage: {prog}{}",
+                wrapped_usage(prog, &[part("[-h]")], &[part("x")], 20)
+            ),
+            "usage: a-long-program-name\n       [-h] x"
+        );
+    }
+
     fn diagnostics(args: &[&str]) -> String {
         let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut stdout = Vec::new();
