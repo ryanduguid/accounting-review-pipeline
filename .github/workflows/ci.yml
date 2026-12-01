@@ -561,13 +561,7 @@ jobs:
           ACCOUNTING_REVIEW_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
-          binary="$PWD/target/release"
-          component="${PWD##*/}"
-          smoke="$PWD/../../.github/ci/$component/smoke.sh"
-          export COMPONENT="$PWD"
-          work="$(mktemp -d)"
-          cd "$work"
-          PATH="$binary:$PATH" bash "$smoke"
+          cargo test --locked --release --test release_smoke
 
       - name: Restore Evatt test binaries for coverage reporting
         if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/evatt')
