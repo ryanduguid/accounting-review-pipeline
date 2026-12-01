@@ -1179,10 +1179,21 @@ mod tests {
     }
     #[test]
     fn bas_runs_a_bank_reconciliation_when_the_pack_holds_one() {
-        // Without the file the pack is still READY, and says the control did not run.
-        let pack = review("bas", &test_support::examples().join("bas-ready")).unwrap();
-        assert_eq!(pack.status, "READY");
+        let ready = review("bas", &test_support::examples().join("bas-ready")).unwrap();
+        assert_eq!(ready.status, "READY");
+        assert!(!bank_rec_not_run(&ready));
+        assert!(ready.source_evidence.iter().any(|e| e.slot == "bank_rec"));
+
+        // Without bank_rec.csv, a declared account is unverified and the control did not run.
+        let tmp = TempDir::new();
+        let without = tmp.join("without");
+        test_support::copy_example("bas-ready", &without);
+        fs::remove_file(without.join("bank_rec.csv")).unwrap();
+        let pack = review("bas", &without).unwrap();
+        assert_eq!(pack.status, "NOT_READY");
+        assert_eq!(codes(&pack.findings), ["BANK_REC_UNVERIFIED"]);
         assert!(bank_rec_not_run(&pack));
+
         for (statement, status, expected) in [
             ("127500.00", "READY", vec![]),
             ("120000.00", "NOT_READY", vec!["BANK_REC_BREAK"]),
@@ -1205,9 +1216,16 @@ mod tests {
             review_requiring("bas", dir, None, amount("0.01"), &[], &required).unwrap()
         };
         // No file: skipped for want of one, not because bas has no such control.
-        let pack = require(&test_support::examples().join("bas-ready"));
+        let tmp = TempDir::new();
+        let without = tmp.join("without");
+        test_support::copy_example("bas-ready", &without);
+        fs::remove_file(without.join("bank_rec.csv")).unwrap();
+        let pack = require(&without);
         assert_eq!(pack.status, "NOT_READY");
-        assert_eq!(codes(&pack.findings), ["REQUIRED_CONTROL_SKIPPED"]);
+        assert_eq!(
+            codes(&pack.findings),
+            ["REQUIRED_CONTROL_SKIPPED", "BANK_REC_UNVERIFIED"]
+        );
         let reason = &pack.findings[0].reason;
         assert!(reason.contains("no file was supplied"), "{reason}");
         for (statement, status, expected) in [
@@ -1708,14 +1726,14 @@ Retained earnings,900,CREDIT
         let mut rows: Vec<_> = text.lines().filter(|l| !l.contains(",820,")).collect();
         assert_eq!(rows.len(), text.lines().count() - 1);
         let (debit, credit) = gst.unwrap_or(("0.00", "0.00"));
-        let bank = amount("120000.00")
+        let bank_bal = amount("120000.00")
             .add(&amount(credit))
             .value
             .sub(&amount(debit))
             .value
             .to_sci_string();
         let bank = format!(
-            "2026-03-31,Cedar and Pine Consulting Pty Ltd,Assets,100,Operating Bank,1000,15000.00,0.00,{bank},0.00"
+            "2026-03-31,Cedar and Pine Consulting Pty Ltd,Assets,100,Operating Bank,1000,15000.00,0.00,{bank_bal},0.00"
         );
         let gst_row = format!(
             "2026-03-31,Cedar and Pine Consulting Pty Ltd,Liabilities,820,GST Payable,8200,0.00,0.00,{debit},{credit}"
@@ -1725,19 +1743,21 @@ Retained earnings,900,CREDIT
             rows.push(&gst_row);
         }
         fs::write(&path, rows.join("\n") + "\n").unwrap();
-        if let Some(control) = control {
-            fs::write(
-                dir.join("gst_control_gl.csv"),
-                format!("Date,AccountID,AccountName,Debit,Credit,Description\n{control}"),
-            )
-            .unwrap();
-        }
-        if let Some(activity) = activity {
-            fs::write(
-                dir.join("activity_statement.csv"),
-                format!("Label,Amount\n{activity}"),
-            )
-            .unwrap();
+        let bank_rec = format!(
+            "AccountID,StatementBalance,GLBalance,AsAtDate,Status\n100,{bank_bal},{bank_bal},2026-03-31,RECONCILED\n"
+        );
+        fs::write(dir.join("bank_rec.csv"), bank_rec).unwrap();
+        for (file, head, body) in [
+            (
+                "gst_control_gl.csv",
+                "Date,AccountID,AccountName,Debit,Credit,Description",
+                control,
+            ),
+            ("activity_statement.csv", "Label,Amount", activity),
+        ] {
+            if let Some(body) = body {
+                fs::write(dir.join(file), format!("{head}\n{body}")).unwrap();
+            }
         }
         dir
     }

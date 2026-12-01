@@ -1367,6 +1367,9 @@ fn gst_rollforward_counts_each_control_account_once_across_repeated_postings() {
         assert_ne!(changed, original);
         changed.push_str(&format!("2026-03-31,Cedar and Pine Consulting Pty Ltd,Assets,821,GST Receivable,8210,0.00,0.00,{receivable},0.00\n"));
         fs::write(&path, changed).unwrap();
+        let rec_path = input.join("bank_rec.csv");
+        let rec_text = fs::read_to_string(&rec_path).unwrap();
+        fs::write(&rec_path, rec_text.replace("127500.00", bank)).unwrap();
         fs::write(input.join("gst_control_gl.csv"), "Date,AccountID,AccountName,Debit,Credit,Description\n2026-01-15,820,GST Payable,0.00,6000.00,First sales posting\n2026-01-16,820,GST Payable,0.00,4000.00,Second sales posting\n2026-02-20,821,GST Receivable,2500.00,0.00,GST on purchases\n").unwrap();
         let before = snapshot(&input);
         let output = tmp.join("output");
@@ -1933,7 +1936,7 @@ fn comparison_refuses_different_periods_without_changing_packs() {
     let current = tmp.join("current-bas");
     let result = fixture_command("bas", &input, &previous).output().unwrap();
     assert!(result.status.success(), "{result:?}");
-    for name in ["trial_balance.csv", "self_review.json"] {
+    for name in ["trial_balance.csv", "bank_rec.csv", "self_review.json"] {
         let path = input.join(name);
         let text = fs::read_to_string(&path).unwrap();
         fs::write(
@@ -1974,6 +1977,9 @@ fn comparison_marks_changed_gst_discrepancies_without_changing_either_not_ready_
             text.replace("7500.00", balance).replace("127500.00", bank),
         )
         .unwrap();
+        let rec_path = input.join("bank_rec.csv");
+        let rec_text = fs::read_to_string(&rec_path).unwrap();
+        fs::write(&rec_path, rec_text.replace("127500.00", bank)).unwrap();
         let before = snapshot(&input);
         let result = fixture_command("bas", &input, output).output().unwrap();
         assert_eq!(result.status.code(), Some(2), "{result:?}");

@@ -3,6 +3,7 @@
   "prepared_on": "2026-04-10",
   "engagement_type": "bas",
   "period_end": "2026-03-31",
+  "bank_accounts": ["100"],
   "assertions": {
     "pack_complete": false,
     "tie_outs_done": false,

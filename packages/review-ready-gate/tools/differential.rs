@@ -475,72 +475,6 @@ fn document_values(c: &mut Corpus) {
         );
     }
 }
-/// No `year_end` pack is compared: a `year_end` self-review lists
-/// `bank_accounts`, which the baseline refuses, and one without them is
-/// `BLOCKED` here and `READY` there.
-fn packs(c: &mut Corpus, root: &Path) {
-    for (name, profile) in [
-        ("bas-ready", "bas"),
-        ("bas-not-ready", "bas"),
-        ("bas-blocked", "bas"),
-        ("month-end-ready", "month_end"),
-    ] {
-        for tolerance in [
-            "0.01",
-            "0.010",
-            "0",
-            "0.99",
-            "1.00",
-            "0.1234567890123456789",
-        ] {
-            c.push(
-                format!("pack-{name}-{tolerance}"),
-                "review_pack",
-                vec![
-                    (
-                        "pack",
-                        Json::str(&root.join("examples").join(name).to_string_lossy()),
-                    ),
-                    ("profile", Json::str(profile)),
-                    ("tolerance", Json::str(tolerance)),
-                ],
-            );
-        }
-    }
-}
-/// A month-end pack that supplies its one optional file. Every `bas` pack
-/// lists a control the baseline lacks, so this is the case
-/// that still compares the native 'every control ran' output with the
-/// baseline's, byte for byte.
-fn complete_pack(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
-    let pack = scratch.join("month-end-complete");
-    fs::create_dir(&pack)?;
-    for entry in fs::read_dir(root.join("examples/month-end-ready"))? {
-        let entry = entry?;
-        fs::copy(entry.path(), pack.join(entry.file_name()))?;
-    }
-    let prior_findings = pack.join("prior_findings.csv");
-    fs::write(
-        &prior_findings,
-        "FindingCode,Slot,Status\nBANK_REC_BREAK,bank_rec,CLEARED\n",
-    )
-    .map_err(|error| {
-        format!(
-            "cannot write prior findings fixture {}: {error}",
-            prior_findings.display()
-        )
-    })?;
-    c.push(
-        "pack-month-end-complete",
-        "review_pack",
-        vec![
-            ("pack", Json::str(&pack.to_string_lossy())),
-            ("profile", Json::str("month_end")),
-            ("tolerance", Json::str("0.01")),
-        ],
-    );
-    Ok(())
-}
 
 fn cli_cases(c: &mut Corpus) {
     for (i, args) in [
@@ -581,58 +515,6 @@ fn cli_cases(c: &mut Corpus) {
                 Json::Array(args.iter().map(|s| Json::str(s)).collect()),
             )],
         );
-    }
-}
-
-fn runtime_cli(c: &mut Corpus, root: &Path, scratch: &Path) {
-    for (i, (profile, example)) in [
-        ("bas", "bas-ready"),
-        ("bas", "bas-not-ready"),
-        ("bas", "bas-blocked"),
-        ("month_end", "month-end-ready"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        for variant in 0..4 {
-            let input = root.join("examples").join(example);
-            let output = scratch.join(format!("cli-{i}-{variant}"));
-            let mut args = vec![
-                "gate".to_owned(),
-                "--profile".into(),
-                profile.to_string(),
-                "--pack".into(),
-                input.to_string_lossy().into_owned(),
-                "--output".into(),
-                output.to_string_lossy().into_owned(),
-            ];
-            match variant {
-                1 => args.insert(0, "--".into()),
-                2 => args.push("--".into()),
-                3 => {
-                    args[1] = "--pro".into();
-                    args[3] = "--pac".into();
-                    args[5] = "--out".into();
-                    args.extend([
-                        "--profile".into(),
-                        profile.to_string(),
-                        "--tieout-tolerance=.010".into(),
-                    ]);
-                }
-                _ => {}
-            }
-            c.push(
-                format!("cli-runtime-{example}-{variant}"),
-                "cli",
-                vec![
-                    (
-                        "args",
-                        Json::Array(args.iter().map(|s| Json::str(s)).collect()),
-                    ),
-                    ("output_files", Json::str(&output.to_string_lossy())),
-                ],
-            );
-        }
     }
 }
 
@@ -928,11 +810,7 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
     }
     Ok(())
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "builds the acknowledgement corpus cases"
-)]
-fn acknowledgements(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
+fn acknowledgements(c: &mut Corpus, scratch: &Path) -> Result<()> {
     let base = Json::object([
         ("reviewer_initials", Json::str("XY")),
         ("reviewed_on", Json::str("2026-04-12")),
@@ -968,35 +846,6 @@ fn acknowledgements(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
         let path = scratch.join(format!("note-raw-{i}.json"));
         fs::write(&path, bytes)?;
         c.push(format!("note-raw-{i}"), "review_note", vec![("path", Json::str(&path.to_string_lossy()))]);
-    }
-    for (i, (initials, date)) in [
-        ("XY", "2026-04-12"),
-        (" ab ", "2026-01-01"),
-        ("XY", "2026-03-30"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let mut document = base.clone();
-        set(&mut document, &["reviewer_initials"], Json::str(initials));
-        set(&mut document, &["reviewed_on"], Json::str(date));
-        let note = scratch.join(format!("note-bound-{i}.json"));
-        fs::write(&note, probe::encode(&document))?;
-        for example in ["bas-ready", "bas-not-ready", "bas-blocked"] {
-            c.push(
-                format!("note-pack-{i}-{example}"),
-                "review_pack",
-                vec![
-                    (
-                        "pack",
-                        Json::str(&root.join("examples").join(example).to_string_lossy()),
-                    ),
-                    ("profile", Json::str("bas")),
-                    ("tolerance", Json::str("0.01")),
-                    ("note", Json::str(&note.to_string_lossy())),
-                ],
-            );
-        }
     }
     Ok(())
 }
@@ -1071,24 +920,6 @@ fn document_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
         let documents: Vec<_> = indices.iter().map(|&i| bundles[i].clone()).collect();
         let input = root.join("examples/bas-ready");
         let document = probe::example_document_with_documents("bas", &input, "0.01", &documents)?;
-        c.push(
-            format!("document-pack-{name}"),
-            "review_pack",
-            vec![
-                ("pack", Json::str(&input.to_string_lossy())),
-                ("profile", Json::str("bas")),
-                ("tolerance", Json::str("0.01")),
-                (
-                    "documents",
-                    Json::Array(
-                        documents
-                            .iter()
-                            .map(|p| Json::str(&p.to_string_lossy()))
-                            .collect(),
-                    ),
-                ),
-            ],
-        );
         let pack = save_pack_document(scratch, &format!("document-pack-{name}"), &document)?;
         saved.push((name, pack, document));
     }
@@ -1260,201 +1091,6 @@ fn exchange(mut command: Command, corpus: &str) -> Result<String> {
     written??;
     Ok(String::from_utf8(bytes)?)
 }
-fn text(value: &Json) -> Option<String> {
-    value.as_pystr().and_then(PyStr::to_utf8)
-}
-fn unhex(hex: &str) -> Result<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) {
-        return Err("odd pack file hex".into());
-    }
-    hex.as_bytes()
-        .chunks(2)
-        .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
-        .collect()
-}
-/// `document` with its one `slot` entry left out of `controls_not_run`, that
-/// entry, and how many controls are left; `None` when it does not hold
-/// exactly one.
-fn without_control_entry(document: &Json, slot: &str) -> Option<(Json, Json, usize)> {
-    let mut document = document.clone();
-    let Some(Json::Array(controls)) = document.get_mut("controls_not_run") else {
-        return None;
-    };
-    let named = |control: &Json| control.at("slot").is_str(slot);
-    if controls.iter().filter(|c| named(c)).count() != 1 {
-        return None;
-    }
-    let entry = controls.iter().find(|c| named(c))?.clone();
-    controls.retain(|c| !named(c));
-    let left = controls.len();
-    Some((document, entry, left))
-}
-/// `text` with `old` replaced by `new`, or `None` unless `old` occurs once.
-fn replace_once(text: &str, old: &str, new: &str) -> Option<String> {
-    (text.matches(old).count() == 1).then(|| text.replacen(old, new, 1))
-}
-/// The 3 pack files with the `slot` entry, its summary line and its share of
-/// the summary's count taken out, byte for byte as the native renderer
-/// writes them; `findings.csv` is left as it is. When that leaves no control,
-/// the list gives way to what the renderer writes for none: an empty array
-/// and the 'every control ran' line.
-fn without_control_files(
-    files: &[Json],
-    entry: &Json,
-    left: usize,
-    slot: &str,
-) -> Result<Option<Json>> {
-    let [Some(json), Some(summary), Some(csv)] = [0, 1, 2].map(|i| files.get(i).and_then(text))
-    else {
-        return Ok(None);
-    };
-    let [json, summary] = [json, summary].map(|hex| unhex(&hex).map(String::from_utf8));
-    let (json, summary) = (json??, summary??);
-    let nl = if json.contains("\r\n") { "\r\n" } else { "\n" };
-    let field = |key| probe::encode(entry.at(key));
-    let block = format!(
-        "    {{{nl}      \"filename\": {},{nl}      \"reason\": {},{nl}      \"slot\": \"{slot}\"{nl}    }}",
-        field("filename"),
-        field("reason")
-    );
-    let [Some(filename), Some(reason)] = ["filename", "reason"].map(|key| text(entry.at(key)))
-    else {
-        return Ok(None);
-    };
-    let line = format!("- `{slot}` (`{filename}`): {reason}{nl}");
-    let count = |n| format!("- Controls not run: {n}.{nl}");
-    let (json, summary) = if left > 0 {
-        (
-            replace_once(&json, &format!("{block},{nl}"), ""),
-            replace_once(&summary, &line, ""),
-        )
-    } else {
-        (
-            replace_once(&json, &format!("[{nl}{block}{nl}  ]"), "[]"),
-            replace_once(
-                &summary,
-                &format!(
-                    "The status above says nothing about these controls. They had no usable input, so they reached no verdict:{nl}{line}"
-                ),
-                &format!("Every control this engagement profile configures ran.{nl}"),
-            ),
-        )
-    };
-    let summary = summary.and_then(|s| replace_once(&s, &count(left + 1), &count(left)));
-    let (Some(json), Some(summary)) = (json, summary) else {
-        return Ok(None);
-    };
-    Ok(Some(Json::Array(
-        [json.into_bytes(), summary.into_bytes()]
-            .iter()
-            .map(|bytes| Json::str(&hex(bytes)))
-            .chain([Json::str(&csv)])
-            .collect(),
-    )))
-}
-/// `stdout` with `slot` left out of its one 'did not run' line, and the line
-/// left out when it names no other control; `None` unless exactly one such
-/// line names it.
-fn without_control_line(stdout: &str, slot: &str) -> Option<String> {
-    const PREFIX: &str = "review-ready: ";
-    const MARK: &str = " control(s) did not run: ";
-    let mut found = 0;
-    let mut out = String::new();
-    for line in stdout.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        let parsed = body
-            .strip_prefix(PREFIX)
-            .and_then(|rest| rest.split_once(MARK));
-        let Some((count, slots)) = parsed else {
-            out.push_str(line);
-            continue;
-        };
-        let slots: Vec<_> = slots.split(", ").collect();
-        let kept: Vec<_> = slots.iter().copied().filter(|s| *s != slot).collect();
-        if count != slots.len().to_string() || kept.len() + 1 != slots.len() {
-            return None;
-        }
-        found += 1;
-        if !kept.is_empty() {
-            out.push_str(&format!(
-                "{PREFIX}{}{MARK}{}{}",
-                kept.len(),
-                kept.join(", "),
-                &line[body.len()..]
-            ));
-        }
-    }
-    (found == 1).then_some(out)
-}
-/// The native result as the baseline would give it, whose profile has no
-/// `slot` control: that one entry taken out of the pack, the pack files and
-/// the 'did not run' line. Every other field and byte is still compared.
-/// `None` when the result does not carry exactly that entry where the native
-/// renderer puts it.
-fn without_absent_control(native: &str, slot: &str) -> Result<Option<String>> {
-    let mut result = probe::decode(native)?;
-    let Some(ok) = result.get_mut("ok") else {
-        return Ok(None);
-    };
-    let Some(Json::Array(files)) = ok.get("files") else {
-        return Ok(None);
-    };
-    let Some(json) = files.first().and_then(text) else {
-        return Ok(None);
-    };
-    let document = probe::decode(&String::from_utf8(unhex(&json)?)?)?;
-    let same_pack = ok
-        .get("pack")
-        .is_none_or(|pack| probe::encode(pack) == probe::encode(&document));
-    let Some((projected, entry, left)) =
-        without_control_entry(&document, slot).filter(|_| same_pack)
-    else {
-        return Ok(None);
-    };
-    let Some(files) = without_control_files(files, &entry, left, slot)? else {
-        return Ok(None);
-    };
-    *ok.get_mut("files").expect("checked above") = files;
-    if let Some(pack) = ok.get_mut("pack") {
-        *pack = projected;
-    }
-    if let Some(stdout) = ok.get_mut("stdout") {
-        let Some(line) = text(stdout).and_then(|s| without_control_line(&s, slot)) else {
-            return Ok(None);
-        };
-        *stdout = Json::str(&line);
-    }
-    Ok(Some(probe::encode(&result)))
-}
-/// The optional slots a case's profile has here and lacks in the baseline, in
-/// slot order, so that the native result lists more controls not run:
-/// `bank_rec` and `paygw_control_gl` in `bas`.
-/// The `note-pack-` and `document-pack-` cases review the `bas` examples.
-fn slots_the_baseline_lacks(name: &str) -> &'static [&'static str] {
-    let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| name.starts_with(prefix));
-    if starts(&[
-        "pack-bas-",
-        "cli-runtime-bas-",
-        "note-pack-",
-        "document-pack-",
-    ]) {
-        &["bank_rec", "paygw_control_gl"]
-    } else {
-        &[]
-    }
-}
-/// The native result with each of `slots` taken out in turn, or `None` when
-/// any is not there to take out.
-fn without_absent_controls(native: &str, slots: &[&str]) -> Result<Option<String>> {
-    let mut result = native.to_owned();
-    for slot in slots {
-        let Some(next) = without_absent_control(&result, slot)? else {
-            return Ok(None);
-        };
-        result = next;
-    }
-    Ok(Some(result))
-}
 #[expect(
     clippy::too_many_lines,
     reason = "runs the differential stages in order"
@@ -1485,17 +1121,11 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     csvs(&mut corpus);
     self_reviews(&mut corpus);
     document_values(&mut corpus);
-    // Packs come from this crate's fabricated examples, not the baseline's: their
-    // bas trial balances hold the GST control account the native roll-forward
-    // needs, a row the baseline only adds to its balanced totals.
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"));
-    packs(&mut corpus, fixtures);
-    complete_pack(&mut corpus, fixtures, &scratch.0)?;
     cli_cases(&mut corpus);
-    runtime_cli(&mut corpus, fixtures, &scratch.0);
     saved_packs(&mut corpus, fixtures, &scratch.0)?;
     document_packs(&mut corpus, fixtures, &scratch.0)?;
-    acknowledgements(&mut corpus, fixtures, &scratch.0)?;
+    acknowledgements(&mut corpus, &scratch.0)?;
     let names: Vec<_> = corpus
         .0
         .iter()
@@ -1525,17 +1155,8 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     }
     let mut mismatches = 0;
     let mut presentation = 0;
-    let mut recorded = 0;
     for ((name, actual), expected) in names.iter().zip(actual.lines()).zip(expected.lines()) {
         if !probe::equivalent(actual, expected)? {
-            let slots = slots_the_baseline_lacks(name);
-            if !slots.is_empty()
-                && let Some(native) = without_absent_controls(actual, slots)?
-                && probe::equivalent(&native, expected)?
-            {
-                recorded += 1;
-                continue;
-            }
             if name.starts_with("cli-presentation-") {
                 let native = probe::decode(actual)?;
                 let python = probe::decode(expected)?;
@@ -1558,7 +1179,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
         }
     }
     println!(
-        "seed {seed}: {actual_count} value/file/CLI cases; {presentation} CLI presentation differences; {recorded} recorded bas coverage differences; {mismatches} unexplained differences"
+        "seed {seed}: {actual_count} value/file/CLI cases; {presentation} CLI presentation differences; {mismatches} unexplained differences"
     );
     if mismatches != 0 {
         return Err("differential failed".into());

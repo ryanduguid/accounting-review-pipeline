@@ -72,16 +72,18 @@ fn the_bas_profile_still_needs_gst_and_reads_an_optional_paygw_file() {
             .flatten()
             .any(|c| c.slot == "paygw_control_gl")
     );
-    let tmp = TempDir::new();
-    let dir = pack(&tmp, &[]);
-    fs::write(
-        dir.join("self_review.json"),
-        fs::read_to_string(dir.join("self_review.json"))
+    let bas_review =
+        fs::read_to_string(test_support::examples().join("ias-ready/self_review.json"))
             .unwrap()
-            .replace("\"ias\"", "\"bas\""),
-    )
-    .unwrap();
-    let pack = run("bas", &dir).unwrap();
+            .replace("\"ias\"", "\"bas\", \"bank_accounts\": [\"100\"]");
+    let bank_rec = "AccountID,StatementBalance,GLBalance,AsAtDate,Status\n100,31200.00,31200.00,2026-01-31,RECONCILED\n";
+    let pack = review(
+        "bas",
+        &[
+            ("self_review.json", &bas_review),
+            ("bank_rec.csv", bank_rec),
+        ],
+    );
     assert_eq!(
         reasons(&pack),
         [
@@ -325,7 +327,8 @@ PAYGW_OPENING,100.00
 ";
     let review = fs::read_to_string(test_support::examples().join("ias-ready/self_review.json"))
         .unwrap()
-        .replace("\"ias\"", "\"bas\"");
+        .replace("\"ias\"", "\"bas\", \"bank_accounts\": [\"100\"]");
+    let bank_rec = "AccountID,StatementBalance,GLBalance,AsAtDate,Status\n100,49650.00,49650.00,2026-01-31,RECONCILED\n";
     let tmp = TempDir::new();
     let dir = pack(
         &tmp,
@@ -335,6 +338,7 @@ PAYGW_OPENING,100.00
             (CONTROL, &control(&[("2026-01-15", "50.00")])),
             (STATEMENT, statement),
             ("self_review.json", &review),
+            ("bank_rec.csv", bank_rec),
         ],
     );
     let pack = run("bas", &dir).unwrap();

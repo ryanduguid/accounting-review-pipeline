@@ -25,7 +25,7 @@
       "fixture": "evaluation/missing_evidence/packs/no_bank_reconciliation",
       "change": {"removed": ["bank_rec.csv"]},
       "expected_status": "NOT_READY",
-      "expected_findings": ["MISSING_ARTEFACT"],
+      "expected_findings": ["MISSING_ARTEFACT", "BANK_REC_UNVERIFIED"],
       "expected_controls_not_run": ["prior_findings"]
     },
     {
@@ -34,7 +34,7 @@
       "fixture": "evaluation/missing_evidence/packs/empty_bank_reconciliation",
       "change": {"emptied": ["bank_rec.csv"]},
       "expected_status": "NOT_READY",
-      "expected_findings": ["EMPTY_ARTEFACT"],
+      "expected_findings": ["EMPTY_ARTEFACT", "BANK_REC_UNVERIFIED"],
       "expected_controls_not_run": ["prior_findings"]
     },
     {
