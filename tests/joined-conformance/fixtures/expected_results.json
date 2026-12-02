@@ -11,7 +11,20 @@
         "090",
         "800"
       ],
-      "amounts": [["1200", "0", "15234.5", "0"], ["0", "1200", "0", "15234.5"]],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
       "review_commands": {
         "accept": true
       },
@@ -28,7 +41,26 @@
         "0000",
         "0800"
       ],
-      "amounts": [["1200", "0", "15234.5", "0"], ["0", "0", "100", "0"], ["0", "1200", "0", "15334.5"]],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "100",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15334.5"
+        ]
+      ],
       "review_commands": {
         "accept": true
       },
@@ -44,7 +76,20 @@
         "090",
         "800"
       ],
-      "amounts": [["1200", "0", "15234.5", "0"], ["0", "1200", "0", "15234.5"]],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
       "review_commands": {
         "accept": true
       },
@@ -60,7 +105,20 @@
         "090",
         "800"
       ],
-      "amounts": [["1200", "0", "15234.5", "0"], ["0", "1200", "0", "15234.5"]],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
       "review_commands": {
         "accept": true
       },
@@ -76,7 +134,20 @@
         "090",
         "800"
       ],
-      "amounts": [["1200", "0", "15234.5", "0"], ["0", "1200", "0", "15234.5"]],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
       "review_commands": {
         "accept": true
       },
@@ -93,7 +164,20 @@
         "090",
         "800"
       ],
-      "amounts": [["1200", "0", "15234.5", "0"], ["0", "1200", "0", "15234.5"]],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
       "review_commands": {
         "accept": false,
         "error_contains": "invalid Debit"
@@ -106,8 +190,24 @@
       "id": "header_order",
       "fixture": "failing_header_order.csv",
       "tenant": "Catherby Fisheries Pty Ltd",
-      "account_codes": ["090", "800"],
-      "amounts": [["1200.0", "0.0", "15234.5", "0.0"], ["0.0", "1200.0", "0.0", "15234.5"]],
+      "account_codes": [
+        "090",
+        "800"
+      ],
+      "amounts": [
+        [
+          "1200.0",
+          "0.0",
+          "15234.5",
+          "0.0"
+        ],
+        [
+          "0.0",
+          "1200.0",
+          "0.0",
+          "15234.5"
+        ]
+      ],
       "review_commands": {
         "accept": true
       },
@@ -198,6 +298,208 @@
       "ledger_gate": {
         "accept": false,
         "error_contains": "exactly one tenant and report date"
+      }
+    },
+    {
+      "id": "bom_utf8",
+      "fixture": "bom_utf8.csv",
+      "tenant": "Catherby Fisheries Pty Ltd",
+      "account_codes": [
+        "090",
+        "800"
+      ],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
+      "review_commands": {
+        "accept": true
+      },
+      "ledger_gate": {
+        "accept": true
+      }
+    },
+    {
+      "id": "blank_account_code",
+      "fixture": "blank_account_code.csv",
+      "tenant": "Catherby Fisheries Pty Ltd",
+      "account_codes": [
+        "",
+        "800"
+      ],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
+      "review_commands": {
+        "accept": true
+      },
+      "ledger_gate": {
+        "accept": true
+      }
+    },
+    {
+      "id": "underscore_spelling",
+      "fixture": "underscore_spelling.csv",
+      "tenant": "Catherby Fisheries Pty Ltd",
+      "account_codes": [
+        "090",
+        "800"
+      ],
+      "amounts": [
+        [
+          "1200",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1200",
+          "0",
+          "15234.5"
+        ]
+      ],
+      "review_commands": {
+        "accept": false,
+        "error_contains": "invalid Debit"
+      },
+      "ledger_gate": {
+        "accept": true
+      }
+    },
+    {
+      "id": "mixed_dates",
+      "fixture": "failing_mixed_dates.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "must contain exactly one ReportDate"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "exactly one tenant and report date"
+      }
+    },
+    {
+      "id": "empty_rows",
+      "fixture": "failing_empty_rows.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "no trial-balance rows were supplied"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "at least one account row"
+      }
+    },
+    {
+      "id": "short_row",
+      "fixture": "failing_short_row.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "row 2 has invalid YTDCredit"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "CSV row 2 YTDCredit must be a decimal string"
+      }
+    },
+    {
+      "id": "duplicate_header",
+      "fixture": "failing_duplicate_header.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "duplicate column heading(s): AccountName"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "declared order"
+      }
+    },
+    {
+      "id": "basic_iso_date",
+      "fixture": "basic_iso_date.csv",
+      "tenant": "Catherby Fisheries Pty Ltd",
+      "account_codes": [
+        "090",
+        "800"
+      ],
+      "amounts": [
+        [
+          "1250",
+          "0",
+          "15234.5",
+          "0"
+        ],
+        [
+          "0",
+          "1250",
+          "0",
+          "15234.5"
+        ]
+      ],
+      "review_commands": {
+        "accept": false,
+        "error_contains": "ReportDate must be an ISO date"
+      },
+      "ledger_gate": {
+        "accept": true
+      }
+    },
+    {
+      "id": "non_calendar_date",
+      "fixture": "failing_non_calendar_date.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "ReportDate must be an ISO date"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "ReportDate must be ISO YYYY-MM-DD"
+      }
+    },
+    {
+      "id": "special_number",
+      "fixture": "failing_special_number.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "invalid Debit"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "Debit must be finite"
+      }
+    },
+    {
+      "id": "control_character",
+      "fixture": "failing_control_character.csv",
+      "review_commands": {
+        "accept": false,
+        "error_contains": "control or formatting character"
+      },
+      "ledger_gate": {
+        "accept": false,
+        "error_contains": "must not contain control characters"
       }
     }
   ],
