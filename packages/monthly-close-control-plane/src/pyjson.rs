@@ -339,6 +339,31 @@ impl<R: std::io::Read> Stream<R> {
         None
     }
 
+    pub fn strip_leading_bom(&mut self) {
+        if self.peek(0) == Some(0xFEFF) {
+            self.buf.remove(self.cursor);
+        }
+    }
+
+    pub fn drain_for_stream_error(&mut self) {
+        while !self.eof {
+            self.buf.clear();
+            self.cursor = 0;
+            self.fill();
+        }
+    }
+
+    fn finish_stream(&mut self) -> Result<(), LoadError> {
+        self.skip_ws();
+        if self.peek(0).is_some() {
+            return Err(self.invalid("Extra data"));
+        }
+        if self.io_error.is_some() || self.utf8_error {
+            return Err(LoadError::Invalid);
+        }
+        Ok(())
+    }
+
     pub fn parse_document(&mut self) -> Result<Json, (LoadError, Option<String>)> {
         let result = (|| {
             if self.peek(0) == Some(0xFEFF) {
@@ -346,10 +371,7 @@ impl<R: std::io::Read> Stream<R> {
             }
             self.skip_ws();
             let value = self.value()?;
-            self.skip_ws();
-            if self.peek(0).is_some() {
-                return Err(self.invalid("Extra data"));
-            }
+            self.finish_stream()?;
             Ok(value)
         })();
         result.map_err(|error| (error, self.format_diagnostic()))
@@ -378,10 +400,7 @@ impl<R: std::io::Read> Stream<R> {
             } else {
                 (self.value()?, false)
             };
-            self.skip_ws();
-            if self.peek(0).is_some() {
-                return Err(self.invalid("Extra data"));
-            }
+            self.finish_stream()?;
             Ok(value)
         })();
         result.map_err(|error| (error, self.format_diagnostic()))
@@ -397,12 +416,15 @@ impl<R: std::io::Read> Stream<R> {
         let state = self.reader.as_mut().expect("reader while not at EOF");
         let mut chunk = [0u8; 16384];
         chunk[..state.carry_len].copy_from_slice(&state.carry[..state.carry_len]);
-        let read = match state.reader.read(&mut chunk[state.carry_len..]) {
-            Ok(n) => n,
-            Err(error) => {
-                self.io_error = Some(error);
-                self.eof = true;
-                return;
+        let read = loop {
+            match state.reader.read(&mut chunk[state.carry_len..]) {
+                Ok(n) => break n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    self.io_error = Some(error);
+                    self.eof = true;
+                    return;
+                }
             }
         };
         let total = state.carry_len + read;
@@ -798,7 +820,10 @@ impl<R: std::io::Read> Stream<R> {
     pub fn object_strings<const N: usize>(
         &mut self,
         columns: [&str; N],
-    ) -> Result<Result<[String; N], Option<usize>>, LoadError> {
+    ) -> Result<Option<([String; N], u16)>, LoadError> {
+        const {
+            assert!(N < 16);
+        }
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             self.depth -= 1;
@@ -833,7 +858,7 @@ impl<R: std::io::Read> Stream<R> {
     fn read_flat_strings<const N: usize>(
         &mut self,
         columns: [&str; N],
-    ) -> Result<Result<[String; N], Option<usize>>, LoadError> {
+    ) -> Result<Option<([String; N], u16)>, LoadError> {
         let mut values: [Option<String>; N] = std::array::from_fn(|_| None);
         let mut seen_extra: Vec<PyStr> = Vec::new();
         let (mut seen_mask, mut surrogate_mask, mut fallback) = (0u16, 0u16, false);
@@ -867,15 +892,12 @@ impl<R: std::io::Read> Stream<R> {
         }
         if fallback {
             Self::check_fallback_dups(columns, seen_mask, seen_extra)?;
-            return Ok(Err(None));
+            return Ok(None);
         }
         if seen_mask != (1u16 << N) - 1 {
-            return Ok(Err(None));
+            return Ok(None);
         }
-        Ok(match (0..N).find(|&i| (surrogate_mask & (1 << i)) != 0) {
-            Some(col) => Err(Some(col)),
-            None => Ok(values.map(Option::unwrap)),
-        })
+        Ok(Some((values.map(Option::unwrap), surrogate_mask)))
     }
 }
 
@@ -1749,11 +1771,11 @@ mod tests {
         assert_eq!(
             seen,
             vec![
-                Err(None),
-                Ok(["1".into(), "2".into()]),
-                Err(None),
-                Err(None),
-                Err(Some(1)),
+                None,
+                Some((["1".into(), "2".into()], 0)),
+                None,
+                None,
+                Some((["ok".into(), String::new()], 0b10)),
             ]
         );
 
@@ -1835,5 +1857,87 @@ mod tests {
             ),
             PyStr::from(r#""\b\t\n\f\r\"\\\u0001a""#),
         );
+    }
+
+    #[test]
+    fn stream_strips_single_bom_retries_interrupted_and_catches_trailing_errors() {
+        use std::io::Read;
+
+        let mut single_bom = from_reader("\u{feff}{\"k\":1}".as_bytes());
+        single_bom.strip_leading_bom();
+        assert!(single_bom.parse_document().unwrap().at("k").is_int(1));
+
+        let mut double_bom = from_reader("\u{feff}\u{feff}{\"k\":1}".as_bytes());
+        double_bom.strip_leading_bom();
+        assert_eq!(
+            double_bom.parse_document().unwrap_err().0,
+            LoadError::Invalid
+        );
+
+        let mut trailing_utf8 = from_reader(b"{}\xff".as_slice());
+        assert_eq!(
+            trailing_utf8.parse_document().unwrap_err().0,
+            LoadError::Invalid
+        );
+        assert!(matches!(
+            trailing_utf8.take_stream_error(),
+            Some(StreamError::Utf8)
+        ));
+
+        struct TrailingIoReader<'a>(&'a [u8], usize);
+        impl Read for TrailingIoReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.1 == 0 {
+                    self.1 = 1;
+                    let n = buf.len().min(self.0.len());
+                    buf[..n].copy_from_slice(&self.0[..n]);
+                    return Ok(n);
+                }
+                Err(std::io::Error::other("trailing io failure"))
+            }
+        }
+        let mut trailing_io = from_reader(TrailingIoReader(b"{\"items\":[]} ", 0));
+        assert_eq!(
+            trailing_io
+                .parse_object_with_array("items", |_, _| Ok(()))
+                .unwrap_err()
+                .0,
+            LoadError::Invalid
+        );
+        assert!(matches!(
+            trailing_io.take_stream_error(),
+            Some(StreamError::Io(_))
+        ));
+
+        let mut early_err = from_reader(b"{bad}\xff".as_slice());
+        assert_eq!(
+            early_err.parse_document().unwrap_err().0,
+            LoadError::Invalid
+        );
+        early_err.drain_for_stream_error();
+        assert!(matches!(
+            early_err.take_stream_error(),
+            Some(StreamError::Utf8)
+        ));
+
+        struct InterruptOnceReader<'a>(&'a [u8], bool);
+        impl Read for InterruptOnceReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.1 {
+                    self.1 = true;
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "interrupted",
+                    ));
+                }
+                let n = buf.len().min(self.0.len());
+                buf[..n].copy_from_slice(&self.0[..n]);
+                self.0 = &self.0[n..];
+                Ok(n)
+            }
+        }
+        let mut interrupted = from_reader(InterruptOnceReader(b"{\"k\":1}", false));
+        assert!(interrupted.parse_document().unwrap().at("k").is_int(1));
+        assert!(interrupted.take_stream_error().is_none());
     }
 }

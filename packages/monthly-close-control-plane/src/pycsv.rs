@@ -295,13 +295,29 @@ pub enum CsvStreamError {
     Csv(CsvError),
 }
 
+fn peek_next_byte(reader: &mut impl std::io::BufRead) -> std::io::Result<Option<u8>> {
+    loop {
+        match reader.fill_buf() {
+            Ok(chunk) => return Ok(chunk.first().copied()),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn read_physical_line(
     reader: &mut impl std::io::BufRead,
     out: &mut Vec<u8>,
 ) -> std::io::Result<bool> {
     out.clear();
     loop {
-        let chunk = reader.fill_buf()?;
+        let chunk = loop {
+            match reader.fill_buf() {
+                Ok(chunk) => break chunk,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        };
         if chunk.is_empty() {
             return Ok(!out.is_empty());
         }
@@ -309,7 +325,7 @@ fn read_physical_line(
             let term = chunk[pos];
             out.extend_from_slice(&chunk[..=pos]);
             reader.consume(pos + 1);
-            if term == b'\r' && reader.fill_buf()?.first() == Some(&b'\n') {
+            if term == b'\r' && peek_next_byte(reader)? == Some(b'\n') {
                 out.push(b'\n');
                 reader.consume(1);
             }
@@ -339,8 +355,30 @@ impl<R: std::io::BufRead> StreamDictReader<R> {
             bom_checked: false,
             fieldnames: None,
         };
-        stream.fieldnames = stream.next_raw().transpose()?;
+        stream.fieldnames = match stream.next_raw().transpose() {
+            Ok(fields) => fields,
+            Err(CsvStreamError::Csv(error)) => {
+                stream.validate_remaining()?;
+                return Err(CsvStreamError::Csv(error));
+            }
+            Err(error) => return Err(error),
+        };
         Ok(stream)
+    }
+
+    pub fn validate_remaining(&mut self) -> Result<(), CsvStreamError> {
+        let mut saw_utf8 = false;
+        while read_physical_line(&mut self.reader, &mut self.raw_line)
+            .map_err(CsvStreamError::Io)?
+        {
+            if std::str::from_utf8(&self.raw_line).is_err() {
+                saw_utf8 = true;
+            }
+        }
+        if saw_utf8 {
+            return Err(CsvStreamError::Utf8);
+        }
+        Ok(())
     }
 
     pub fn line_num(&self) -> usize {
@@ -593,6 +631,86 @@ mod tests {
         assert!(matches!(
             StreamDictReader::new(BufReader::new(Broken)),
             Err(CsvStreamError::Io(_))
+        ));
+
+        enum Step {
+            Interrupt,
+            Bytes(&'static [u8]),
+            OtherErr,
+        }
+        struct FaultReader(std::collections::VecDeque<Step>);
+        impl Read for FaultReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.0.pop_front() {
+                    Some(Step::Interrupt) => Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "interrupted",
+                    )),
+                    Some(Step::Bytes(bytes)) => {
+                        let n = buf.len().min(bytes.len());
+                        buf[..n].copy_from_slice(&bytes[..n]);
+                        if n < bytes.len() {
+                            self.0.push_front(Step::Bytes(&bytes[n..]));
+                        }
+                        Ok(n)
+                    }
+                    Some(Step::OtherErr) => Err(std::io::Error::other("read failed")),
+                    None => Ok(0),
+                }
+            }
+        }
+        let mut retried = StreamDictReader::new(BufReader::with_capacity(
+            4,
+            FaultReader(
+                [
+                    Step::Interrupt,
+                    Step::Bytes(b"A,B\r"),
+                    Step::Interrupt,
+                    Step::Bytes(b"\n1,2\n"),
+                ]
+                .into(),
+            ),
+        ))
+        .unwrap();
+        assert_eq!(
+            retried.next_row().unwrap().unwrap().values[1].as_deref(),
+            Some("2")
+        );
+        assert!(retried.validate_remaining().is_ok());
+
+        let cr_err = StreamDictReader::new(BufReader::with_capacity(
+            4,
+            FaultReader([Step::Bytes(b"A,B\r"), Step::OtherErr].into()),
+        ));
+        assert!(matches!(cr_err, Err(CsvStreamError::Io(_))));
+
+        let mut tail_utf8 = StreamDictReader::new(Cursor::new(b"A,B\n1,2\n\xff\n")).unwrap();
+        let _ = tail_utf8.next_row().unwrap().unwrap();
+        assert!(matches!(
+            tail_utf8.validate_remaining(),
+            Err(CsvStreamError::Utf8)
+        ));
+
+        let mut tail_io = StreamDictReader::new(BufReader::with_capacity(
+            4,
+            FaultReader([Step::Bytes(b"A,B\n"), Step::OtherErr].into()),
+        ))
+        .unwrap();
+        assert!(matches!(
+            tail_io.validate_remaining(),
+            Err(CsvStreamError::Io(_))
+        ));
+
+        let mut hdr_limit = vec![b'x'; FIELD_LIMIT + 1];
+        hdr_limit.extend_from_slice(b"\n\xff");
+        assert!(matches!(
+            StreamDictReader::new(Cursor::new(hdr_limit.as_slice())),
+            Err(CsvStreamError::Utf8)
+        ));
+        let hdr_limit_ok = format!("{}\n1,2\n", "x".repeat(FIELD_LIMIT + 1));
+        assert!(matches!(
+            StreamDictReader::new(Cursor::new(hdr_limit_ok.as_bytes())),
+            Err(CsvStreamError::Csv(CsvError::FieldLimit))
         ));
     }
 }

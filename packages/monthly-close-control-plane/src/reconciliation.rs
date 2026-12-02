@@ -151,9 +151,21 @@ pub fn transposition_hints(pack: &Json) -> Vec<Json> {
         .collect()
 }
 
-fn clean_entry_fields(path: &Path, row: usize, raw: [&str; 9]) -> Result<[String; 9]> {
+fn clean_entry_fields(
+    path: &Path,
+    row: usize,
+    raw: [&str; 9],
+    surrogate_mask: u16,
+) -> Result<[String; 9]> {
     let mut out: [String; 9] = Default::default();
     for (col, value) in raw.into_iter().enumerate() {
+        if (surrogate_mask & (1 << col)) != 0 {
+            return Err(format!(
+                "{}: row {row} {} contains a control or formatting character.",
+                pypath::text(path),
+                COLUMNS[col]
+            ));
+        }
         out[col] = loader::input_text(Some(value), COLUMNS[col], row, path, matches!(col, 5 | 6))?;
     }
     Ok(out)
@@ -205,6 +217,7 @@ fn parse_entry(
     path: &Path,
     row: usize,
     raw: [&str; 9],
+    surrogate_mask: u16,
 ) -> Result<Entry> {
     let [
         t,
@@ -216,7 +229,7 @@ fn parse_entry(
         description,
         raw_debit,
         raw_credit,
-    ] = clean_entry_fields(path, row, raw)?;
+    ] = clean_entry_fields(path, row, raw, surrogate_mask)?;
     if [t.as_str(), a.as_str(), c.as_str()] != expected_identity {
         return Err(format!(
             "{}: row {row} belongs to a different tenant, account or currency.",
@@ -386,26 +399,20 @@ fn push_opening_item<R: Read>(
     let flat = stream.object_strings(COLUMNS)?;
     if first_item_err.is_none() {
         match flat {
-            Ok(fields) => match parse_entry(
+            Some((fields, surrogate_mask)) => match parse_entry(
                 expected_identity,
                 path,
                 row,
                 fields.each_ref().map(String::as_str),
+                surrogate_mask,
             ) {
                 Ok(entry) => items.push(entry),
                 Err(err) => *first_item_err = Some(err),
             },
-            Err(None) => {
+            None => {
                 *first_item_err = Some(format!(
                     "{}: row {row} must contain every transaction field as text.",
                     pypath::text(path),
-                ));
-            }
-            Err(Some(col)) => {
-                *first_item_err = Some(format!(
-                    "{}: row {row} {} contains a control or formatting character.",
-                    pypath::text(path),
-                    COLUMNS[col]
                 ));
             }
         }
@@ -421,6 +428,7 @@ fn read_opening_from<R: Read>(
     start: Date,
 ) -> Result<(Vec<Entry>, Notes)> {
     let mut stream = pyjson::from_reader(reader);
+    stream.strip_leading_bom();
     let mut items = Vec::new();
     let mut first_item_err: Option<String> = None;
     let parsed = stream.parse_object_with_array("items", |s, index| {
@@ -433,6 +441,7 @@ fn read_opening_from<R: Read>(
             &mut first_item_err,
         )
     });
+    stream.drain_for_stream_error();
     if let Some(stream_err) = stream.take_stream_error() {
         return Err(match stream_err {
             StreamError::Io(e) => loader::open_error(e, path, "Opening items"),
@@ -508,21 +517,42 @@ fn stream_csv<const N: usize>(
     mut on_row: impl FnMut(usize, [&str; N]) -> Result<()>,
 ) -> Result<()> {
     let mut csv = StreamDictReader::new(reader).map_err(|e| csv_stream_error(e, path, label))?;
-    let col_map = loader::check_csv_headers(csv.fieldnames.as_deref(), &required, path)?;
+    let finish = |csv: &mut StreamDictReader<_>, err: String| match csv.validate_remaining() {
+        Ok(()) => err,
+        Err(e) => csv_stream_error(e, path, label),
+    };
+    let col_map = match loader::check_csv_headers(csv.fieldnames.as_deref(), &required, path) {
+        Ok(map) => map,
+        Err(err) => return Err(finish(&mut csv, err)),
+    };
     while let Some(row) = csv.next_record() {
         let number = csv.line_num();
-        let row = row.map_err(|e| csv_stream_error(e, path, label))?;
+        let row = match row {
+            Ok(row) => row,
+            Err(CsvStreamError::Csv(e)) => {
+                return Err(finish(
+                    &mut csv,
+                    csv_stream_error(CsvStreamError::Csv(e), path, label),
+                ));
+            }
+            Err(e) => return Err(csv_stream_error(e, path, label)),
+        };
         if row.len() > N {
-            return Err(format!(
-                "{}: row {number} has more fields than its header.",
-                pypath::text(path)
+            return Err(finish(
+                &mut csv,
+                format!(
+                    "{}: row {number} has more fields than its header.",
+                    pypath::text(path)
+                ),
             ));
         }
         if row.len() < N {
-            return Err(missing_error(number));
+            return Err(finish(&mut csv, missing_error(number)));
         }
         let fields = std::array::from_fn(|i| row[col_map[i]].as_str());
-        on_row(number, fields)?;
+        if let Err(err) = on_row(number, fields) {
+            return Err(finish(&mut csv, err));
+        }
     }
     Ok(())
 }
@@ -769,7 +799,7 @@ fn read_transactions_from(
             )
         },
         |row_num, raw| {
-            let entry = parse_entry(expected_identity, path, row_num, raw)?;
+            let entry = parse_entry(expected_identity, path, row_num, raw, 0)?;
             if !(start <= entry.date && entry.date <= end) {
                 return Err(format!(
                     "{}: row {row_num} falls outside the reporting period.",
@@ -1781,7 +1811,7 @@ mod tests {
             "$1,000.00",
             "0",
         ];
-        assert!(parse_entry(exp, p, 2, ok).is_ok());
+        assert!(parse_entry(exp, p, 2, ok, 0).is_ok());
         for (idx, val, want) in [
             (0, "Other", "different tenant"),
             (3, "@bad", "invalid TransactionID"),
@@ -1799,7 +1829,7 @@ mod tests {
                 "0",
             ];
             row[idx] = val;
-            assert!(parse_entry(exp, p, 2, row).unwrap_err().contains(want));
+            assert!(parse_entry(exp, p, 2, row, 0).unwrap_err().contains(want));
         }
         let dup_csv = format!("{TRANSACTIONS}Synthetic,CLEAR,AUD,T1,2026-09-03,R,Dup,1,0\n");
         let err = reconcile_with(&config(), &mut |path, _| {
@@ -1921,6 +1951,104 @@ mod tests {
             read_opening_from(BrokenReader, &open, &id, exp, start)
                 .unwrap_err()
                 .contains("could not be read")
+        );
+
+        let bom_item = r#"{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD","TransactionID":"T\ud800","Date":"2026-08-01","Reference":"","Description":"","Debit":"1","Credit":"0"}"#;
+        let bom_ok = wrap("1", &bom_item.replace(r"T\ud800", "T1"));
+        assert_eq!(
+            read_opening_from(
+                format!("\u{feff}{bom_ok}").as_bytes(),
+                &open,
+                &id,
+                exp,
+                start
+            )
+            .unwrap()
+            .0
+            .len(),
+            1
+        );
+        assert!(
+            read_opening_from(
+                format!("\u{feff}\u{feff}{bom_ok}").as_bytes(),
+                &open,
+                &id,
+                exp,
+                start
+            )
+            .unwrap_err()
+            .contains("Unexpected UTF-8 BOM")
+        );
+
+        let dir2 = crate::test_support::TempDir::new();
+        let (tx, bom_open) = (dir2.join("tx.csv"), dir2.join("bom_open.json"));
+        let csv_ok = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit\nSynthetic,CLEAR,AUD,T2,2026-09-02,S,Pay,0,1.00\n";
+        let open_bytes = format!("\u{feff}{bom_ok}").into_bytes();
+        std::fs::write(&tx, csv_ok).unwrap();
+        std::fs::write(&bom_open, &open_bytes).unwrap();
+        let pack = reconcile(&ReconcileConfig {
+            transactions: tx,
+            opening_balance: "1.00".into(),
+            closing_balance: "0.00".into(),
+            opening_items: Some(bom_open),
+            decisions: None,
+            ..config()
+        })
+        .unwrap();
+        assert!(
+            pack.at("source_sha256")
+                .at("opening_items")
+                .at("sha256")
+                .is_str(&crate::sha256(&open_bytes))
+        );
+
+        let mut tx_bad_utf8 = format!("{}\nSynthetic,bad\n", COLUMNS.join(",")).into_bytes();
+        tx_bad_utf8.extend_from_slice(b"\xff\n");
+        assert!(
+            read_transactions_from(
+                BufReader::new(tx_bad_utf8.as_slice()),
+                &open,
+                exp,
+                start,
+                date("2026-09-30").unwrap(),
+                0
+            )
+            .unwrap_err()
+            .contains("Transactions could not be read as UTF-8")
+        );
+        assert!(
+            read_opening_from(b"{bad}\xff".as_slice(), &open, &id, exp, start)
+                .unwrap_err()
+                .contains("Opening items could not be read as UTF-8")
+        );
+
+        let bad_csv_field = format!("{}\n{}", COLUMNS.join(","), "x".repeat(131_073));
+        assert!(
+            read_transactions_from(
+                BufReader::new(bad_csv_field.as_bytes()),
+                &open,
+                exp,
+                start,
+                date("2026-09-30").unwrap(),
+                0
+            )
+            .unwrap_err()
+            .contains("Transactions is not valid CSV")
+        );
+
+        let col0_and_surr = base_item
+            .replace(r#""Tenant":"Synthetic""#, r#""Tenant":"""#)
+            .replace(r#""Description":"""#, r#""Description":"\ud800""#);
+        assert!(
+            read_opening_from(wrap("1", &col0_and_surr).as_bytes(), &open, &id, exp, start)
+                .unwrap_err()
+                .contains("has an empty Tenant.")
+        );
+        let surr_desc = base_item.replace(r#""Description":"""#, r#""Description":"\ud800""#);
+        assert!(
+            read_opening_from(wrap("1", &surr_desc).as_bytes(), &open, &id, exp, start)
+                .unwrap_err()
+                .contains("row 1 Description contains a control or formatting character.")
         );
     }
 }
