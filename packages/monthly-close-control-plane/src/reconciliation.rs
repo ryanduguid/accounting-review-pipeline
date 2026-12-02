@@ -2083,4 +2083,40 @@ mod tests {
             .contains("Transactions is not valid CSV")
         );
     }
+
+    #[test]
+    fn streaming_transactions_reports_bad_header_and_row_utf8() {
+        let dir = crate::test_support::TempDir::new();
+        let open = dir.join("open.json");
+        let start = date("2026-09-01").unwrap();
+        let end = date("2026-09-30").unwrap();
+        let exp = ["Synthetic", "CLEAR", "AUD"];
+        assert!(
+            read_transactions_from(
+                BufReader::new(b"Wrong,Header\n1,2\n".as_slice()),
+                &open,
+                exp,
+                start,
+                end,
+                0
+            )
+            .unwrap_err()
+            .contains("canonical schema mismatch")
+        );
+
+        let mut row_utf8 = format!("{}\n", COLUMNS.join(",")).into_bytes();
+        row_utf8.extend_from_slice(b"\xff\n");
+        assert!(
+            read_transactions_from(
+                BufReader::new(row_utf8.as_slice()),
+                &open,
+                exp,
+                start,
+                end,
+                0
+            )
+            .unwrap_err()
+            .contains("Transactions could not be read as UTF-8")
+        );
+    }
 }
