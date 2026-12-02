@@ -1827,5 +1827,13 @@ mod tests {
             pretty_utf8_object(&[("x", &lone)]).unwrap_err(),
             pretty_utf8(&Json::object([("x", lone)])).unwrap_err()
         );
+        assert_eq!(
+            pretty_points(
+                &Json::str("\u{0008}\t\n\u{000c}\r\"\\\u{0001}a"),
+                false,
+                false,
+            ),
+            PyStr::from(r#""\b\t\n\f\r\"\\\u0001a""#),
+        );
     }
 }
