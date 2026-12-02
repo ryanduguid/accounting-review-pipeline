@@ -1983,20 +1983,9 @@ mod tests {
     }
 
     #[test]
-    fn streaming_opening_hashes_raw_bom_bytes_and_orders_field_errors() {
+    fn streaming_opening_hashes_raw_bom_bytes() {
         let dir = crate::test_support::TempDir::new();
-        let (open, tx, bom_open) = (
-            dir.join("open.json"),
-            dir.join("tx.csv"),
-            dir.join("bom_open.json"),
-        );
-        let id = Json::object([
-            ("Tenant", Json::str("Synthetic")),
-            ("AccountID", Json::str("CLEAR")),
-            ("Currency", Json::str("AUD")),
-        ]);
-        let start = date("2026-09-01").unwrap();
-        let exp = ["Synthetic", "CLEAR", "AUD"];
+        let (tx, bom_open) = (dir.join("tx.csv"), dir.join("bom_open.json"));
         let csv_ok = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit\nSynthetic,CLEAR,AUD,T2,2026-09-02,S,Pay,0,1.00\n";
         let open_bytes = format!("\u{feff}{}", opening_doc("1", BASE_OPENING_ITEM)).into_bytes();
         std::fs::write(&tx, csv_ok).unwrap();
@@ -2016,7 +2005,19 @@ mod tests {
                 .at("sha256")
                 .is_str(&crate::sha256(&open_bytes))
         );
+    }
 
+    #[test]
+    fn streaming_opening_orders_field_errors() {
+        let dir = crate::test_support::TempDir::new();
+        let open = dir.join("open.json");
+        let id = Json::object([
+            ("Tenant", Json::str("Synthetic")),
+            ("AccountID", Json::str("CLEAR")),
+            ("Currency", Json::str("AUD")),
+        ]);
+        let start = date("2026-09-01").unwrap();
+        let exp = ["Synthetic", "CLEAR", "AUD"];
         let col0_and_surr = BASE_OPENING_ITEM
             .replace(r#""Tenant":"Synthetic""#, r#""Tenant":"""#)
             .replace(r#""Description":"""#, r#""Description":"\ud800""#);
