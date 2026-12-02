@@ -1953,8 +1953,13 @@ mod tests {
                 .contains("could not be read")
         );
 
-        let bom_item = r#"{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD","TransactionID":"T\ud800","Date":"2026-08-01","Reference":"","Description":"","Debit":"1","Credit":"0"}"#;
-        let bom_ok = wrap("1", &bom_item.replace(r"T\ud800", "T1"));
+        let base_item = r#"{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD","TransactionID":"T1","Date":"2026-08-01","Reference":"","Description":"","Debit":"1","Credit":"0"}"#;
+        let wrap = |bal: &str, items: &str| {
+            format!(
+                r#"{{"schema":"clearing-carry-v1","identity":{{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD"}},"period_end":"2026-08-31","balance":"{bal}","items":[{items}],"notes":{{}}}}"#
+            )
+        };
+        let bom_ok = wrap("1", base_item);
         assert_eq!(
             read_opening_from(
                 format!("\u{feff}{bom_ok}").as_bytes(),

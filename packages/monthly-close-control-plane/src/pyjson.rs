@@ -1865,7 +1865,11 @@ mod tests {
 
         let mut single_bom = from_reader("\u{feff}{\"k\":1}".as_bytes());
         single_bom.strip_leading_bom();
-        assert!(single_bom.parse_document().unwrap().at("k").is_int(1));
+        assert!(py_eq(
+            single_bom.parse_document().unwrap().at("k"),
+            &Json::int(1),
+            false,
+        ));
 
         let mut double_bom = from_reader("\u{feff}\u{feff}{\"k\":1}".as_bytes());
         double_bom.strip_leading_bom();
@@ -1937,7 +1941,11 @@ mod tests {
             }
         }
         let mut interrupted = from_reader(InterruptOnceReader(b"{\"k\":1}", false));
-        assert!(interrupted.parse_document().unwrap().at("k").is_int(1));
+        assert!(py_eq(
+            interrupted.parse_document().unwrap().at("k"),
+            &Json::int(1),
+            false,
+        ));
         assert!(interrupted.take_stream_error().is_none());
     }
 }
