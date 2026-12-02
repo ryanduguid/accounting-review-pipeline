@@ -186,9 +186,13 @@ mod tests {
         let inside = dir.join("inside.txt");
         std::fs::write(&inside, b"ok").unwrap();
         let root = Root::open(&dir.0).unwrap();
+        let root_inside = root.join("inside.txt").unwrap();
         root.within(|| {
             let mut text = String::new();
-            open(&inside).unwrap().read_to_string(&mut text).unwrap();
+            open(&root_inside)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
             assert_eq!(text, "ok");
         });
         let mut text = String::new();
