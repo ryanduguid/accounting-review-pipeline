@@ -580,9 +580,38 @@ mod tests {
         );
     }
 
+    enum Step {
+        Interrupt,
+        Bytes(&'static [u8]),
+        OtherErr,
+    }
+
+    struct FaultReader(std::collections::VecDeque<Step>);
+
+    impl std::io::Read for FaultReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                Some(Step::Interrupt) => Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "interrupted",
+                )),
+                Some(Step::Bytes(bytes)) => {
+                    let n = buf.len().min(bytes.len());
+                    buf[..n].copy_from_slice(&bytes[..n]);
+                    if n < bytes.len() {
+                        self.0.push_front(Step::Bytes(&bytes[n..]));
+                    }
+                    Ok(n)
+                }
+                Some(Step::OtherErr) => Err(std::io::Error::other("read failed")),
+                None => Ok(0),
+            }
+        }
+    }
+
     #[test]
     fn stream_dict_reader_matches_physical_lines_and_reports_stream_errors() {
-        use std::io::{BufReader, Cursor, Read};
+        use std::io::{BufReader, Cursor};
         let input = "\u{feff}Name,Value\r\n\r\n\"First\r\nSecond\",1\r1\n1,2,3\n";
         let mut reader =
             StreamDictReader::new(BufReader::with_capacity(3, Cursor::new(input.as_bytes())))
@@ -602,63 +631,33 @@ mod tests {
 
         let bom_only = StreamDictReader::new(Cursor::new(b"\xef\xbb\xbf")).unwrap();
         assert!(bom_only.fieldnames.is_none());
-
         assert!(matches!(
             StreamDictReader::new(Cursor::new(b"\xff")),
             Err(CsvStreamError::Utf8)
         ));
         let mut bad_row = StreamDictReader::new(Cursor::new(b"A,B\n\"\"\"x\",1\n")).unwrap();
+        assert!(bad_row.next_row().unwrap().is_ok());
         let newline = format!("A,B\n{}", "x".repeat(FIELD_LIMIT + 1));
         let mut long_row = StreamDictReader::new(Cursor::new(newline.as_bytes())).unwrap();
         assert!(matches!(
             long_row.next_row(),
             Some(Err(CsvStreamError::Csv(CsvError::FieldLimit)))
         ));
-        assert!(bad_row.next_row().unwrap().is_ok());
         let mut unclosed_eof = StreamDictReader::new(Cursor::new(b"A,B\n1,\"unclosed")).unwrap();
         assert_eq!(
             unclosed_eof.next_record().unwrap().unwrap(),
             vec!["1", "unclosed"]
         );
         assert!(unclosed_eof.next_record().is_none());
+    }
 
-        struct Broken;
-        impl Read for Broken {
-            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("broken"))
-            }
-        }
+    #[test]
+    fn stream_dict_reader_retries_interrupted_and_reports_io_errors() {
+        use std::io::BufReader;
         assert!(matches!(
-            StreamDictReader::new(BufReader::new(Broken)),
+            StreamDictReader::new(BufReader::new(FaultReader([Step::OtherErr].into()))),
             Err(CsvStreamError::Io(_))
         ));
-
-        enum Step {
-            Interrupt,
-            Bytes(&'static [u8]),
-            OtherErr,
-        }
-        struct FaultReader(std::collections::VecDeque<Step>);
-        impl Read for FaultReader {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                match self.0.pop_front() {
-                    Some(Step::Interrupt) => Err(std::io::Error::new(
-                        std::io::ErrorKind::Interrupted,
-                        "interrupted",
-                    )),
-                    Some(Step::Bytes(bytes)) => {
-                        let n = buf.len().min(bytes.len());
-                        buf[..n].copy_from_slice(&bytes[..n]);
-                        if n < bytes.len() {
-                            self.0.push_front(Step::Bytes(&bytes[n..]));
-                        }
-                        Ok(n)
-                    }
-                    Some(Step::OtherErr) => Err(std::io::Error::other("read failed")),
-                    None => Ok(0),
-                }
-            }
-        }
         let mut retried = StreamDictReader::new(BufReader::with_capacity(
             4,
             FaultReader(
@@ -683,7 +682,11 @@ mod tests {
             FaultReader([Step::Bytes(b"A,B\r"), Step::OtherErr].into()),
         ));
         assert!(matches!(cr_err, Err(CsvStreamError::Io(_))));
+    }
 
+    #[test]
+    fn stream_dict_reader_validates_remaining_tail_and_header_limit() {
+        use std::io::{BufReader, Cursor};
         let mut tail_utf8 = StreamDictReader::new(Cursor::new(b"A,B\n1,2\n\xff\n")).unwrap();
         let _ = tail_utf8.next_row().unwrap().unwrap();
         assert!(matches!(

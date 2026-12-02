@@ -1859,10 +1859,40 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stream_strips_single_bom_retries_interrupted_and_catches_trailing_errors() {
-        use std::io::Read;
+    struct TrailingIoReader<'a>(&'a [u8], usize);
 
+    impl std::io::Read for TrailingIoReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.1 == 0 {
+                self.1 = 1;
+                let n = buf.len().min(self.0.len());
+                buf[..n].copy_from_slice(&self.0[..n]);
+                return Ok(n);
+            }
+            Err(std::io::Error::other("trailing io failure"))
+        }
+    }
+
+    struct InterruptOnceReader<'a>(&'a [u8], bool);
+
+    impl std::io::Read for InterruptOnceReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.1 {
+                self.1 = true;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "interrupted",
+                ));
+            }
+            let n = buf.len().min(self.0.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn stream_strips_single_bom_and_catches_trailing_utf8_errors() {
         let mut single_bom = from_reader("\u{feff}{\"k\":1}".as_bytes());
         single_bom.strip_leading_bom();
         assert!(py_eq(
@@ -1888,18 +1918,20 @@ mod tests {
             Some(StreamError::Utf8)
         ));
 
-        struct TrailingIoReader<'a>(&'a [u8], usize);
-        impl Read for TrailingIoReader<'_> {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                if self.1 == 0 {
-                    self.1 = 1;
-                    let n = buf.len().min(self.0.len());
-                    buf[..n].copy_from_slice(&self.0[..n]);
-                    return Ok(n);
-                }
-                Err(std::io::Error::other("trailing io failure"))
-            }
-        }
+        let mut early_err = from_reader(b"{bad}\xff".as_slice());
+        assert_eq!(
+            early_err.parse_document().unwrap_err().0,
+            LoadError::Invalid
+        );
+        early_err.drain_for_stream_error();
+        assert!(matches!(
+            early_err.take_stream_error(),
+            Some(StreamError::Utf8)
+        ));
+    }
+
+    #[test]
+    fn stream_retries_interrupted_and_catches_trailing_io_errors() {
         let mut trailing_io = from_reader(TrailingIoReader(b"{\"items\":[]} ", 0));
         assert_eq!(
             trailing_io
@@ -1913,33 +1945,6 @@ mod tests {
             Some(StreamError::Io(_))
         ));
 
-        let mut early_err = from_reader(b"{bad}\xff".as_slice());
-        assert_eq!(
-            early_err.parse_document().unwrap_err().0,
-            LoadError::Invalid
-        );
-        early_err.drain_for_stream_error();
-        assert!(matches!(
-            early_err.take_stream_error(),
-            Some(StreamError::Utf8)
-        ));
-
-        struct InterruptOnceReader<'a>(&'a [u8], bool);
-        impl Read for InterruptOnceReader<'_> {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                if !self.1 {
-                    self.1 = true;
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::Interrupted,
-                        "interrupted",
-                    ));
-                }
-                let n = buf.len().min(self.0.len());
-                buf[..n].copy_from_slice(&self.0[..n]);
-                self.0 = &self.0[n..];
-                Ok(n)
-            }
-        }
         let mut interrupted = from_reader(InterruptOnceReader(b"{\"k\":1}", false));
         assert!(py_eq(
             interrupted.parse_document().unwrap().at("k"),

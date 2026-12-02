@@ -1931,8 +1931,16 @@ mod tests {
         }
     }
 
+    const BASE_OPENING_ITEM: &str = r#"{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD","TransactionID":"T1","Date":"2026-08-01","Reference":"","Description":"","Debit":"1","Credit":"0"}"#;
+
+    fn opening_doc(bal: &str, items: &str) -> String {
+        format!(
+            r#"{{"schema":"clearing-carry-v1","identity":{{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD"}},"period_end":"2026-08-31","balance":"{bal}","items":[{items}],"notes":{{}}}}"#
+        )
+    }
+
     #[test]
-    fn streaming_opening_reports_utf8_and_io_errors() {
+    fn streaming_opening_reports_utf8_io_and_bom_errors() {
         let dir = crate::test_support::TempDir::new();
         let open = dir.join("open.json");
         let id = Json::object([
@@ -1952,43 +1960,45 @@ mod tests {
                 .unwrap_err()
                 .contains("could not be read")
         );
-
-        let base_item = r#"{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD","TransactionID":"T1","Date":"2026-08-01","Reference":"","Description":"","Debit":"1","Credit":"0"}"#;
-        let wrap = |bal: &str, items: &str| {
-            format!(
-                r#"{{"schema":"clearing-carry-v1","identity":{{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD"}},"period_end":"2026-08-31","balance":"{bal}","items":[{items}],"notes":{{}}}}"#
-            )
-        };
-        let bom_ok = wrap("1", base_item);
+        let bom_ok = opening_doc("1", BASE_OPENING_ITEM);
+        let ok_bytes = format!("\u{feff}{bom_ok}");
+        let double_bytes = format!("\u{feff}\u{feff}{bom_ok}");
         assert_eq!(
-            read_opening_from(
-                format!("\u{feff}{bom_ok}").as_bytes(),
-                &open,
-                &id,
-                exp,
-                start
-            )
-            .unwrap()
-            .0
-            .len(),
+            read_opening_from(ok_bytes.as_bytes(), &open, &id, exp, start)
+                .unwrap()
+                .0
+                .len(),
             1
         );
         assert!(
-            read_opening_from(
-                format!("\u{feff}\u{feff}{bom_ok}").as_bytes(),
-                &open,
-                &id,
-                exp,
-                start
-            )
-            .unwrap_err()
-            .contains("Unexpected UTF-8 BOM")
+            read_opening_from(double_bytes.as_bytes(), &open, &id, exp, start)
+                .unwrap_err()
+                .contains("Unexpected UTF-8 BOM")
         );
+        assert!(
+            read_opening_from(b"{bad}\xff".as_slice(), &open, &id, exp, start)
+                .unwrap_err()
+                .contains("Opening items could not be read as UTF-8")
+        );
+    }
 
-        let dir2 = crate::test_support::TempDir::new();
-        let (tx, bom_open) = (dir2.join("tx.csv"), dir2.join("bom_open.json"));
+    #[test]
+    fn streaming_opening_hashes_raw_bom_bytes_and_orders_field_errors() {
+        let dir = crate::test_support::TempDir::new();
+        let (open, tx, bom_open) = (
+            dir.join("open.json"),
+            dir.join("tx.csv"),
+            dir.join("bom_open.json"),
+        );
+        let id = Json::object([
+            ("Tenant", Json::str("Synthetic")),
+            ("AccountID", Json::str("CLEAR")),
+            ("Currency", Json::str("AUD")),
+        ]);
+        let start = date("2026-09-01").unwrap();
+        let exp = ["Synthetic", "CLEAR", "AUD"];
         let csv_ok = "Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit\nSynthetic,CLEAR,AUD,T2,2026-09-02,S,Pay,0,1.00\n";
-        let open_bytes = format!("\u{feff}{bom_ok}").into_bytes();
+        let open_bytes = format!("\u{feff}{}", opening_doc("1", BASE_OPENING_ITEM)).into_bytes();
         std::fs::write(&tx, csv_ok).unwrap();
         std::fs::write(&bom_open, &open_bytes).unwrap();
         let pack = reconcile(&ReconcileConfig {
@@ -2007,6 +2017,42 @@ mod tests {
                 .is_str(&crate::sha256(&open_bytes))
         );
 
+        let col0_and_surr = BASE_OPENING_ITEM
+            .replace(r#""Tenant":"Synthetic""#, r#""Tenant":"""#)
+            .replace(r#""Description":"""#, r#""Description":"\ud800""#);
+        assert!(
+            read_opening_from(
+                opening_doc("1", &col0_and_surr).as_bytes(),
+                &open,
+                &id,
+                exp,
+                start
+            )
+            .unwrap_err()
+            .contains("has an empty Tenant.")
+        );
+        let surr_desc =
+            BASE_OPENING_ITEM.replace(r#""Description":"""#, r#""Description":"\ud800""#);
+        assert!(
+            read_opening_from(
+                opening_doc("1", &surr_desc).as_bytes(),
+                &open,
+                &id,
+                exp,
+                start
+            )
+            .unwrap_err()
+            .contains("row 1 Description contains a control or formatting character.")
+        );
+    }
+
+    #[test]
+    fn streaming_transactions_reports_trailing_utf8_and_field_limit() {
+        let dir = crate::test_support::TempDir::new();
+        let open = dir.join("open.json");
+        let start = date("2026-09-01").unwrap();
+        let end = date("2026-09-30").unwrap();
+        let exp = ["Synthetic", "CLEAR", "AUD"];
         let mut tx_bad_utf8 = format!("{}\nSynthetic,bad\n", COLUMNS.join(",")).into_bytes();
         tx_bad_utf8.extend_from_slice(b"\xff\n");
         assert!(
@@ -2015,16 +2061,11 @@ mod tests {
                 &open,
                 exp,
                 start,
-                date("2026-09-30").unwrap(),
+                end,
                 0
             )
             .unwrap_err()
             .contains("Transactions could not be read as UTF-8")
-        );
-        assert!(
-            read_opening_from(b"{bad}\xff".as_slice(), &open, &id, exp, start)
-                .unwrap_err()
-                .contains("Opening items could not be read as UTF-8")
         );
 
         let bad_csv_field = format!("{}\n{}", COLUMNS.join(","), "x".repeat(131_073));
@@ -2034,26 +2075,11 @@ mod tests {
                 &open,
                 exp,
                 start,
-                date("2026-09-30").unwrap(),
+                end,
                 0
             )
             .unwrap_err()
             .contains("Transactions is not valid CSV")
-        );
-
-        let col0_and_surr = base_item
-            .replace(r#""Tenant":"Synthetic""#, r#""Tenant":"""#)
-            .replace(r#""Description":"""#, r#""Description":"\ud800""#);
-        assert!(
-            read_opening_from(wrap("1", &col0_and_surr).as_bytes(), &open, &id, exp, start)
-                .unwrap_err()
-                .contains("has an empty Tenant.")
-        );
-        let surr_desc = base_item.replace(r#""Description":"""#, r#""Description":"\ud800""#);
-        assert!(
-            read_opening_from(wrap("1", &surr_desc).as_bytes(), &open, &id, exp, start)
-                .unwrap_err()
-                .contains("row 1 Description contains a control or formatting character.")
         );
     }
 }
