@@ -547,6 +547,7 @@ impl<R: std::io::Read> Stream<R> {
     fn number(&mut self) -> Result<Json, LoadError> {
         let mut numstr = String::new();
         let mut is_float = false;
+        let start_loc = self.loc();
         if self.peek(0) == Some(b'-' as u32) {
             numstr.push('-');
             self.advance(1);
@@ -557,7 +558,7 @@ impl<R: std::io::Read> Stream<R> {
                 numstr.push('0');
                 self.advance(1);
             }
-            _ => return Err(self.invalid("Expecting value")),
+            _ => return Err(self.invalid_at("Expecting value", start_loc)),
         }
         if self.peek(0) == Some(b'.' as u32) && self.peek(1).is_some_and(is_digit) {
             is_float = true;
@@ -1518,6 +1519,9 @@ mod tests {
                 r#""\u1234"#,
                 "Unterminated string starting at: line 1 column 1 (char 0)",
             ),
+            ("-", "Expecting value: line 1 column 1 (char 0)"),
+            ("-x", "Expecting value: line 1 column 1 (char 0)"),
+            ("[1,-]", "Expecting value: line 1 column 4 (char 3)"),
         ] {
             assert_eq!(
                 loads_detailed(text).unwrap_err(),
