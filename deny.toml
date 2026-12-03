@@ -18,6 +18,11 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+exceptions = [
+    # These first-party packages declare AGPL for distribution on crates.io.
+    { crate = "elizabeth-anne-alexander", allow = ["AGPL-3.0-or-later"] },
+    { crate = "xero-trial-balance-export", allow = ["AGPL-3.0-or-later"] },
+]
 
 [licenses.private]
 ignore = true
