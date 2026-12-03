@@ -37,7 +37,7 @@ flowchart LR
     style Restore fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     classDef external fill:#23297A,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     class Raw,Model external
-    classDef decision fill:#E7162F,stroke:#E5E4E2,stroke-width:2px,color:#000000
+    classDef decision fill:#000000,stroke:#E7162F,stroke-width:2px,color:#E5E4E2
     class Residual decision
 ```
 

@@ -27,7 +27,7 @@ erDiagram
     class Dim_ANZSIC,Fact_ATOBenchmark external
     classDef review fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     class Review_Evidence review
-    classDef decision fill:#E7162F,stroke:#E5E4E2,stroke-width:2px,color:#000000
+    classDef decision fill:#000000,stroke:#E7162F,stroke-width:2px,color:#E5E4E2
     class Review_Exception decision
 ```
 
