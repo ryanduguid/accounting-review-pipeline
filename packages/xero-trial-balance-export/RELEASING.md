@@ -1,9 +1,9 @@
 # Releasing
 
-Version 1.0.0 is an unreleased Rust binary port. Its Python release caller has
-been removed. A native release path requires approval before any tag, upload
-or publication. The instructions below are retained for historical Python
-releases and do not publish the Rust crate.
+Version 1.0.0 is an unreleased Rust binary port. Follow the
+[crates.io release checks](../../docs/crates-io.md) for the native source package.
+A native release requires the owner's approval of the release route, version
+and commit. The Python release procedure below records the historical releases.
 
 Before approving a native publisher, verify that its candidate archive includes
 `NOTICE`, `data/cacert.pem` and `data/certifi-LICENSE` alongside both commands.
