@@ -3,8 +3,8 @@
 A `period_variance` exception says an account's movement met or exceeded both thresholds. The
 reviewer still has to explain why. `close-control drivers` lists the largest
 transactions posted to each of those accounts between the pack's two report
-dates, so the explanation starts from ledger evidence. It writes no commentary
-and clears nothing: the reviewer decides what drove the movement and whether it
+dates, so the explanation starts from ledger evidence. It writes no cause, only a
+sentence per account that restates its figures, and clears nothing: the reviewer decides what drove the movement and whether it
 is right.
 
 The published 0.1.8 package includes this command.
@@ -52,10 +52,15 @@ restarted, the movement and the window's transactions are not comparable, and
 the run returns `REVIEW` whatever the remainders are.
 
 `variance_explanation` restates the account's figures in one sentence and names
-no cause: it says whether the supplied transactions cover the movement, how
-much is unexplained and the largest transaction listed. An account with no
-transaction in the window says so, and a pack with a `financial_year_reset`
-exception says the movement and the transactions are not comparable. It is in
+no cause. The figures choose its first sentence: with no transaction in the
+window it gives the movement; otherwise it gives the transactions' total and
+either says it equals the movement or gives the difference. It then names the
+largest transaction listed by absolute amount, with the `TransactionID` quoted
+as text. A pack with a `financial_year_reset` exception adds a note that the
+window crosses a financial year start, where profit-and-loss balances reset,
+and that if the account is a profit-and-loss account its movement and the
+transactions are not comparable; the record carries no account type, so the
+figures still stand for a balance-sheet account such as Trade Debtors. It is in
 the JSON only, so existing consumers of either file keep parsing; the CSV has
 the same columns as before.
 

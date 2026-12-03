@@ -4112,6 +4112,11 @@ fn explained_file(files: &Json, name: &str) -> Result<Json> {
     let document = pyjson::loads(&unhex(files.at(name))?)
         .ok()
         .ok_or("Invalid oracle drivers JSON.")?;
+    // The native writer must reproduce the oracle's bytes before the field is
+    // added, so the rest of the file is still compared as the oracle wrote it.
+    if pyjson::pretty_utf8(&document)? + "\n" != unhex(files.at(name))? {
+        return Err("The native writer differs from the oracle's drivers JSON.".into());
+    }
     let text = pyjson::pretty_utf8(&explained(&document))? + "\n";
     let mut files = files.clone();
     files.set(name, Json::str(&hex(text.as_bytes())));
@@ -4120,7 +4125,10 @@ fn explained_file(files: &Json, name: &str) -> Result<Json> {
 
 /// The Python reference predates `variance_explanation`: each account of its
 /// `drivers` result, and of the `variance-drivers.json` it renders, gains the
-/// field the native command adds.
+/// field the native command adds. That proves only that every account carries
+/// the field, last, with the native function's sentence for the oracle's
+/// figures; the rest of the file is compared as the oracle wrote it, and the
+/// wording is proved by the unit tests alone.
 fn with_variance_explanations(request: &Json, expected: &Json) -> Result<Option<Json>> {
     let operation = request.at("op");
     let Some(result) = expected.get("ok") else {

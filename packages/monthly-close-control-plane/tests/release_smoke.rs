@@ -114,10 +114,15 @@ fn reports_that_hold_for_review(dir: &Path) {
         drivers.matches("\"variance_explanation\"").count(),
         drivers.matches("\"movement\"").count()
     );
-    // The fabricated pack runs from June into July, so each account says the
-    // movement and the transactions are not comparable.
+    // The fabricated pack runs from June into July, so each account carries the
+    // conditional reset note, and a covered account still says so.
+    assert_eq!(
+        drivers.matches("crosses a financial year start").count(),
+        drivers.matches("\"movement\"").count(),
+        "{drivers}"
+    );
     assert!(
-        drivers.contains("crosses a financial year reset"),
+        drivers.contains("which equals the movement of"),
         "{drivers}"
     );
 }
