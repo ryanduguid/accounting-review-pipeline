@@ -23,7 +23,7 @@ receives; it does not change the character of the data.
 
 ```mermaid
 flowchart LR
-%%{init: {"theme": "base", "look": "classic", "themeVariables": {"background": "#000000", "primaryColor": "#66023C", "primaryTextColor": "#FFFFF0", "primaryBorderColor": "#FFFFF0", "lineColor": "#FFD32A", "textColor": "#FFFFF0", "edgeLabelBackground": "#000000", "clusterBkg": "#000000", "clusterBorder": "#9B7735", "titleColor": "#E5E4E2"}}}%%
+%%{init: {"theme": "base", "look": "classic", "themeVariables": {"background": "#000000", "primaryColor": "#66023C", "primaryTextColor": "#E5E4E2", "primaryBorderColor": "#E5E4E2", "lineColor": "#FFD32A", "textColor": "#E5E4E2", "edgeLabelBackground": "#000000", "clusterBkg": "#000000", "clusterBorder": "#9B7735", "titleColor": "#E5E4E2"}}}%%
     Raw["raw .md"] --> Structured["pass 1: structured identifiers, labelled or check digit confirmed"]
     Structured --> Entities["pass 2: known entities from the local map"]
     Entities --> Residual{"pass 3: residual sweep"}
@@ -32,12 +32,12 @@ flowchart LR
     Out --> Model["external model, operator's choice"]
     Model --> Answer["answer carrying placeholders"]
     Answer --> Restore["restore, local, entity map only"]
-    style Halt fill:#990024,stroke:#FFFFF0,stroke-width:2px,color:#FFFFF0
-    style Out fill:#0F4B32,stroke:#FFFFF0,stroke-width:2px,color:#FFFFF0
-    style Restore fill:#990024,stroke:#FFFFF0,stroke-width:2px,color:#FFFFF0
-    classDef external fill:#745EB1,stroke:#FFFFF0,stroke-width:2px,color:#FFFFF0
+    style Halt fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
+    style Out fill:#0F4B32,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
+    style Restore fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
+    classDef external fill:#745EB1,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2,font-size:20px,font-weight:bold
     class Raw,Model external
-    classDef decision fill:#E7162F,stroke:#FFFFF0,stroke-width:2px,color:#FFFFF0
+    classDef decision fill:#E7162F,stroke:#E5E4E2,stroke-width:2px,color:#000000
     class Residual decision
 ```
 
