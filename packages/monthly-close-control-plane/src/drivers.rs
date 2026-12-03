@@ -208,9 +208,15 @@ pub fn variance_explanation(account: &Json, reset: bool) -> String {
         .unwrap();
     let mut text = if count == 0 {
         format!("No supplied transaction falls in the window; the movement is {movement}.")
-    } else if covered(account) {
+    } else if covered(account) && total == movement {
         format!(
             "Supplied transactions in the window ({count}) total {total}, which equals the movement of {movement}."
+        )
+    } else if covered(account) {
+        // `unexplained` is nil once the difference rounds to nil at 2 places,
+        // so the printed figures can still differ by up to half a cent.
+        format!(
+            "Supplied transactions in the window ({count}) total {total} against a movement of {movement}; they differ by no more than half a cent, so the account counts as covered."
         )
     } else {
         format!(
@@ -628,6 +634,30 @@ mod tests {
             (
                 account("-5.00", "10.00", "-15.00", 2, false),
                 "Supplied transactions in the window (2) total 10.00 against a movement of -5.00; the difference is -15.00.",
+            ),
+            (
+                account("1000.02", "1000.01", "0.00", 1, false),
+                "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; they differ by no more than half a cent, so the account counts as covered.",
+            ),
+            (
+                account("1000.01", "1000.01", "0.00", 1, false),
+                "Supplied transactions in the window (1) total 1000.01, which equals the movement of 1000.01.",
+            ),
+            (
+                account("1000.02", "1000.01", "0.01", 1, false),
+                "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; the difference is 0.01.",
+            ),
+            (
+                account("-1000.02", "-1000.01", "-0.00", 1, false),
+                "Supplied transactions in the window (1) total -1000.01 against a movement of -1000.02; they differ by no more than half a cent, so the account counts as covered.",
+            ),
+            (
+                account("-1000.01", "-1000.01", "0.00", 1, false),
+                "Supplied transactions in the window (1) total -1000.01, which equals the movement of -1000.01.",
+            ),
+            (
+                account("-0.00", "0.00", "-0.00", 2, false),
+                "Supplied transactions in the window (2) total 0.00 against a movement of -0.00; they differ by no more than half a cent, so the account counts as covered.",
             ),
             (
                 account("25.00", "0.00", "25.00", 0, false),

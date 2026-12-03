@@ -54,7 +54,7 @@ the run returns `REVIEW` whatever the remainders are.
 `variance_explanation` restates the account's figures in one sentence and names
 no cause. The figures choose its first sentence: with no transaction in the
 window it gives the movement; otherwise it gives the transactions' total and
-either says it equals the movement or gives the difference. It then names the
+says it equals the movement when the 2 printed figures match, says they differ by no more than half a cent when the account counts as covered through rounding, or gives the difference. It then names the
 largest transaction listed by absolute amount, with the `TransactionID` quoted
 as text. A pack with a `financial_year_reset` exception adds a note that the
 window crosses a financial year start, where profit-and-loss balances reset,
