@@ -11,7 +11,7 @@
       .host { font-family: "Spline Sans Mono", monospace; font-size: 24px; }
     </style>
   </defs>
-  <!-- Layout adapted from duguid.com.au social cards; palette: black, ivory, platinum, crimson. -->
+  <!-- Layout adapted from duguid.com.au social cards; palette: black, platinum, crimson. -->
   <rect width="1280" height="640" fill="#000000" />
   <rect x="72" y="72" width="1136" height="1" fill="#E5E4E2" />
   <rect x="72" y="567" width="1136" height="1" fill="#E5E4E2" />
@@ -27,8 +27,8 @@
   </g>
   <text class="label" x="128" y="171" fill="#E5E4E2">Month-end close</text>
   <text class="register" x="128" y="223" fill="#E5E4E2">ryanduguid / accounting-review-pipeline</text>
-  <text class="heading" fill="#FFFFF0"><tspan x="128" y="300">Month-end checks on</tspan><tspan x="128" y="372">Xero trial balances.</tspan><tspan x="128" y="444">Human sign-off.</tspan></text>
+  <text class="heading" fill="#E5E4E2"><tspan x="128" y="300">Month-end checks on</tspan><tspan x="128" y="372">Xero trial balances.</tspan><tspan x="128" y="444">Human sign-off.</tspan></text>
   <rect x="116" y="497" width="720" height="44" fill="#990024" />
-  <text class="host" x="128" y="529" fill="#FFFFF0">github.com/ryanduguid/accounting-review-pipeline</text>
+  <text class="host" x="128" y="529" fill="#E5E4E2">github.com/ryanduguid/accounting-review-pipeline</text>
 </svg>
 
