@@ -44,6 +44,15 @@ pub struct SourceSnapshot {
     pub sha256: String,
 }
 
+pub(crate) fn open_error(error: std::io::Error, path: &Path, label: &str) -> String {
+    let text = pypath::text(path);
+    if error.kind() == std::io::ErrorKind::NotFound {
+        format!("{label} does not exist: {text}.")
+    } else {
+        format!("{label} could not be read: {text} ({error}).")
+    }
+}
+
 impl SourceSnapshot {
     pub fn new(path: &Path, content: Vec<u8>) -> Self {
         let sha256 = crate::sha256(&content);
@@ -54,14 +63,7 @@ impl SourceSnapshot {
         }
     }
     pub fn capture(path: &Path, label: &str) -> Result<Self> {
-        let content = crate::beneath::read(path).map_err(|e| {
-            let path = pypath::text(path);
-            if e.kind() == std::io::ErrorKind::NotFound {
-                format!("{label} does not exist: {path}.")
-            } else {
-                format!("{label} could not be read: {path} ({e}).")
-            }
-        })?;
+        let content = crate::beneath::read(path).map_err(|e| open_error(e, path, label))?;
         Ok(Self::new(path, content))
     }
     /// The content as UTF-8 without a leading byte order mark.
@@ -134,7 +136,12 @@ pub fn parse_money(value: Option<&str>, field: &str, row: usize, path: &Path) ->
     if !accounting_number(raw) {
         return Err(invalid());
     }
-    Decimal::parse(&raw.replace(['$', ','], "")).map_err(|_| invalid())
+    let parsed = if raw.contains(['$', ',']) {
+        Decimal::parse(&raw.replace(['$', ','], ""))
+    } else {
+        Decimal::parse(raw)
+    };
+    parsed.map_err(|_| invalid())
 }
 
 pub(crate) struct CsvRow {
@@ -262,18 +269,13 @@ impl Iterator for CsvRows<'_> {
     }
 }
 
-pub(crate) fn csv_rows<'a>(
-    snapshot: &'a SourceSnapshot,
+pub(crate) fn check_csv_headers(
+    fieldnames: Option<&[String]>,
     required: &[&str],
-    label: &str,
-) -> Result<CsvRows<'a>> {
-    let path = pypath::text(&snapshot.path);
-    let reader = DictReader::new(snapshot.text(label)?)
-        .map_err(|error| format!("{path}: {label} is not valid CSV: {error}."))?;
-    let headers = reader
-        .fieldnames
-        .as_ref()
-        .ok_or_else(|| format!("{path}: CSV has no header row."))?;
+    path: &Path,
+) -> Result<Vec<usize>> {
+    let text_path = pypath::text(path);
+    let headers = fieldnames.ok_or_else(|| format!("{text_path}: CSV has no header row."))?;
     let mut seen = BTreeSet::new();
     let duplicates: BTreeSet<_> = headers
         .iter()
@@ -282,7 +284,7 @@ pub(crate) fn csv_rows<'a>(
         .collect();
     if !duplicates.is_empty() {
         return Err(format!(
-            "{path}: duplicate column heading(s): {}.",
+            "{text_path}: duplicate column heading(s): {}.",
             redact::credentials(&duplicates.into_iter().collect::<Vec<_>>().join(", "))
         ));
     }
@@ -299,12 +301,27 @@ pub(crate) fn csv_rows<'a>(
     }
     if !detail.is_empty() {
         return Err(format!(
-            "{path}: canonical schema mismatch ({}).",
+            "{text_path}: canonical schema mismatch ({}).",
             redact::credentials(&detail.join("; "))
         ));
     }
+    Ok(required
+        .iter()
+        .map(|name| headers.iter().position(|h| h == name).unwrap())
+        .collect())
+}
+
+pub(crate) fn csv_rows<'a>(
+    snapshot: &'a SourceSnapshot,
+    required: &[&str],
+    label: &str,
+) -> Result<CsvRows<'a>> {
+    let path = pypath::text(&snapshot.path);
+    let reader = DictReader::new(snapshot.text(label)?)
+        .map_err(|error| format!("{path}: {label} is not valid CSV: {error}."))?;
+    check_csv_headers(reader.fieldnames.as_deref(), required, &snapshot.path)?;
     Ok(CsvRows {
-        headers: headers.clone(),
+        headers: reader.fieldnames.clone().unwrap(),
         reader,
         path: snapshot.path.clone(),
         label: label.into(),
@@ -838,5 +855,13 @@ mod tests {
             load_reviewer_acknowledgement(Some(&note)).unwrap_err(),
             "input.csv: review note could not be read (Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits)."
         );
+    }
+
+    #[test]
+    fn csv_rows_refuses_malformed_header() {
+        let err = csv_rows(&snapshot(&"T".repeat(131_073)), &["T"], "Input")
+            .err()
+            .unwrap();
+        assert!(err.contains("Input is not valid CSV:"), "{err}");
     }
 }

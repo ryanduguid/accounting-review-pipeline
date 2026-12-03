@@ -146,11 +146,11 @@ fn check_entry(entry: &Json, seen: &mut HashMap<String, PyStr>, placeholders: &m
     let placeholder = entry.at("placeholder");
     let text = placeholder.as_pystr().and_then(PyStr::to_utf8);
     let pattern = format!("MAP_{}", prefix(&kind).unwrap());
+    // A MAP_ pattern has no lookaround or backreference, so fancy_regex hands it
+    // whole to the regex crate, whose matching cannot fail.
     let valid = text
         .as_deref()
-        .map(|t| patterns::full(&pattern, t))
-        .transpose()?
-        .unwrap_or(false);
+        .is_some_and(|t| patterns::full(&pattern, t).expect("a MAP_ pattern cannot fail to match"));
     if !valid {
         return Err(format!(
             "placeholder {} does not match kind {}",
@@ -220,5 +220,25 @@ pub fn matcher(entity: &Entity) -> Result<fancy_regex::Regex> {
         Some(value) => patterns::value_pattern(&value),
         // A token holding a surrogate cannot match a UTF-8 input document.
         None => fancy_regex::Regex::new("(?!)").map_err(patterns::runtime),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_staff_entry_takes_a_staff_placeholder_only() {
+        let staff = |placeholder: &str| Entity {
+            value: PyStr::from("Sample Staffer"),
+            placeholder: placeholder.into(),
+            kind: "staff".into(),
+            added: "2026-09-09".into(),
+        };
+        assert_eq!(load(&document(&[staff("STAFF_01")])), Ok(vec![staff("STAFF_01")]));
+        assert_eq!(
+            load(&document(&[staff("CLIENT_01")])).unwrap_err(),
+            "placeholder 'CLIENT_01' does not match kind 'staff'"
+        );
     }
 }

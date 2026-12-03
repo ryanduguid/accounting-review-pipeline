@@ -1367,6 +1367,9 @@ fn gst_rollforward_counts_each_control_account_once_across_repeated_postings() {
         assert_ne!(changed, original);
         changed.push_str(&format!("2026-03-31,Cedar and Pine Consulting Pty Ltd,Assets,821,GST Receivable,8210,0.00,0.00,{receivable},0.00\n"));
         fs::write(&path, changed).unwrap();
+        let rec_path = input.join("bank_rec.csv");
+        let rec_text = fs::read_to_string(&rec_path).unwrap();
+        fs::write(&rec_path, rec_text.replace("127500.00", bank)).unwrap();
         fs::write(input.join("gst_control_gl.csv"), "Date,AccountID,AccountName,Debit,Credit,Description\n2026-01-15,820,GST Payable,0.00,6000.00,First sales posting\n2026-01-16,820,GST Payable,0.00,4000.00,Second sales posting\n2026-02-20,821,GST Receivable,2500.00,0.00,GST on purchases\n").unwrap();
         let before = snapshot(&input);
         let output = tmp.join("output");
@@ -1933,7 +1936,7 @@ fn comparison_refuses_different_periods_without_changing_packs() {
     let current = tmp.join("current-bas");
     let result = fixture_command("bas", &input, &previous).output().unwrap();
     assert!(result.status.success(), "{result:?}");
-    for name in ["trial_balance.csv", "self_review.json"] {
+    for name in ["trial_balance.csv", "bank_rec.csv", "self_review.json"] {
         let path = input.join(name);
         let text = fs::read_to_string(&path).unwrap();
         fs::write(
@@ -1974,6 +1977,9 @@ fn comparison_marks_changed_gst_discrepancies_without_changing_either_not_ready_
             text.replace("7500.00", balance).replace("127500.00", bank),
         )
         .unwrap();
+        let rec_path = input.join("bank_rec.csv");
+        let rec_text = fs::read_to_string(&rec_path).unwrap();
+        fs::write(&rec_path, rec_text.replace("127500.00", bank)).unwrap();
         let before = snapshot(&input);
         let result = fixture_command("bas", &input, output).output().unwrap();
         assert_eq!(result.status.code(), Some(2), "{result:?}");
@@ -2909,4 +2915,49 @@ fn probe_request_errors_precede_a_fatal_protocol_error() {
     }
     assert!(responses[3].at("ok").is_str("1.00"));
     assert!(fs::read_dir(&tmp.0).unwrap().next().is_none());
+}
+
+#[test]
+fn month_end_with_cleared_prior_finding_runs_every_control_and_does_not_repeat() {
+    let tmp = TempDir::new();
+    let input = pack_copy(&tmp, "month-end-ready");
+    fs::write(
+        input.join("prior_findings.csv"),
+        "FindingCode,Slot,Status\nBANK_REC_BREAK,bank_rec,CLEARED\n",
+    )
+    .unwrap();
+    let output = tmp.join("complete");
+    let result = fixture_command("month_end", &input, &output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    assert!(result.stderr.is_empty());
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(!stdout.contains("control(s) did not run:"), "{stdout}");
+    let pack = review_ready_gate::viewer::verify_pack(&output).unwrap();
+    assert!(pack.document.at("overall_status").is_str("READY"));
+    assert!(json_array(pack.document.at("controls_not_run")).is_empty());
+    let summary = fs::read_to_string(output.join("readiness-summary.md")).unwrap();
+    assert!(
+        summary.contains("Every control this engagement profile configures ran."),
+        "{summary}"
+    );
+
+    let bank_rec = fs::read_to_string(input.join("bank_rec.csv")).unwrap();
+    fs::write(
+        input.join("bank_rec.csv"),
+        bank_rec.replacen("100,120000.00,", "100,119000.00,", 1),
+    )
+    .unwrap();
+    let broken = tmp.join("broken");
+    let result = fixture_command("month_end", &input, &broken)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let verified = review_ready_gate::viewer::verify_pack(&broken).unwrap();
+    let findings = json_array(verified.document.at("findings"));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].at("code").is_str("BANK_REC_BREAK"));
+    assert!(findings[0].at("repeat").is_str("false"));
+    assert!(!pack_json(&broken).contains("OPEN on the prior pack"));
 }

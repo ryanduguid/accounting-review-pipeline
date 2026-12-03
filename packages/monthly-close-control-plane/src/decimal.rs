@@ -180,6 +180,27 @@ impl Decimal {
         rescale(self, -places, Rounding::HalfEven).to_fixed_string()
     }
 
+    /// Exact integer cents when finite, below `10^15` in magnitude and with at most two decimals.
+    pub(crate) fn exact_cents(&self) -> Option<i128> {
+        if !self.is_finite() {
+            return None;
+        }
+        if self.is_zero() {
+            return Some(0);
+        }
+        if self.adjusted() >= 15 {
+            return None;
+        }
+        let trimmed = self.digits.trim_end_matches('0');
+        let scale = 2 + self.exp + (self.digits.len() - trimmed.len()) as i128;
+        if scale < 0 {
+            return None;
+        }
+        let coeff: i128 = trimmed.parse().unwrap();
+        let cents = coeff * 10i128.pow(scale as u32);
+        Some(if self.negative { -cents } else { cents })
+    }
+
     pub fn copy_abs(&self) -> Decimal {
         Decimal {
             negative: false,
@@ -189,6 +210,13 @@ impl Decimal {
 
     pub fn adjusted(&self) -> i128 {
         self.exp + self.digits.len() as i128 - 1
+    }
+
+    /// Whether arithmetic could overflow the context: a finite value needs one
+    /// exponent of headroom below EMAX so that adding a bounded amount, which may
+    /// carry into the next digit, still rounds within it.
+    pub fn exceeds_context(&self) -> bool {
+        self.adjusted() >= EMAX
     }
 
     fn negate(&self) -> Decimal {
@@ -856,6 +884,21 @@ mod tests {
             ("-Infinity", "-Infinity"),
         ] {
             assert_eq!(d(source).format_places(2).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn exact_cents_matches_bounded_two_decimal_values() {
+        assert_eq!(d("0").exact_cents(), Some(0));
+        assert_eq!(d("-0.00").exact_cents(), Some(0));
+        assert_eq!(d("1.200").exact_cents(), Some(120));
+        assert_eq!(d("-10.5").exact_cents(), Some(-1050));
+        assert_eq!(
+            d("999999999999999.9900").exact_cents(),
+            Some(99_999_999_999_999_999)
+        );
+        for bad in ["NaN", "Infinity", "1000000000000000", "0.001"] {
+            assert_eq!(d(bad).exact_cents(), None, "{bad}");
         }
     }
 }

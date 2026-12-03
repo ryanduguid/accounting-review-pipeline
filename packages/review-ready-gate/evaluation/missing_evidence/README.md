@@ -25,15 +25,17 @@ example in any other file. No pack contains client data.
 | Scenario | Change to the ready pack | Status | Finding | Controls not run |
 | --- | --- | --- | --- | --- |
 | `absent_prior_trial_balance` | `prior_trial_balance.csv` removed | `NOT_READY` | `MISSING_ARTEFACT` | `prior_findings` |
-| `no_bank_reconciliation` | `bank_rec.csv` removed | `NOT_READY` | `MISSING_ARTEFACT` | `prior_findings` |
-| `empty_bank_reconciliation` | `bank_rec.csv` left with no bytes | `NOT_READY` | `EMPTY_ARTEFACT` | `prior_findings` |
+| `no_bank_reconciliation` | `bank_rec.csv` removed | `NOT_READY` | `MISSING_ARTEFACT`, `BANK_REC_UNVERIFIED` | `prior_findings` |
+| `empty_bank_reconciliation` | `bank_rec.csv` left with no bytes | `NOT_READY` | `EMPTY_ARTEFACT`, `BANK_REC_UNVERIFIED` | `prior_findings` |
 | `wrong_period` | self-review declares 31 May for a 30 June trial balance | `BLOCKED` | `PERIOD_ORDER` | `prior_findings` |
 
 `no_bank_reconciliation` is the case to read twice. Until 1.0.0 the bank
 reconciliation was optional in the month-end profile, so a balanced pack
 without it reached `READY`, and only the summary's 'Controls not run' section
-said the bank control had not run. The month-end profile now requires it, so
-the pack is returned to the preparer like any other missing artefact.
+said the bank control had not run. The month-end profile now requires both
+`bank_rec.csv` and declared `bank_accounts`, so missing or empty evidence returns
+the pack with both the missing-artefact finding and `BANK_REC_UNVERIFIED` for
+the unverified declared account.
 
 `prior_findings` appears in every row because none of these packs carries a
 prior review's findings, so the repeat-finding control has nothing to compare.
@@ -71,8 +73,10 @@ behaviour, not as a benchmark.
 
 ## Product and fixture version
 
-Product release `1.0.0`. The results come from the source after release 0.3.0
-and first ship in 1.0.0; fixture version `1`.
+Baseline change: `1.0.0` (when `month_end` began requiring `bank_rec.csv` rather
+than treating it as optional as in `0.3.0`), updated in the unreleased source
+after `1.1.0` to include `BANK_REC_UNVERIFIED` alongside the missing or empty
+bank-reconciliation artefact finding; fixture version `1`.
 
 Published 0.3.0 gives different results, checked on 2 November 2026 UTC (3 November AEST) with
 `uvx --from review-ready-gate==0.3.0`. It reports the `no_bank_reconciliation`

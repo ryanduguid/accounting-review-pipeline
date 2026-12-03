@@ -54,8 +54,9 @@ The root ci.yml runs these gates on Linux and Windows, with the dependency audit
 on Linux. The feature-gated close-control-differential compares fabricated values,
 file bytes and command execution with frozen CPython 3.15 source from the port's
 base revision. Its Python process is a migration oracle, never a production
-runtime. The root `.github/ci/monthly-close-control-plane/smoke.sh` exercises the
-release binary from an empty directory using fabricated examples.
+runtime. `tests/release_smoke.rs`, which CI runs against the default-feature
+release build, exercises the binary from an empty directory using fabricated
+examples.
 
 The root release caller publishes the `close-control` executable for Linux x86_64
 (musl) and Windows x86_64 through Release Policy's `release-binary.yml`;

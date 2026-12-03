@@ -563,10 +563,9 @@ fn migration(data: &Json) -> Result<ScheduleFields> {
         ("differences", Json::Array(differences)),
         (
             "before_total",
-            number(&sum(before
-                .iter()
-                .map(|r| money(r.at("amount"), "amount"))
-                .collect::<Result<Vec<_>>>()?)?),
+            number(&sum(before.iter().map(|r| {
+                money(r.at("amount"), "amount").expect("each before amount was read above")
+            }))?),
         ),
         ("after_total", number(&sum(actual.values().cloned())?)),
         ("findings", Json::Array(findings)),
@@ -649,14 +648,10 @@ fn interentity(data: &Json, cutoff: Date) -> Result<ScheduleFields> {
     }
     let mut workpaper = Vec::new();
     for ((left, right, reference), (left_rows, right_rows)) in groups {
-        let a = sum(left_rows
-            .iter()
-            .map(|r| money(r.at("amount"), "amount"))
-            .collect::<Result<Vec<_>>>()?)?;
-        let b = sum(right_rows
-            .iter()
-            .map(|r| money(r.at("amount"), "amount"))
-            .collect::<Result<Vec<_>>>()?)?;
+        let amount =
+            |r: &Json| money(r.at("amount"), "amount").expect("each record amount was read above");
+        let a = sum(left_rows.iter().map(amount))?;
+        let b = sum(right_rows.iter().map(amount))?;
         let difference = exact(a.add(&b))?;
         let status = if left_rows.is_empty() || right_rows.is_empty() {
             "UNMATCHED"
@@ -881,6 +876,19 @@ mod tests {
                 "Mapping weights must be positive and source/target pairs unique."
             );
         }
+    }
+
+    #[test]
+    fn interentity_refuses_an_entity_id_that_is_not_text() {
+        let raw = br#"{
+            "schema_version":1,"currency":"AUD","cutoff":"2026-09-30",
+            "entities":[7,"demo-entity"],"records":[]
+        }"#;
+        let source = SourceSnapshot::new(Path::new("schedule.json"), raw.to_vec());
+        assert_eq!(
+            review_snapshot(&source, "interentity").unwrap_err(),
+            "entity: expected non-blank text without outer spaces or controls."
+        );
     }
 
     #[test]

@@ -108,8 +108,8 @@ impl Root {
         }
     }
 
-    /// The bytes of the regular file `path`, reached without a link.
-    pub fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+    /// Open the regular file `path`, reached without a link.
+    pub fn open_file(&self, path: &Path) -> std::io::Result<std::fs::File> {
         let (dir, name) = self.parent(path)?;
         not_a_link(&dir, name)?;
         if dir.symlink_metadata(name)?.is_dir() {
@@ -121,10 +121,16 @@ impl Root {
         // once and the check below refuses it.
         #[cfg(unix)]
         cap_std::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-        let mut file = dir.open_with(name, &options)?;
+        let file = dir.open_with(name, &options)?;
         if !file.metadata()?.is_file() {
             return Err(refused("is not a regular file"));
         }
+        Ok(file.into_std())
+    }
+
+    /// The bytes of the regular file `path`, reached without a link.
+    pub fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        let mut file = self.open_file(path)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
@@ -152,11 +158,45 @@ fn open_dir(dir: &Dir, name: &std::ffi::OsStr) -> std::io::Result<Dir> {
     dir.open_dir(name)
 }
 
+/// Open `path`: through the active root when a tool call is
+/// running, otherwise straight from the file system.
+pub fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    match ACTIVE.with(|active| active.borrow().clone()) {
+        Some(root) => root.open_file(path),
+        None => std::fs::File::open(path),
+    }
+}
+
 /// The bytes of `path`: through the active root when a tool call is
 /// running, otherwise straight from the file system.
 pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
     match ACTIVE.with(|active| active.borrow().clone()) {
         Some(root) => root.read(path),
         None => std::fs::read(path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_follows_the_active_root_and_preserves_direct_reads_outside() {
+        let dir = crate::test_support::TempDir::new();
+        let inside = dir.join("inside.txt");
+        std::fs::write(&inside, b"ok").unwrap();
+        let root = Root::open(&dir.0).unwrap();
+        let root_inside = root.join("inside.txt").unwrap();
+        root.within(|| {
+            let mut text = String::new();
+            open(&root_inside)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+            assert_eq!(text, "ok");
+        });
+        let mut text = String::new();
+        open(&inside).unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "ok");
     }
 }

@@ -555,6 +555,55 @@ mod tests {
     }
 
     #[test]
+    fn review_pack_probe_renders_pack_and_attachments() {
+        let scratch = crate::test_support::TempDir::new();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let inv = examples.join("document-intake/invoice.txt");
+        let opts = crate::documents::IntakeOptions {
+            source: &inv,
+            text: &inv,
+            output: &scratch.join("bundle"),
+            entity: "Cedar and Pine Consulting Pty Ltd",
+            period: "2026-03-31",
+            origin: "manual",
+            version: "",
+        };
+        let bundle = crate::documents::create_intake(opts).unwrap();
+        let note = scratch.join("note.json");
+        let note_json = r#"{"reviewer_initials":"XY","reviewed_on":"2026-04-12","comment":"Ok"}"#;
+        fs::write(&note, note_json).unwrap();
+        let bas = examples.join("bas-ready").to_string_lossy().into_owned();
+        let docs = Json::Array(vec![Json::str(&bundle.to_string_lossy())]);
+        let req = Json::object([
+            ("op", Json::str("review_pack")),
+            ("pack", Json::str(&bas)),
+            ("profile", Json::str("bas")),
+            ("tolerance", Json::str(".010")),
+            ("note", Json::str(&note.to_string_lossy())),
+            ("documents", docs),
+        ]);
+        let res = decode(&evaluate(&encode(&req)).unwrap()).unwrap();
+        let ok = res.at("ok");
+        assert!(matches!(
+            ok.at("pack").at("acknowledgement"),
+            Json::Object(_)
+        ));
+        assert!(matches!(ok.at("files"), Json::Array(files) if files.len() == 3));
+        let plain = Json::object([
+            ("op", Json::str("review_pack")),
+            ("pack", Json::str(&bas)),
+            ("profile", Json::str("bas")),
+            ("tolerance", Json::str("0.01")),
+        ]);
+        assert!(
+            decode(&evaluate(&encode(&plain)).unwrap())
+                .unwrap()
+                .get("ok")
+                .is_some()
+        );
+    }
+
+    #[test]
     fn probe_stops_at_a_request_line_that_is_not_utf8() {
         let mut output = Vec::new();
         assert_eq!(serve(&b"\xff\n"[..], &mut output), 1);

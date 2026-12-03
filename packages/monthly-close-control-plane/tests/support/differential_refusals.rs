@@ -1,5 +1,39 @@
 use super::*;
 
+#[path = "temp.rs"]
+mod temp;
+
+#[test]
+fn a_seed_that_is_not_a_number_is_refused() -> Result<()> {
+    let root = temp::TempDir::new();
+    fs::create_dir(root.join("closecontrol"))?;
+    fs::write(root.join("closecontrol/cli.py"), "")?;
+    let args = vec!["unused-python".into(), root.0.clone().into(), "x".into()];
+    assert_eq!(
+        run(args).unwrap_err().to_string(),
+        "invalid digit found in string"
+    );
+    Ok(())
+}
+
+#[test]
+fn oracle_hex_that_is_not_hexadecimal_is_refused() {
+    assert_eq!(
+        unhex(&Json::str("zz")).unwrap_err().to_string(),
+        "invalid digit found in string"
+    );
+}
+
+#[test]
+fn a_panicking_worker_is_reported_as_a_command_failure() {
+    let panicked = thread::spawn(|| -> Result<()> { panic!("synthetic worker panic") }).join();
+    assert_eq!(
+        finish_worker(panicked).unwrap_err().to_string(),
+        "differential thread panicked"
+    );
+    assert!(finish_worker(thread::spawn(|| Ok(())).join()).is_ok());
+}
+
 fn rejected(
     check: fn(&Corpus, &[Json]) -> Result<()>,
     cases: &[(&str, &str)],

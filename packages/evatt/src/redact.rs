@@ -275,6 +275,9 @@ const IDENTIFIER_LABELS: [&str; 7] = [
     "business number",
     "company number",
 ];
+/// What the hook reads glued after a label (`TFNs`, `tfnNumber`, `abnNo`); the
+/// first, empty, is all `redact` reads.
+const LABEL_SUFFIXES: [&str; 7] = ["", "s", "no", "nos", "num", "number", "numbers"];
 /// Words that say the figure straight after them is a bank account number.
 const ACCOUNT_LABELS: [&str; 4] = ["account", "acct", "acc", "a/c"];
 /// Words that may stand between an account label and its number.
@@ -301,26 +304,28 @@ enum Gap {
 /// What lies between 2 digit runs. A letter or a digit ends a number, and so does
 /// `#`, which is what a mask writes over a date, an address or a placeholder. Any
 /// other same-line gap is a possible number; a line break needs a wrap's shape.
-fn gap(text: &str) -> Result<Gap> {
+fn gap(text: &str) -> Gap {
     if text.chars().count() <= 2 && text.chars().all(|c| NUMBER_SEPARATORS.contains(c)) {
-        return Ok(Gap::Token);
+        return Gap::Token;
     }
     if text.chars().any(|c| c.is_alphanumeric() || c == '#') {
-        return Ok(Gap::Break);
+        return Gap::Break;
     }
     if !text.contains('\n') {
-        return Ok(Gap::Split);
+        return Gap::Split;
     }
     let marks: String = text
         .chars()
         .filter(|c| !('\u{2010}'..='\u{2015}').contains(c) && !['-', '\u{2212}', '\u{ad}', MARKUP_BLANK].contains(c))
         .collect();
     let one_line = marks.matches('\n').count() <= 1;
-    Ok(if one_line && patterns::full("_JOIN_SPLIT", &marks)? {
+    // _JOIN_SPLIT has no lookaround or backreference, so fancy_regex hands it
+    // whole to the regex crate, whose matching cannot fail.
+    if one_line && patterns::full("_JOIN_SPLIT", &marks).expect("_JOIN_SPLIT cannot fail to match") {
         Gap::Wrap
     } else {
         Gap::Break
-    })
+    }
 }
 
 /// `text` with its tags and character references blanked byte for byte, so
@@ -400,7 +405,8 @@ pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
 
 /// Whether an identifier's label sits on `span`'s line within `LABEL_REACH`
 /// bytes of it, read with markup blanked. For the hook, a label glued to the word
-/// or number before it counts (`2024tfn`, `clientTfn`).
+/// or number before it counts (`2024tfn`, `clientTfn`), as does one with a plural
+/// or number word glued after it (`TFNs`, `tfnNumber`).
 pub(crate) fn label_near(text: &str, span: (usize, usize)) -> bool {
     let from = text.floor_char_boundary(span.0.saturating_sub(LABEL_REACH));
     let to = text.ceil_char_boundary(span.1 + LABEL_REACH);
@@ -409,16 +415,23 @@ pub(crate) fn label_near(text: &str, span: (usize, usize)) -> bool {
 }
 
 /// Whether `text` holds an identifier's label, in any case, with no letter or digit
-/// after it and, unless `glued`, none before it.
+/// after it and, unless `glued`, none before it. When `glued`, a plural or a
+/// number word may join the label first (`TFNs`, `tfnNumber`).
 fn names_identifier(text: &str, glued: bool) -> bool {
     let text = text.to_ascii_lowercase();
+    let suffixes = if glued {
+        &LABEL_SUFFIXES[..]
+    } else {
+        &LABEL_SUFFIXES[..1]
+    };
     IDENTIFIER_LABELS.iter().any(|label| {
         text.match_indices(label).any(|(at, _)| {
+            let rest = &text[at + label.len()..];
             (glued || !text[..at].chars().next_back().is_some_and(char::is_alphanumeric))
-                && !text[at + label.len()..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_alphanumeric)
+                && suffixes.iter().any(|suffix| {
+                    rest.strip_prefix(suffix)
+                        .is_some_and(|rest| !rest.chars().next().is_some_and(char::is_alphanumeric))
+                })
         })
     })
 }
@@ -550,14 +563,14 @@ fn split_identifiers(text: &str, kept: Option<&[bool]>, stats: &mut ScanStats) -
         .map(|(pair, money)| {
             let between = &text[pair[0].1..pair[1].0];
             let inside = money[0] && money[1] && matches!(between, "." | ",");
-            let plain = gap(between)?;
-            Ok(if (money[0] || money[1]) && !inside && plain != Gap::Break {
+            let plain = gap(between);
+            if (money[0] || money[1]) && !inside && plain != Gap::Break {
                 Gap::Money
             } else {
                 plain
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let mut found = Vec::new();
     let mut first = 0;
     while first < runs.len() {
@@ -803,10 +816,10 @@ fn residual_with_lines(text: &str, lines: &Lines) -> Result<Vec<Unknown>> {
     }
     let masked = Mask::new(text).blank("ADDRESS")?.blank("DOB")?;
     let mut names = Vec::new();
+    // A name holds only letters, apostrophes, hyphens, commas and spaces, never a
+    // placeholder's underscore and digits, so every name found is a candidate.
     for s in patterns::person_names(&masked.text)? {
-        if !patterns::has("PLACEHOLDER", &s.value)? {
-            names.push(lines.unknown("name", &s.value, (masked.original[s.start], masked.original[s.end])));
-        }
+        names.push(lines.unknown("name", &s.value, (masked.original[s.start], masked.original[s.end])));
     }
     names.sort_by(|a, b| (a.line, &a.value).cmp(&(b.line, &b.value)));
     let numeric = masked.blank("CARRIED_PLACEHOLDER")?;
@@ -939,13 +952,9 @@ pub fn redact(text: &str, entries: &[Entity]) -> Result<Redaction> {
         u.spans = u.spans.iter().filter_map(|s| source_span(&origin, s.0, s.1)).collect();
     }
     unknowns.extend(cut_numbers(&text, &lines, &kept)?);
-    for (kind, n) in entities {
-        let at = counts.iter().position(|(k, _)| k == &kind).unwrap_or(counts.len());
-        if at == counts.len() {
-            counts.push((kind, 0));
-        }
-        counts[at].1 += n;
-    }
+    // Entity kinds (client, person, staff, entity) are already one row each
+    // and never among the scan's structured kinds.
+    counts.extend(entities);
     Ok(Redaction {
         source: text,
         text: redacted,

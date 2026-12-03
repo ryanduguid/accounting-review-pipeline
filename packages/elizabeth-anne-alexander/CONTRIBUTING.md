@@ -28,7 +28,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked
 ```
 
-CI runs these on Linux and Windows, builds the release binary and runs the smoke script from an empty directory.
+CI runs these on Linux and Windows, builds the release binary and runs its smoke test (`tests/release_smoke.rs`) from an empty directory.
 
 The differential test compares the binary with the released 0.2.6 Python package. It needs Python 3.14 or newer:
 

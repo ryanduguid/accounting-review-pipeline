@@ -337,7 +337,11 @@ identifier leaks a client's number.
      check for 8). Unlike `redact`, the hook reads a label glued to the digit or
      letter before it (`2024tfn: 12345678`, `clientTfn: 12345678`, or a JSON
      string's `\nTFN: 12345678`, as labels are read in the text as written), so
-     a word that merely ends in one (`syntax file 12345678`) masks its number too;
+     a word that merely ends in one (`syntax file 12345678`) masks its number too.
+     It also reads a label with a plural or a number word glued after it (`s`,
+     `no`, `nos`, `num`, `number`, `numbers`: `TFNs 12345678`,
+     `tfnNumber: 12345678`, `abnNo 12345678`), but no other letter, so
+     `abnormal 12345678` and `tfnId: 12345678` stay in clear;
    - a number wrapped across a line break where a full stop after it reads as a
      list marker (`123 456` then `782.`).
 4. A mask cuts no date, time, BSB, amount, phone number or decimals, apart
@@ -394,8 +398,9 @@ unchanged:
   `redact` covers but the hook does not;
 - a number that fails every check digit and has no label within 40 bytes on its
   line, including an 8-digit TFN written without a label (`invoice 123456789`)
-  or with a letter straight after its label (`TFNs 12345678`,
-  `tfnNumber: 12345678`);
+  or with a letter after its label other than a plural or number word
+  (`tfnId: 12345678`), and a labelled number with dots or commas between its
+  digits after such a glued label (`TFNs: 12.345.678`);
 - an identifier whose groups a field delimiter splits: a pipe, 2 or more spaces,
   or a comma outside the comma form (`| 123 | 456 | 782 |`,
   `client 123  456  782`, `Client,123456,782,450.00`);

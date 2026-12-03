@@ -258,6 +258,27 @@ fn a_label_glued_to_a_digit_or_letter_is_read() {
     assert_identifiers_masked(&rows.iter().map(|(input, id)| (input.as_str(), *id)).collect::<Vec<_>>());
 }
 
+#[test]
+fn a_label_with_a_plural_or_number_word_glued_after_it_is_read() {
+    let mut rows = Vec::new();
+    for label in [
+        "TFN",
+        "abn",
+        "Acn",
+        "medicare",
+        "tax file",
+        "business number",
+        "company number",
+    ] {
+        for after in ["s", "Number", "_no", "No", "nos", "num", "Numbers"] {
+            rows.push((format!("{label}{after}: 12345678 x"), "12345678"));
+            rows.push((format!("12345678 ({label}{after})"), "12345678"));
+        }
+    }
+    rows.push((r#"{"clientTfnNumber":"12345678"}"#.into(), "12345678"));
+    assert_identifiers_masked(&rows.iter().map(|(input, id)| (input.as_str(), *id)).collect::<Vec<_>>());
+}
+
 /// Masks each input on a fresh map: its identifier must lie inside one placeholder
 /// and the text restore exactly, unless it holds another map's placeholder.
 fn assert_identifiers_masked(rows: &[(&str, &str)]) {
@@ -751,6 +772,31 @@ fn a_placeholder_from_a_lost_map_is_unmapped_in_its_replacement() {
     assert!(String::from_utf8(err).unwrap().contains("unmapped"));
 }
 
+/// A session map that cannot be saved fails post-tool before any output, and the
+/// fault comes before the first write, so the saved map is unchanged.
+#[test]
+fn a_session_map_that_cannot_be_saved_fails_post_tool() {
+    let tmp = ignored_repo();
+    let session = tmp.path().join("session.json");
+    post_tool(&session, "TFN 123456782");
+    let saved = fs::read(&session).unwrap();
+    let _hook = crate::faults::install(crate::faults::failing("write_session_map"));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_hook_io(
+        "post-tool",
+        &session,
+        None,
+        None,
+        "TFN 123456715".as_bytes(),
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, 1);
+    assert!(out.is_empty());
+    assert_eq!(String::from_utf8(err).unwrap(), "error: injected\n");
+    assert_eq!(fs::read(&session).unwrap(), saved);
+}
+
 type SaveHook = Box<dyn FnOnce(&Path)>;
 
 thread_local! {
@@ -1052,6 +1098,13 @@ const CLEAR: &[&str] = &[
     "batch 12345678",
     "invoice 123456789",
     "ref 1111111111 paid",
+    // A word that starts with a label but goes on past a plural or number word.
+    "abnormal 12345678",
+    "acne 12345678",
+    "tax filer 12345678",
+    "tfnotes 12345678",
+    "tfnId: 12345678",
+    "TFNs: 12.345.678",
     // Residues: groups split by a field delimiter, 2 spaces or a comma out of
     // comma form; an unusual grouping outside a cell; a TFN inside a longer
     // number printed in groups; digits glued to a placeholder.
@@ -1133,6 +1186,8 @@ fn a_placeholder_never_cuts_an_amount_a_date_or_decimals() {
         ("at 17:51 824 753 556", "at HOOK_NUMBER_01"),
         ("220-123 456 782 x", "HOOK_NUMBER_01 x"),
         ("0412-123-456 782", "HOOK_NUMBER_01"),
+        // The TFN's last group ends a phone number and starts a BSB: both are taken in.
+        ("Ph 61 123 456 782-555", "Ph HOOK_NUMBER_01"),
     ] {
         assert_eq!(mask_tool_result(input, &mut test_map()).unwrap(), tag(want), "{input}");
     }
@@ -1166,6 +1221,12 @@ fn a_labelled_number_beside_a_placeholder_masks() {
     assert_eq!(
         outside(text, vec![(0, text.len(), "number")], &[(3, 23)]),
         [(0, 2, "number"), (24, 26, "number")]
+    );
+    // A part with no digit left beside the placeholder is dropped.
+    let text = "ab HOOK_0A0A0A0A_TFN_01 34";
+    assert_eq!(
+        outside(text, vec![(0, text.len(), "number")], &[(3, 23)]),
+        [(24, 26, "number")]
     );
 }
 
