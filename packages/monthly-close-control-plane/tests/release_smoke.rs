@@ -116,5 +116,8 @@ fn reports_that_hold_for_review(dir: &Path) {
     );
     // The fabricated pack runs from June into July, so each account says the
     // movement and the transactions are not comparable.
-    assert!(drivers.contains("crosses a financial year reset"), "{drivers}");
+    assert!(
+        drivers.contains("crosses a financial year reset"),
+        "{drivers}"
+    );
 }
