@@ -109,4 +109,12 @@ fn reports_that_hold_for_review(dir: &Path) {
     ] {
         assert!(dir.join(file).is_file(), "{file}");
     }
+    let drivers = std::fs::read_to_string(dir.join("drivers/variance-drivers.json")).unwrap();
+    assert_eq!(
+        drivers.matches("\"variance_explanation\"").count(),
+        drivers.matches("\"movement\"").count()
+    );
+    assert!(drivers.contains("covers the movement of"), "{drivers}");
+    assert!(drivers.contains("600.00 is unexplained"), "{drivers}");
+    assert!(drivers.contains("No supplied transaction falls in the window"));
 }

@@ -4087,6 +4087,73 @@ fn with_transposition_hints(request: &Json, expected: &Json) -> Result<Option<Js
     Ok(Some(expected))
 }
 
+/// `result` with each account's `variance_explanation` added.
+fn explained(result: &Json) -> Json {
+    let reset = result.at("financial_year_reset").as_bool() == Some(true);
+    let accounts = result
+        .at("accounts")
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .map(|account| {
+            let mut account = account.clone();
+            let text = monthly_close_control_plane::drivers::variance_explanation(&account, reset);
+            account.set("variance_explanation", Json::str(&text));
+            account
+        })
+        .collect();
+    let mut result = result.clone();
+    result.set("accounts", Json::Array(accounts));
+    result
+}
+
+/// `files` with the oracle's hex-encoded drivers JSON named `name` explained.
+fn explained_file(files: &Json, name: &str) -> Result<Json> {
+    let document = pyjson::loads(&unhex(files.at(name))?)
+        .ok()
+        .ok_or("Invalid oracle drivers JSON.")?;
+    let text = pyjson::pretty_utf8(&explained(&document))? + "\n";
+    let mut files = files.clone();
+    files.set(name, Json::str(&hex(text.as_bytes())));
+    Ok(files)
+}
+
+/// The Python reference predates `variance_explanation`: each account of its
+/// `drivers` result, and of the `variance-drivers.json` it renders, gains the
+/// field the native command adds.
+fn with_variance_explanations(request: &Json, expected: &Json) -> Result<Option<Json>> {
+    let operation = request.at("op");
+    let Some(result) = expected.get("ok") else {
+        return Ok(None);
+    };
+    let drivers_cli = operation.is_str("cli")
+        && request
+            .at("args")
+            .as_array()
+            .and_then(<[Json]>::first)
+            .is_some_and(|arg| arg.is_str("drivers"));
+    let result = if operation.is_str("drivers") {
+        explained(result)
+    } else if operation.is_str("drivers_render") {
+        explained_file(result, "variance-drivers.json")?
+    } else if drivers_cli
+        && result
+            .at("files")
+            .get("output/variance-drivers.json")
+            .is_some()
+    {
+        let mut result = result.clone();
+        let files = explained_file(result.at("files"), "output/variance-drivers.json")?;
+        result.set("files", files);
+        result
+    } else {
+        return Ok(None);
+    };
+    let mut expected = expected.clone();
+    expected.set("ok", result);
+    Ok(Some(expected))
+}
+
 fn with_licence_notices(request: &Json, expected: &Json) -> Result<Option<Json>> {
     const CLI_NOTICE: &str = concat!(
         "\nCopyright 2026 Ryan Duguid. No warranty.\n",
@@ -4157,8 +4224,10 @@ fn run_batch(corpus: &Corpus, python: &Path, root: &Path, executable: &Path) -> 
     for (index, ((name, actual), expected)) in names.iter().zip(&actual).zip(&expected).enumerate()
     {
         let value = probe::decode(expected)?;
-        let hinted = with_transposition_hints(&corpus.0[index], &value)?;
-        let current = hinted.as_ref().unwrap_or(&value);
+        let explained = with_variance_explanations(&corpus.0[index], &value)?;
+        let base = explained.as_ref().unwrap_or(&value);
+        let hinted = with_transposition_hints(&corpus.0[index], base)?;
+        let current = hinted.as_ref().unwrap_or(base);
         let licensed = with_licence_notices(&corpus.0[index], current)?;
         let amended =
             with_faulty_file_named(&corpus.0[index], licensed.as_ref().unwrap_or(current))

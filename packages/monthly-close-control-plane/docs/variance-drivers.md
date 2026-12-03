@@ -35,7 +35,8 @@ The output directory must be new and outside version control. It receives:
 
 - `variance-drivers.json`: the window, the digest of the transaction file and of
   each pack file read, and per account the movement, the total of the supplied
-  transactions, the unexplained remainder and the ranked transactions;
+  transactions, the unexplained remainder, the ranked transactions and a
+  `variance_explanation` sentence;
 - `variance-drivers.csv`: one row per listed transaction, or one row with a
   blank `Rank` for an account with no transactions in the window. Text that a
   spreadsheet would read as a formula is prefixed with an apostrophe.
@@ -49,6 +50,14 @@ transaction file is incomplete or covers a different window. When the pack
 carries a `financial_year_reset` exception, profit-and-loss YTD figures have
 restarted, the movement and the window's transactions are not comparable, and
 the run returns `REVIEW` whatever the remainders are.
+
+`variance_explanation` restates the account's figures in one sentence and names
+no cause: it says whether the supplied transactions cover the movement, how
+much is unexplained and the largest transaction listed. An account with no
+transaction in the window says so, and a pack with a `financial_year_reset`
+exception says the movement and the transactions are not comparable. It is in
+the JSON only, so existing consumers of either file keep parsing; the CSV has
+the same columns as before.
 
 With the fabricated example, Trade Debtors is fully covered, Operating
 Expenses has $600.00 unexplained and the other 5 variance accounts have no

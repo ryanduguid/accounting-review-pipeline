@@ -186,6 +186,44 @@ pub fn variance_drivers(
         &mut SourceSnapshot::capture,
     )
 }
+/// One sentence that restates an account's figures: the movement, what the
+/// supplied transactions total and what remains unexplained. It names no cause.
+pub fn variance_explanation(account: &Json, reset: bool) -> String {
+    let movement = field(account, "movement");
+    let total = field(account, "transactions_total");
+    let unexplained = field(account, "unexplained");
+    let count = account
+        .at("transactions_in_window")
+        .as_plain_int()
+        .and_then(ToPrimitive::to_usize)
+        .unwrap_or(0);
+    let largest = account
+        .at("drivers")
+        .as_array()
+        .and_then(<[Json]>::first)
+        .map_or_else(String::new, |driver| {
+            format!(
+                " Largest: {} ({}).",
+                field(driver, "TransactionID"),
+                field(driver, "Amount")
+            )
+        });
+    if reset {
+        "The pack crosses a financial year reset, so this movement and the transactions in the window are not comparable.".into()
+    } else if count == 0 {
+        format!(
+            "No supplied transaction falls in the window; the whole movement of {movement} is unexplained."
+        )
+    } else if Decimal::parse(&unexplained).is_ok_and(|value| value.is_zero()) {
+        format!(
+            "Supplied transactions in the window ({count}) total {total}, which covers the movement of {movement}.{largest}"
+        )
+    } else {
+        format!(
+            "Supplied transactions in the window ({count}) total {total} against a movement of {movement}; {unexplained} is unexplained.{largest}"
+        )
+    }
+}
 #[expect(
     clippy::too_many_lines,
     reason = "builds every driver row from one verified pack"
@@ -208,6 +246,9 @@ pub fn drivers_with(
     let current = pack_date(&current[0])?;
     let source = capture(path, "Transactions")?;
     let findings = pack.document.at("exceptions").as_array().unwrap();
+    let reset = findings
+        .iter()
+        .any(|row| row.at("control").is_str("financial_year_reset"));
     let accounts = decimal::with_precision(40, || -> Result<Vec<Json>> {
         let selection = transactions(&source, currency)?;
         let mut accounts = Vec::new();
@@ -266,7 +307,7 @@ pub fn drivers_with(
                     .format_places(2)
                     .expect("a context-bounded amount fits the fixed-output ceiling")
             };
-            accounts.push(Json::object([
+            let mut account = Json::object([
                 ("tenant", finding.at("tenant").clone()),
                 ("account_id", finding.at("account_id").clone()),
                 ("account_code", finding.at("account_code").clone()),
@@ -276,13 +317,15 @@ pub fn drivers_with(
                 ("unexplained", Json::str(&formatted(&difference))),
                 ("transactions_in_window", Json::int(window.len() as i64)),
                 ("drivers", Json::Array(drivers)),
-            ]));
+            ]);
+            account.set(
+                "variance_explanation",
+                Json::str(&variance_explanation(&account, reset)),
+            );
+            accounts.push(account);
         }
         Ok(accounts)
     })?;
-    let reset = findings
-        .iter()
-        .any(|row| row.at("control").is_str("financial_year_reset"));
     let covered = accounts.iter().all(|row| {
         Decimal::parse(&field(row, "unexplained"))
             .unwrap()
@@ -543,5 +586,66 @@ mod tests {
                 "The variance difference must be a finite decimal."
             );
         }
+    }
+
+    fn account(movement: &str, total: &str, unexplained: &str, count: i64, top: bool) -> Json {
+        let drivers = if top {
+            vec![Json::object([
+                ("TransactionID", Json::str("X")),
+                ("Amount", Json::str("10.00")),
+            ])]
+        } else {
+            vec![]
+        };
+        Json::object([
+            ("movement", Json::str(movement)),
+            ("transactions_total", Json::str(total)),
+            ("unexplained", Json::str(unexplained)),
+            ("transactions_in_window", Json::int(count)),
+            ("drivers", Json::Array(drivers)),
+        ])
+    }
+
+    #[test]
+    fn the_explanation_restates_each_case_from_the_figures_alone() {
+        for (account, reset, expected) in [
+            (
+                account("10.00", "10.00", "0.00", 1, true),
+                false,
+                "Supplied transactions in the window (1) total 10.00, which covers the movement of 10.00. Largest: X (10.00).",
+            ),
+            (
+                account("25.00", "10.00", "15.00", 1, true),
+                false,
+                "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; 15.00 is unexplained. Largest: X (10.00).",
+            ),
+            (
+                account("25.00", "10.00", "15.00", 1, false),
+                false,
+                "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; 15.00 is unexplained.",
+            ),
+            (
+                account("25.00", "0.00", "25.00", 0, false),
+                false,
+                "No supplied transaction falls in the window; the whole movement of 25.00 is unexplained.",
+            ),
+            (
+                account("10.00", "10.00", "0.00", 1, true),
+                true,
+                "The pack crosses a financial year reset, so this movement and the transactions in the window are not comparable.",
+            ),
+        ] {
+            assert_eq!(variance_explanation(&account, reset), expected);
+        }
+    }
+
+    #[test]
+    fn every_account_carries_its_explanation() {
+        let result = drivers_for("25").unwrap();
+        let account = &result.at("accounts").as_array().unwrap()[0];
+        assert_eq!(
+            field(account, "variance_explanation"),
+            "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; 15.00 is unexplained. Largest: X (10.00)."
+        );
     }
 }
