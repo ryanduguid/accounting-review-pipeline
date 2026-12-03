@@ -114,7 +114,7 @@ fn reports_that_hold_for_review(dir: &Path) {
         drivers.matches("\"variance_explanation\"").count(),
         drivers.matches("\"movement\"").count()
     );
-    assert!(drivers.contains("covers the movement of"), "{drivers}");
-    assert!(drivers.contains("600.00 is unexplained"), "{drivers}");
-    assert!(drivers.contains("No supplied transaction falls in the window"));
+    // The fabricated pack runs from June into July, so each account says the
+    // movement and the transactions are not comparable.
+    assert!(drivers.contains("crosses a financial year reset"), "{drivers}");
 }
