@@ -4114,9 +4114,9 @@ fn explained_file(files: &Json, name: &str) -> Result<Json> {
         .ok_or("Invalid oracle drivers JSON.")?;
     // The native writer must reproduce the oracle's bytes before the field is
     // added, so the rest of the file is still compared as the oracle wrote it.
-    if pyjson::pretty_utf8(&document)? + "\n" != unhex(files.at(name))? {
-        return Err("The native writer differs from the oracle's drivers JSON.".into());
-    }
+    (pyjson::pretty_utf8(&document)? + "\n" == unhex(files.at(name))?)
+        .then_some(())
+        .ok_or("The native writer differs from the oracle's drivers JSON.")?;
     let text = pyjson::pretty_utf8(&explained(&document))? + "\n";
     let mut files = files.clone();
     files.set(name, Json::str(&hex(text.as_bytes())));
