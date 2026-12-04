@@ -636,6 +636,31 @@ mod tests {
                 "Supplied transactions in the window (2) total 10.00 against a movement of -5.00; the difference is -15.00.",
             ),
             (
+                account("25.00", "0.00", "25.00", 0, false),
+                "No supplied transaction falls in the window; the movement is 25.00.",
+            ),
+            (
+                account("-0.00", "0.00", "-0.00", 0, false),
+                "No supplied transaction falls in the window; the movement is -0.00.",
+            ),
+        ] {
+            assert_restated(&account, expected);
+        }
+    }
+
+    fn assert_restated(account: &Json, expected: &str) {
+        assert_eq!(variance_explanation(account, false), expected);
+        // A reset adds its note to every case and changes nothing else.
+        assert_eq!(
+            variance_explanation(account, true),
+            format!("{expected}{RESET}")
+        );
+    }
+
+    #[test]
+    fn equals_is_printed_only_for_figures_that_are_the_same_as_printed() {
+        for (account, expected) in [
+            (
                 account("1000.02", "1000.01", "0.00", 1, false),
                 "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; they differ by no more than half a cent, so the account counts as covered.",
             ),
@@ -659,21 +684,8 @@ mod tests {
                 account("-0.00", "0.00", "-0.00", 2, false),
                 "Supplied transactions in the window (2) total 0.00 against a movement of -0.00; they differ by no more than half a cent, so the account counts as covered.",
             ),
-            (
-                account("25.00", "0.00", "25.00", 0, false),
-                "No supplied transaction falls in the window; the movement is 25.00.",
-            ),
-            (
-                account("-0.00", "0.00", "-0.00", 0, false),
-                "No supplied transaction falls in the window; the movement is -0.00.",
-            ),
         ] {
-            assert_eq!(variance_explanation(&account, false), expected);
-            // A reset adds its note to every case and changes nothing else.
-            assert_eq!(
-                variance_explanation(&account, true),
-                format!("{expected}{RESET}")
-            );
+            assert_restated(&account, expected);
         }
     }
 
