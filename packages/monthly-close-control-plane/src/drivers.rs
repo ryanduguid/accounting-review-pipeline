@@ -216,7 +216,7 @@ pub fn variance_explanation(account: &Json, reset: bool) -> String {
         // `unexplained` is nil once the difference rounds to nil at 2 places,
         // so the printed figures can still differ by up to half a cent.
         format!(
-            "Supplied transactions in the window ({count}) total {total} against a movement of {movement}; they differ by no more than half a cent, so the account counts as covered."
+            "Supplied transactions in the window ({count}) total {total} against a movement of {movement}; before rounding they differ by no more than half a cent, so the account counts as covered."
         )
     } else {
         format!(
@@ -662,7 +662,7 @@ mod tests {
         for (account, expected) in [
             (
                 account("1000.02", "1000.01", "0.00", 1, false),
-                "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; they differ by no more than half a cent, so the account counts as covered.",
+                "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; before rounding they differ by no more than half a cent, so the account counts as covered.",
             ),
             (
                 account("1000.01", "1000.01", "0.00", 1, false),
@@ -674,7 +674,7 @@ mod tests {
             ),
             (
                 account("-1000.02", "-1000.01", "-0.00", 1, false),
-                "Supplied transactions in the window (1) total -1000.01 against a movement of -1000.02; they differ by no more than half a cent, so the account counts as covered.",
+                "Supplied transactions in the window (1) total -1000.01 against a movement of -1000.02; before rounding they differ by no more than half a cent, so the account counts as covered.",
             ),
             (
                 account("-1000.01", "-1000.01", "0.00", 1, false),
@@ -682,7 +682,7 @@ mod tests {
             ),
             (
                 account("-0.00", "0.00", "-0.00", 2, false),
-                "Supplied transactions in the window (2) total 0.00 against a movement of -0.00; they differ by no more than half a cent, so the account counts as covered.",
+                "Supplied transactions in the window (2) total 0.00 against a movement of -0.00; before rounding they differ by no more than half a cent, so the account counts as covered.",
             ),
         ] {
             assert_restated(&account, expected);
