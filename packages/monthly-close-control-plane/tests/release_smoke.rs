@@ -109,4 +109,20 @@ fn reports_that_hold_for_review(dir: &Path) {
     ] {
         assert!(dir.join(file).is_file(), "{file}");
     }
+    let drivers = std::fs::read_to_string(dir.join("drivers/variance-drivers.json")).unwrap();
+    assert_eq!(
+        drivers.matches("\"variance_explanation\"").count(),
+        drivers.matches("\"movement\"").count()
+    );
+    // The fabricated pack runs from June into July, so each account carries the
+    // conditional reset note, and a covered account still says so.
+    assert_eq!(
+        drivers.matches("crosses a financial year start").count(),
+        drivers.matches("\"movement\"").count(),
+        "{drivers}"
+    );
+    assert!(
+        drivers.contains("which equals the movement of"),
+        "{drivers}"
+    );
 }

@@ -25,6 +25,15 @@ fn oracle_hex_that_is_not_hexadecimal_is_refused() {
 }
 
 #[test]
+fn an_oracle_file_the_native_writer_would_not_reproduce_is_refused() {
+    let files = Json::object([("f.json", Json::str(&hex(br#"{"a":1}"#)))]);
+    assert_eq!(
+        explained_file(&files, "f.json").unwrap_err().to_string(),
+        "The native writer differs from the oracle's drivers JSON."
+    );
+}
+
+#[test]
 fn a_panicking_worker_is_reported_as_a_command_failure() {
     let panicked = thread::spawn(|| -> Result<()> { panic!("synthetic worker panic") }).join();
     assert_eq!(

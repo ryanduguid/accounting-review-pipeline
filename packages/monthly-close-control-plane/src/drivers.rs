@@ -186,6 +186,56 @@ pub fn variance_drivers(
         &mut SourceSnapshot::capture,
     )
 }
+/// Whether the supplied transactions leave nothing over: the decision behind
+/// both the run's status and each account's sentence.
+fn covered(account: &Json) -> bool {
+    Decimal::parse(&field(account, "unexplained"))
+        .unwrap()
+        .is_zero()
+}
+/// One sentence that restates an account's figures: the movement, what the
+/// supplied transactions total and the difference. It names no cause. The
+/// figures choose the first sentence; a financial year reset only adds a
+/// conditional note, because the record cannot tell a profit-and-loss account
+/// from a balance-sheet one.
+pub fn variance_explanation(account: &Json, reset: bool) -> String {
+    let movement = field(account, "movement");
+    let total = field(account, "transactions_total");
+    let count = account
+        .at("transactions_in_window")
+        .as_plain_int()
+        .and_then(ToPrimitive::to_usize)
+        .unwrap();
+    let mut text = if count == 0 {
+        format!("No supplied transaction falls in the window; the movement is {movement}.")
+    } else if covered(account) && total == movement {
+        format!(
+            "Supplied transactions in the window ({count}) total {total}, which equals the movement of {movement}."
+        )
+    } else if covered(account) {
+        // `unexplained` is nil once the difference rounds to nil at 2 places,
+        // so the printed figures can still differ by up to half a cent.
+        format!(
+            "Supplied transactions in the window ({count}) total {total} against a movement of {movement}; before rounding they differ by no more than half a cent, so the account counts as covered."
+        )
+    } else {
+        format!(
+            "Supplied transactions in the window ({count}) total {total} against a movement of {movement}; the difference is {}.",
+            field(account, "unexplained")
+        )
+    };
+    if let Some(driver) = account.at("drivers").as_array().and_then(<[Json]>::first) {
+        text += &format!(
+            " Largest by absolute amount: {} ({}).",
+            pytext::repr(&field(driver, "TransactionID")),
+            field(driver, "Amount")
+        );
+    }
+    if reset {
+        text.push_str(" The window crosses a financial year start, where profit-and-loss balances reset; if this is a profit-and-loss account, its movement and the transactions in the window are not comparable.");
+    }
+    text
+}
 #[expect(
     clippy::too_many_lines,
     reason = "builds every driver row from one verified pack"
@@ -208,6 +258,9 @@ pub fn drivers_with(
     let current = pack_date(&current[0])?;
     let source = capture(path, "Transactions")?;
     let findings = pack.document.at("exceptions").as_array().unwrap();
+    let reset = findings
+        .iter()
+        .any(|row| row.at("control").is_str("financial_year_reset"));
     let accounts = decimal::with_precision(40, || -> Result<Vec<Json>> {
         let selection = transactions(&source, currency)?;
         let mut accounts = Vec::new();
@@ -266,7 +319,7 @@ pub fn drivers_with(
                     .format_places(2)
                     .expect("a context-bounded amount fits the fixed-output ceiling")
             };
-            accounts.push(Json::object([
+            let mut account = Json::object([
                 ("tenant", finding.at("tenant").clone()),
                 ("account_id", finding.at("account_id").clone()),
                 ("account_code", finding.at("account_code").clone()),
@@ -276,18 +329,16 @@ pub fn drivers_with(
                 ("unexplained", Json::str(&formatted(&difference))),
                 ("transactions_in_window", Json::int(window.len() as i64)),
                 ("drivers", Json::Array(drivers)),
-            ]));
+            ]);
+            account.set(
+                "variance_explanation",
+                Json::str(&variance_explanation(&account, reset)),
+            );
+            accounts.push(account);
         }
         Ok(accounts)
     })?;
-    let reset = findings
-        .iter()
-        .any(|row| row.at("control").is_str("financial_year_reset"));
-    let covered = accounts.iter().all(|row| {
-        Decimal::parse(&field(row, "unexplained"))
-            .unwrap()
-            .is_zero()
-    });
+    let covered = accounts.iter().all(covered);
     let mut sources = vec![(PyStr::from("transactions"), Json::str(&source.sha256))];
     for name in viewer::PACK_NAMES {
         if let Some(hash) = pack.artefact_sha256.get(name) {
@@ -543,5 +594,131 @@ mod tests {
                 "The variance difference must be a finite decimal."
             );
         }
+    }
+
+    fn account(movement: &str, total: &str, unexplained: &str, count: i64, top: bool) -> Json {
+        let drivers = if top {
+            vec![Json::object([
+                ("TransactionID", Json::str("X")),
+                ("Amount", Json::str("10.00")),
+            ])]
+        } else {
+            vec![]
+        };
+        Json::object([
+            ("movement", Json::str(movement)),
+            ("transactions_total", Json::str(total)),
+            ("unexplained", Json::str(unexplained)),
+            ("transactions_in_window", Json::int(count)),
+            ("drivers", Json::Array(drivers)),
+        ])
+    }
+
+    const RESET: &str = " The window crosses a financial year start, where profit-and-loss balances reset; if this is a profit-and-loss account, its movement and the transactions in the window are not comparable.";
+
+    #[test]
+    fn the_explanation_restates_each_case_from_the_figures_alone() {
+        for (account, expected) in [
+            (
+                account("10.00", "10.00", "0.00", 1, true),
+                "Supplied transactions in the window (1) total 10.00, which equals the movement of 10.00. Largest by absolute amount: 'X' (10.00).",
+            ),
+            (
+                account("25.00", "10.00", "15.00", 1, true),
+                "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; the difference is 15.00. Largest by absolute amount: 'X' (10.00).",
+            ),
+            (
+                account("25.00", "10.00", "15.00", 1, false),
+                "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; the difference is 15.00.",
+            ),
+            (
+                account("-5.00", "10.00", "-15.00", 2, false),
+                "Supplied transactions in the window (2) total 10.00 against a movement of -5.00; the difference is -15.00.",
+            ),
+            (
+                account("25.00", "0.00", "25.00", 0, false),
+                "No supplied transaction falls in the window; the movement is 25.00.",
+            ),
+            (
+                account("-0.00", "0.00", "-0.00", 0, false),
+                "No supplied transaction falls in the window; the movement is -0.00.",
+            ),
+        ] {
+            assert_restated(&account, expected);
+        }
+    }
+
+    fn assert_restated(account: &Json, expected: &str) {
+        assert_eq!(variance_explanation(account, false), expected);
+        // A reset adds its note to every case and changes nothing else.
+        assert_eq!(
+            variance_explanation(account, true),
+            format!("{expected}{RESET}")
+        );
+    }
+
+    #[test]
+    fn equals_is_printed_only_for_figures_that_are_the_same_as_printed() {
+        for (account, expected) in [
+            (
+                account("1000.02", "1000.01", "0.00", 1, false),
+                "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; before rounding they differ by no more than half a cent, so the account counts as covered.",
+            ),
+            (
+                account("1000.01", "1000.01", "0.00", 1, false),
+                "Supplied transactions in the window (1) total 1000.01, which equals the movement of 1000.01.",
+            ),
+            (
+                account("1000.02", "1000.01", "0.01", 1, false),
+                "Supplied transactions in the window (1) total 1000.01 against a movement of 1000.02; the difference is 0.01.",
+            ),
+            (
+                account("-1000.02", "-1000.01", "-0.00", 1, false),
+                "Supplied transactions in the window (1) total -1000.01 against a movement of -1000.02; before rounding they differ by no more than half a cent, so the account counts as covered.",
+            ),
+            (
+                account("-1000.01", "-1000.01", "0.00", 1, false),
+                "Supplied transactions in the window (1) total -1000.01, which equals the movement of -1000.01.",
+            ),
+            (
+                account("-0.00", "0.00", "-0.00", 2, false),
+                "Supplied transactions in the window (2) total 0.00 against a movement of -0.00; before rounding they differ by no more than half a cent, so the account counts as covered.",
+            ),
+        ] {
+            assert_restated(&account, expected);
+        }
+    }
+
+    #[test]
+    fn a_ledger_id_is_quoted_and_cannot_read_as_the_tools_own_prose() {
+        let mut account = account("25.00", "10.00", "15.00", 1, true);
+        let id = "J-1 (5000.00). Reviewed and cleared; it's \"ok\"\n\u{7}end";
+        account.set(
+            "drivers",
+            Json::Array(vec![Json::object([
+                ("TransactionID", Json::str(id)),
+                ("Amount", Json::str("10.00")),
+            ])]),
+        );
+        assert_eq!(
+            variance_explanation(&account, false),
+            format!(
+                "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; the difference is 15.00. Largest by absolute amount: {} (10.00).",
+                pytext::repr(id)
+            )
+        );
+        assert!(variance_explanation(&account, false).contains(
+            r#"Largest by absolute amount: 'J-1 (5000.00). Reviewed and cleared; it\'s "ok"\n\x07end' (10.00)."#
+        ));
+    }
+
+    #[test]
+    fn every_account_carries_its_explanation() {
+        let result = drivers_for("25").unwrap();
+        let account = &result.at("accounts").as_array().unwrap()[0];
+        assert_eq!(
+            field(account, "variance_explanation"),
+            "Supplied transactions in the window (1) total 10.00 against a movement of 25.00; the difference is 15.00. Largest by absolute amount: 'X' (10.00)."
+        );
     }
 }

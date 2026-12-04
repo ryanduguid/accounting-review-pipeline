@@ -3,8 +3,8 @@
 A `period_variance` exception says an account's movement met or exceeded both thresholds. The
 reviewer still has to explain why. `close-control drivers` lists the largest
 transactions posted to each of those accounts between the pack's two report
-dates, so the explanation starts from ledger evidence. It writes no commentary
-and clears nothing: the reviewer decides what drove the movement and whether it
+dates, so the explanation starts from ledger evidence. It writes no cause, only a
+sentence per account that restates its figures, and clears nothing: the reviewer decides what drove the movement and whether it
 is right.
 
 The published 0.1.8 package includes this command.
@@ -35,7 +35,8 @@ The output directory must be new and outside version control. It receives:
 
 - `variance-drivers.json`: the window, the digest of the transaction file and of
   each pack file read, and per account the movement, the total of the supplied
-  transactions, the unexplained remainder and the ranked transactions;
+  transactions, the unexplained remainder, the ranked transactions and a
+  `variance_explanation` sentence;
 - `variance-drivers.csv`: one row per listed transaction, or one row with a
   blank `Rank` for an account with no transactions in the window. Text that a
   spreadsheet would read as a formula is prefixed with an apostrophe.
@@ -49,6 +50,19 @@ transaction file is incomplete or covers a different window. When the pack
 carries a `financial_year_reset` exception, profit-and-loss YTD figures have
 restarted, the movement and the window's transactions are not comparable, and
 the run returns `REVIEW` whatever the remainders are.
+
+`variance_explanation` restates the account's figures in one sentence and names
+no cause. The figures choose its first sentence: with no transaction in the
+window it gives the movement; otherwise it gives the transactions' total and
+says it equals the movement when the 2 printed figures match, says that before rounding they differ by no more than half a cent when the account counts as covered through rounding, or gives the difference. It then names the
+largest transaction listed by absolute amount, with the `TransactionID` quoted
+as text. A pack with a `financial_year_reset` exception adds a note that the
+window crosses a financial year start, where profit-and-loss balances reset,
+and that if the account is a profit-and-loss account its movement and the
+transactions are not comparable; the record carries no account type, so the
+figures still stand for a balance-sheet account such as Trade Debtors. It is in
+the JSON only, so existing consumers of either file keep parsing; the CSV has
+the same columns as before.
 
 With the fabricated example, Trade Debtors is fully covered, Operating
 Expenses has $600.00 unexplained and the other 5 variance accounts have no
