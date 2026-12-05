@@ -211,7 +211,7 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
     );
     let mut findings = Vec::new();
     if actual_digest != recorded_digest {
-        findings.push(format!("calculation_sha256 {recorded_digest} does not match the calculation block ({actual_digest}). The file has been changed since it was produced."));
+        findings.push(format!("calculation_sha256 {recorded_digest} does not match the calculation block. The file has been changed since it was produced."));
     }
     let call = block(calculation, "call");
     let provider = block(calculation, "provider");

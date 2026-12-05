@@ -327,18 +327,22 @@ close-control render --pack-dir C:/close-data/review-pack --audience client --ou
   soft hyphen, is refused rather than shown wrongly. It records no date or
   random identifier: the same pack always gives the same bytes.
 - It refuses a copy holding any text the review's credential redaction would
-  still replace, apart from the redaction's own markers and the pack's digests
-  (including the digests the summary gives each calculation-evidence entry and
-  the equity reconciliation). A digest is exempt only as a whole word and only
-  in the form the review writes, 64 lowercase hexadecimal digits (40 for the
-  commit); a pack recording a digest or commit in any other form is refused. A
-  pack cannot prove a source or calculation digest, so a credential that is
-  itself 64 lowercase hexadecimal digits, recorded as one of the pack's
-  digests, is exempt wherever it stands alone. A pack written by a version
-  without the redaction, which verifies all the same, is refused this way: run
-  the review again with this version, then render its pack. Marker text in such
-  a pack is
-  no cover for a value typed straight after it, but text after a space or
+  still replace, apart from the redaction's own markers and 3 kinds of
+  hexadecimal the review writes: the value of each member, at any depth of
+  `close-review-pack.json`, whose key ends `sha256`, which must be 64
+  lowercase hexadecimal digits; the top-level `producer.commit`, which must be
+  40 (`unknown` is accepted and exempts nothing); and the digests the summary
+  gives each calculation-evidence entry and the equity reconciliation, which
+  the check recomputes. Each is exempt only as a whole word. A pack recording
+  a value in any other form under those keys is refused; a member named
+  `commit` anywhere else is ordinary text. A pack cannot prove its source or
+  calculation digests or its commit, so a credential that is itself 64
+  lowercase hexadecimal digits recorded under a key ending `sha256`, or 40
+  recorded as `producer.commit`, is exempt wherever it stands alone. A pack
+  written by a version without the redaction, which verifies all the same, is
+  refused this way: run the review again with this version, then render its
+  pack. Marker text in such a pack is no cover for a value typed straight
+  after it, but text after a space or
   other punctuation is read as separate text, as the review's own text after a
   marker is: a value there that only its key name before the marker makes a
   credential is not caught. The review quotes marker text in its input, so
