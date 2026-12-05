@@ -49,13 +49,13 @@ jobs:
         continue-on-error: true
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-audit@0.22.2
+          tool: cargo-audit@0.23.0
           fallback: none
       - name: Install the pinned RustSec audit tool (retry)
         if: steps.install-cargo-audit.outcome == 'failure'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-audit@0.22.2
+          tool: cargo-audit@0.23.0
           fallback: none
       # An unmaintained crate fails only dependency-audit-weekly.yml (Ryan, 18 November 2026);
       # a vulnerability, an unsound or a yanked crate fails every run.
