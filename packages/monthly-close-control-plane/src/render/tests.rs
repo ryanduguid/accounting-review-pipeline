@@ -124,6 +124,24 @@ fn final_only_for_a_pass_and_draft_otherwise() {
 }
 
 #[test]
+fn help_and_an_unknown_audience_follow_the_other_commands() {
+    let (code, out, _) = cli(&["render", "--help"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.starts_with("usage: close-control render [-h] --pack-dir PACK_DIR"),
+        "{out}"
+    );
+    let (code, _, error) = render_cli(Path::new("pack"), "partner", Path::new("out"));
+    assert_eq!(code, 1);
+    assert!(
+        error.contains(
+            "argument --audience: invalid choice: 'partner' (choose from 'internal', 'client')"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
 fn an_unverifiable_pack_renders_nothing() {
     let temp = TempDir::new();
     let pack = review(&temp, "pack", "Bank", &[]);
