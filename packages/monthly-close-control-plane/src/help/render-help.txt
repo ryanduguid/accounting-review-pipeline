@@ -1,0 +1,10 @@
+usage: close-control render [-h] --pack-dir PACK_DIR --audience
+                            {internal,client} --output OUTPUT
+
+options:
+  -h, --help            show this help message and exit
+  --pack-dir PACK_DIR   verified review pack directory
+  --audience {internal,client}
+                        internal keeps every summary section; client keeps the
+                        opening lines and the client queries only
+  --output OUTPUT       new directory outside version control

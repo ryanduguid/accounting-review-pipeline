@@ -1,0 +1,2 @@
+usage: close-control render [-h] --pack-dir PACK_DIR --audience
+                            {internal,client} --output OUTPUT

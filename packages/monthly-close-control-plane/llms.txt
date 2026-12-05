@@ -15,7 +15,7 @@
 - `src/engine.rs`: Builds `PASS`, `REVIEW`, or `BLOCKED` exception packs without mutating an accounting system.
 - `src/loader.rs`: Validates input schemas and captures immutable byte snapshots with SHA-256 source digests.
 - `src/report.rs` and `src/publication.rs`: Render and publish JSON, Markdown and CSV review-pack files, including source evidence and any supplied human acknowledgement.
-- `src/cli.rs`: Runs review/workbench, view, queue, reconcile, drivers, compare, classify, schedule, demo, jet, duplicates, fixed-assets, coding, scorecard, mcp, payroll, statement, bas, prepost and overdue.
+- `src/cli.rs`: Runs review/workbench, view, queue, reconcile, drivers, compare, classify, schedule, demo, jet, duplicates, fixed-assets, coding, scorecard, mcp, payroll, statement, bas, prepost, overdue, rules and render.
 - `src/mcp.rs`: Read-only Model Context Protocol server over stdio for the commands that only read files (`mcp`); `mcpb/manifest.json` describes it as an MCP Bundle.
 - `src/journal_entries.rs`: Journal-entry tests and a Benford first-digit test over a general-ledger listing (`jet`).
 - `src/duplicates.rs`: Possible duplicate bills and payments, and missing recurring supplier bills, in a register (`duplicates`).
@@ -28,6 +28,7 @@
 - `src/bas.rs`: BAS labels drafted from a ledger's tax codes and a payroll register, each total naming its rows, for a reviewer; it lodges nothing (`bas`).
 - `src/prepost.rs`: Draft journals reviewed before posting against the posted listing, each flag with a weight and a suggested fix; it posts nothing (`prepost`).
 - `src/overdue.rs`: Open invoices overdue against the customer's own payment history (median days late and spread), not a fixed ageing bucket (`overdue`).
+- `src/render.rs`: An internal or client copy of a verified pack's summary as Markdown and a PDF with the same text, stamped DRAFT unless the pack is PASS (`render`).
 - `src/rules.rs`: Each review control's id, when it runs, what it checks and the source of its rule (`rules list`).
 
 ## Architectural boundaries

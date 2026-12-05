@@ -9,8 +9,8 @@ use crate::{
     models::Status,
     overdue, payroll, prepost, publication,
     pyjson::{self, Json, PyStr},
-    pypath, pytext, queue, reconciliation, reconciliation_report, report, schedules, scorecard,
-    statement, stdio, viewer,
+    pypath, pytext, queue, reconciliation, reconciliation_report, render, report, schedules,
+    scorecard, statement, stdio, viewer,
 };
 use num_bigint::BigInt;
 use std::{
@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 23] = [
     "review",
     "workbench",
     "view",
@@ -42,6 +42,7 @@ const COMMANDS: [&str; 22] = [
     "prepost",
     "overdue",
     "rules",
+    "render",
 ];
 fn text(command: &str, usage: bool) -> &'static str {
     macro_rules! saved {
@@ -75,6 +76,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "prepost" => saved!("prepost"),
         "overdue" => saved!("overdue"),
         "rules" => saved!("rules"),
+        "render" => saved!("render"),
         _ => saved!("root"),
     }
 }
@@ -237,6 +239,10 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
         ),
         "mcp" => (&[], &["DIRECTORY"]),
         "rules" => (&[], &["action"]),
+        "render" => (
+            &["--pack-dir", "--audience", "--output"],
+            &["--pack-dir", "--audience", "--output"],
+        ),
         "payroll" => (&["--register"], &["--register"]),
         "statement" => (
             &[
@@ -494,6 +500,7 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
         let choices: &[&str] = match flag {
             "--kind" => &schedules::KINDS,
             "--status" => &["PASS", "REVIEW", "BLOCKED"],
+            "--audience" => &render::AUDIENCES,
             _ => &[],
         };
         if !choices.is_empty() && !choices.contains(&value.as_str()) {
@@ -839,6 +846,16 @@ fn run(command: &str, args: &Arguments) -> i32 {
                 stdio::out(&(sheet + "\n"));
                 crate::outln!(
                     "close-control view: display is a review aid; it does not approve a close or change any computed status."
+                );
+                Ok(0)
+            }
+            "render" => {
+                let audience = args.raw("--audience");
+                let (path, stamp) =
+                    render::render(&args.path("--pack-dir"), audience, &args.path("--output"))?;
+                crate::outln!(
+                    "close-control render: wrote the {audience} copy, stamped {stamp}, to {}. FINAL records a PASS status only; it does not approve a close.",
+                    pypath::text(&path)
                 );
                 Ok(0)
             }

@@ -293,6 +293,35 @@ one. On success the sheet ends with the SHA-256 of
 each artefact's exact bytes, so the displayed evidence can itself be archived.
 Exit code is 0 when a pack was verified and shown, 1 when verification failed.
 
+### Rendering an internal or client copy
+
+`close-control render` verifies a pack exactly as `view` does, then writes 2
+files into a new directory outside version control: `close-summary.md`, the
+summary's text for one audience, and `close-summary.pdf`, whose text is that
+Markdown line for line.
+
+```bash
+close-control render --pack-dir C:/close-data/review-pack --audience client --output C:/close-data/client-copy
+```
+
+- `--audience internal` keeps every section of `close-summary.md`.
+- `--audience client` keeps the opening lines (title, overall status and the
+  review boundary) and the `## Client queries` section only. Every other
+  section, including one added later, stays internal until it is listed as
+  client-safe, so thresholds, controls not run, source digests and the
+  exception register never reach a client copy.
+- Every page is stamped `FINAL` only when the pack's overall status is `PASS`,
+  which a verified pack can hold only with every required control run, and
+  `DRAFT` otherwise. `FINAL` records that status; it does not approve a close.
+- The PDF uses the built-in Courier font, so a summary holding a character
+  outside Latin-1 is refused rather than shown wrongly. It records no date or
+  random identifier: the same pack always gives the same bytes.
+- It redacts nothing itself. The text was already through the review's
+  credential redaction, and `render` reads only a pack that verifies.
+
+Exit code is 0 when both files were written, 1 when verification or writing
+failed; a failed run leaves no output directory.
+
 ## Mapping compatibility policy
 
 The published package accepts optional `--mapping-policy` on `review` and
