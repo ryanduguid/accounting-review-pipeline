@@ -200,7 +200,7 @@ fn fields_repr(fields: &[&str]) -> String {
 fn is_status(value: &Json) -> bool {
     STATUSES.iter().any(|s| value.is_str(s))
 }
-fn is_digest(value: &str) -> bool {
+pub(crate) fn is_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -553,13 +553,13 @@ fn normalise(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn absent(value: &str) -> &str {
+pub(crate) fn absent(value: &str) -> &str {
     if value.is_empty() { "n/a" } else { value }
 }
-fn field(value: &Json, name: &str) -> String {
+pub(crate) fn field(value: &Json, name: &str) -> String {
     text(value.at(name))
 }
-fn account(value: &Json) -> String {
+pub(crate) fn account(value: &Json) -> String {
     let code = field(value, "account_code");
     let name = field(value, "account_name");
     let pieces: Vec<_> = [code, name].into_iter().filter(|s| !s.is_empty()).collect();

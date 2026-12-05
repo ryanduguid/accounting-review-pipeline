@@ -293,6 +293,61 @@ one. On success the sheet ends with the SHA-256 of
 each artefact's exact bytes, so the displayed evidence can itself be archived.
 Exit code is 0 when a pack was verified and shown, 1 when verification failed.
 
+### Rendering an internal or client copy
+
+`close-control render` verifies a pack exactly as `view` does, then writes 2
+files into a new directory outside version control: the Markdown for one
+audience and a PDF whose text is that Markdown word for word, wrapped to the
+page. The internal copy is `close-summary.md` and `close-summary.pdf`; the
+client copy is `client-queries.md` and `client-queries.pdf`. A word longer
+than a row is broken across rows, so every character is on the page.
+
+```bash
+close-control render --pack-dir C:/close-data/review-pack --audience client --output C:/close-data/client-copy
+```
+
+- `--audience internal` keeps every section of `close-summary.md`.
+- `--audience client` builds a new document from the pack's client-facing
+  fields: a `# Client queries (DRAFT)` or `(FINAL)` heading, the report dates
+  compared and, for each drafted query, its tenant, account, difference,
+  question and evidence requested. It copies no text from the summary, so the
+  status line, thresholds, controls not run, source digests, the exception
+  register, the acknowledgement, query ids, control names, the preparer's notes
+  on the queries and the 30 June reset caveat never reach a client copy; the
+  stamp alone tells a client whether the pack passed. A pack with no
+  client-query register is refused.
+- Every page is stamped `FINAL` only when no exception in the pack is `REVIEW`
+  or `BLOCKED` (an unmet required control is a `REVIEW` exception), and
+  `DRAFT` otherwise. A pack whose overall status is not the one its
+  exceptions give, such as an exception list edited to read `PASS`, is
+  refused. `FINAL` records that status; it does not approve a close.
+- The PDF uses the built-in Courier font with WinAnsi encoding: Latin-1 plus
+  the dashes, curly quotes, euro sign, ellipsis, bullet and the other
+  characters it places at 0x80 to 0x9F. Text holding any other character, or a
+  soft hyphen, is refused rather than shown wrongly. It records no date or
+  random identifier: the same pack always gives the same bytes.
+- It refuses a copy holding any text the review's credential redaction would
+  still replace, apart from the redaction's own markers and the pack's digests
+  (including the digests the summary gives each calculation-evidence entry and
+  the equity reconciliation). A digest is exempt only as a whole word and only
+  in the form the review writes, 64 lowercase hexadecimal digits (40 for the
+  commit); a pack recording a digest or commit in any other form is refused. A
+  pack cannot prove a source or calculation digest, so a credential that is
+  itself 64 lowercase hexadecimal digits, recorded as one of the pack's
+  digests, is exempt wherever it stands alone. A pack written by a version
+  without the redaction, which verifies all the same, is refused this way: run
+  the review again with this version, then render its pack. Marker text in such
+  a pack is
+  no cover for a value typed straight after it, but text after a space or
+  other punctuation is read as separate text, as the review's own text after a
+  marker is: a value there that only its key name before the marker makes a
+  credential is not caught. The review quotes marker text in its input, so
+  this needs a pack written before the redaction from input that already held
+  marker text.
+
+Exit code is 0 when both files were written, 1 when verification or writing
+failed; a failed run leaves no output directory.
+
 ## Mapping compatibility policy
 
 The published package accepts optional `--mapping-policy` on `review` and

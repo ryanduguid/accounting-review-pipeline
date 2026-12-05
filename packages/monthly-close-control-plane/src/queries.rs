@@ -10,7 +10,7 @@ use crate::{
 };
 use std::collections::HashSet;
 
-const YEAR_RESET_CAVEAT: &str = " This comparison crosses a 30 June year-to-date reset, so confirm the movement is real before putting this query to anyone: a profit-and-loss account restarts at nil on 1 July.";
+pub(crate) const YEAR_RESET_CAVEAT: &str = " This comparison crosses a 30 June year-to-date reset, so confirm the movement is real before putting this query to anyone: a profit-and-loss account restarts at nil on 1 July.";
 
 fn classify(item: &ExceptionItem) -> Option<(&'static str, &'static str, &'static str)> {
     match item.control.as_str() {
