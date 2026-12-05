@@ -366,20 +366,59 @@ fn credential_shaped_text_never_reaches_a_copy() {
 /// first marker in every file, as a release before the redaction wrote the
 /// typed text itself; `view` accepts that pack and `render` refuses it.
 fn unredacted_pack_renders_nothing(bank: &str, unredacted: &str) {
+    declared_pack_renders_nothing(bank, unredacted, None, "run the review again");
+}
+
+/// As `unredacted_pack_renders_nothing`; given `declared`, the review also
+/// reads the example calculation evidence, whose `calculation_sha256` in the
+/// pack is then set to `declared` with the summary's entry digest recomputed,
+/// so `view` still accepts the pack. `render` refuses it with `refusal`.
+fn declared_pack_renders_nothing(
+    bank: &str,
+    unredacted: &str,
+    declared: Option<&str>,
+    refusal: &str,
+) {
     let temp = TempDir::new();
-    let pack = review(&temp, "older", bank, &[]);
-    let marker = format!("{}1]", crate::redact::MARKER);
-    for name in viewer::PACK_NAMES {
-        let path = pack.join(name);
-        let text = fs::read_to_string(&path).unwrap();
-        fs::write(&path, text.replace(&marker, unredacted)).unwrap();
+    let evidence = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/calculation-evidence-coal-lsl-levy.json");
+    let extra: &[&str] = if declared.is_some() {
+        &["--calculation-evidence", evidence.to_str().unwrap()]
+    } else {
+        &[]
+    };
+    let pack = review(&temp, "older", bank, extra);
+    let files = viewer::PACK_NAMES.map(|name| pack.join(name));
+    let edit = |from: &str, to: &str| {
+        for path in &files {
+            let text = fs::read_to_string(path).unwrap();
+            fs::write(path, text.replace(from, to)).unwrap();
+        }
+    };
+    edit(&format!("{}1]", crate::redact::MARKER), unredacted);
+    if let Some(declared) = declared {
+        let entry = || {
+            let document = viewer::parse_json(&fs::read(&files[0]).unwrap()).unwrap();
+            document
+                .at("calculation_evidence")
+                .at("supplied")
+                .as_array()
+                .unwrap()[0]
+                .clone()
+        };
+        let before = entry();
+        edit(&viewer::field(&before, "calculation_sha256"), declared);
+        edit(
+            &report::entry_digest(&before).unwrap(),
+            &report::entry_digest(&entry()).unwrap(),
+        );
     }
     assert_eq!(cli(&["view", "--pack-dir", pack.to_str().unwrap()]).0, 0);
     for audience in AUDIENCES {
         let output = temp.join(audience);
         let (code, _, error) = render_cli(&pack, audience, &output);
         assert_eq!(code, 1, "{audience}");
-        assert!(error.contains("run the review again"), "{error}");
+        assert!(error.contains(refusal), "{error}");
         assert!(!error.contains(SECRET), "{error}");
         assert!(!output.exists());
     }
@@ -396,6 +435,75 @@ fn a_pack_written_without_redaction_renders_nothing() {
 fn a_credential_after_typed_marker_text_renders_nothing() {
     let typed = format!("{}9]{SECRET}", crate::redact::MARKER);
     unredacted_pack_renders_nothing(&format!("Bank {KEY}={typed}"), &typed);
+}
+
+const NOT_THE_FORM: &str = "not in the form the review writes";
+
+/// A chosen value declared as the calculation digest is no cover for itself.
+#[test]
+fn a_40_digit_value_declared_as_the_calculation_digest_renders_nothing() {
+    let value = "0f9e8d7c6b".repeat(4);
+    declared_pack_renders_nothing(&format!("Bank {value}"), &value, Some(&value), NOT_THE_FORM);
+}
+
+/// A one-letter calculation digest would hide that letter everywhere.
+#[test]
+fn a_one_letter_calculation_digest_exempts_nothing() {
+    declared_pack_renders_nothing(
+        &format!("Bank {KEY}={SECRET}"),
+        SECRET,
+        Some("a"),
+        NOT_THE_FORM,
+    );
+}
+
+#[test]
+fn a_calculation_digest_of_63_or_65_digits_or_upper_case_renders_nothing() {
+    let digest = "0f9e8d7c6b5a4938".repeat(4);
+    for declared in [&digest[1..], &format!("{digest}0"), &digest.to_uppercase()] {
+        declared_pack_renders_nothing("Bank", "", Some(declared), NOT_THE_FORM);
+    }
+}
+
+/// A declared digest is exempt only as a whole word, never as part of one.
+#[test]
+fn a_digest_glued_inside_a_longer_word_is_no_cover() {
+    let digest = "0f9e8d7c6b5a4938".repeat(4);
+    for glued in [format!("{digest}Q"), format!("x_{digest}")] {
+        declared_pack_renders_nothing(
+            &format!("Bank {glued}"),
+            &glued,
+            Some(&digest),
+            "run the review again",
+        );
+    }
+}
+
+/// Only digests and commits in the form the review writes are exempt; the
+/// `unknown` commit of a build without one is accepted but exempts nothing.
+#[test]
+fn only_digests_and_commits_in_the_writers_form_are_exempt() {
+    let digest = "0f9e8d7c6b5a4938".repeat(4);
+    let commit = "0f9e8d7c6b".repeat(4);
+    let nested = Json::object([("commit", Json::str(&digest))]);
+    for (key, value, exempt) in [
+        ("commit", Json::str(&commit), Some(&commit[..])),
+        ("commit", Json::str("unknown"), None),
+        ("file_sha256", Json::str(&digest), Some(&digest[..])),
+        ("source_sha256", nested, Some(&digest[..])),
+    ] {
+        let found = digests(&Json::object([(key, value)])).unwrap();
+        assert_eq!(found, Vec::from_iter(exempt.map(str::to_owned)), "{key}");
+    }
+    for (key, value) in [
+        ("commit", Json::str(&digest)),
+        ("commit", Json::str("")),
+        ("file_sha256", Json::str(&commit)),
+        ("file_sha256", Json::Null),
+    ] {
+        let error = digests(&Json::object([(key, value)])).unwrap_err();
+        assert!(error.contains(NOT_THE_FORM), "{key}: {error}");
+    }
 }
 
 /// The equity schedule, GST mapping and GST settlements the package's own

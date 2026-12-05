@@ -200,7 +200,7 @@ fn fields_repr(fields: &[&str]) -> String {
 fn is_status(value: &Json) -> bool {
     STATUSES.iter().any(|s| value.is_str(s))
 }
-fn is_digest(value: &str) -> bool {
+pub(crate) fn is_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

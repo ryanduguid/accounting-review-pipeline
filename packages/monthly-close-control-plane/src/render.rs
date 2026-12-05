@@ -98,29 +98,59 @@ fn client_markdown(document: &Json, stamp: &str) -> Result<String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// The strings under keys ending `sha256` or named `commit`, where `inside`
-/// says the caller is under one: the pack's digests and commit.
-fn keyed_digests(value: &Json, inside: bool, found: &mut Vec<String>) {
+/// The values under keys ending `sha256` or named `commit`, where `commit`
+/// says the caller is under one and which: the pack's digests and commit.
+/// Each must be in the form the review writes, a digest of 64 lowercase
+/// hexadecimal digits or a commit of 40 (or `unknown`, which exempts nothing),
+/// so a pack cannot choose the text the redaction check ignores.
+fn keyed_digests(value: &Json, commit: Option<bool>, found: &mut Vec<String>) -> Result<()> {
     match value {
-        Json::Str(text) if inside => found.extend(
-            Some(text.os_text())
-                .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit())),
-        ),
         Json::Array(items) => items
             .iter()
-            .for_each(|item| keyed_digests(item, inside, found)),
-        Json::Object(members) => {
-            for (key, item) in members {
-                let key = key.os_text();
-                keyed_digests(
-                    item,
-                    inside || key.ends_with("sha256") || key == "commit",
-                    found,
-                );
+            .try_for_each(|item| keyed_digests(item, commit, found)),
+        Json::Object(members) => members.iter().try_for_each(|(key, item)| {
+            let key = key.os_text();
+            let here = (key.ends_with("sha256") || key == "commit").then_some(key == "commit");
+            keyed_digests(item, commit.or(here), found)
+        }),
+        _ => {
+            let Some(commit) = commit else {
+                return Ok(());
+            };
+            let text = value
+                .as_pystr()
+                .map(|text| text.os_text())
+                .unwrap_or_default();
+            if commit && text == "unknown" {
+                return Ok(());
             }
+            let shape: fn(&str) -> bool = if commit {
+                report::is_commit
+            } else {
+                viewer::is_digest
+            };
+            if !shape(&text) {
+                return Err("the pack records a digest or commit that is not in the form the review writes (64 lowercase hexadecimal digits, or 40 for a commit), so the credential check cannot exempt it. Nothing was written".into());
+            }
+            found.push(text);
+            Ok(())
         }
-        _ => {}
     }
+}
+
+/// `text` without each `digest` in it that stands alone, with no word
+/// character, as the redaction reads words, on either side.
+fn without(text: &str, digest: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in text.match_indices(digest) {
+        let end = at + digest.len();
+        if !text[..at].ends_with(redact::is_word) && !text[end..].starts_with(redact::is_word) {
+            kept.push_str(&text[from..at]);
+            from = end;
+        }
+    }
+    kept + &text[from..]
 }
 
 /// The hexadecimal the review wrote, not its input, which a second redaction
@@ -129,7 +159,7 @@ fn keyed_digests(value: &Json, inside: bool, found: &mut Vec<String>) {
 /// reconciliation, which the verifier recomputes from the same members.
 fn digests(document: &Json) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    keyed_digests(document, false, &mut found);
+    keyed_digests(document, None, &mut found)?;
     if let Some(entries) = document
         .get("calculation_evidence")
         .and_then(|block| block.get("supplied"))
@@ -149,8 +179,9 @@ fn digests(document: &Json) -> Result<Vec<String>> {
 
 /// Refuses `markdown` when the review's credential redaction would still
 /// replace any of it. A redacted pack differs from a second pass only at the
-/// redaction's own markers and its digests, so the check removes the digests
-/// and reads the text up to each marker together with the marker and the word
+/// redaction's own markers and its digests, so the check removes each digest
+/// where it stands alone, with no word character on either side, and reads
+/// the text up to each marker together with the marker and the word
 /// characters glued to it: the redaction may replace that marker alone.
 /// Marker text in an unredacted pack is thus no cover for a value typed
 /// straight after it; a value after a space or other punctuation is read as
@@ -159,9 +190,7 @@ fn digests(document: &Json) -> Result<Vec<String>> {
 fn require_redacted(markdown: &str, document: &Json) -> Result<()> {
     let text = digests(document)?
         .iter()
-        .fold(markdown.to_owned(), |text, digest| {
-            text.replace(digest.as_str(), "")
-        });
+        .fold(markdown.to_owned(), |text, digest| without(&text, digest));
     let mut pieces = text.split(redact::MARKER);
     let mut between = vec![pieces.next().unwrap().to_owned()];
     let mut markers = Vec::new();
