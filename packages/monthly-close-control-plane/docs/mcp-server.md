@@ -30,8 +30,9 @@ nothing. It runs until the assistant closes its input, then exits `0`; it exits
 Each tool returns the text its command prints: the review sheet, the queue or
 the JSON result. A tool that cannot run, such as one given a file that does not
 exist, returns its error text with `isError` set. A `REVIEW` result is not an
-error. `review`, `workbench`, `reconcile`, `drivers` and `demo` write files, so
-they are not tools: run them yourself, then let the assistant read the result.
+error. `review`, `workbench`, `reconcile`, `drivers`, `render` and `demo` write
+files, so they are not tools: run them yourself, then let the assistant read
+the result.
 
 ## Which files a tool may read
 

@@ -28,7 +28,7 @@
 - `src/bas.rs`: BAS labels drafted from a ledger's tax codes and a payroll register, each total naming its rows, for a reviewer; it lodges nothing (`bas`).
 - `src/prepost.rs`: Draft journals reviewed before posting against the posted listing, each flag with a weight and a suggested fix; it posts nothing (`prepost`).
 - `src/overdue.rs`: Open invoices overdue against the customer's own payment history (median days late and spread), not a fixed ageing bucket (`overdue`).
-- `src/render.rs`: An internal or client copy of a verified pack's summary as Markdown and a PDF with the same text, stamped DRAFT unless the pack is PASS (`render`).
+- `src/render.rs`: An internal copy of a verified pack's summary, or a client copy of its client-facing query fields, as Markdown and a PDF with the same text, stamped DRAFT unless no exception needs review (`render`).
 - `src/rules.rs`: Each review control's id, when it runs, what it checks and the source of its rule (`rules list`).
 
 ## Architectural boundaries

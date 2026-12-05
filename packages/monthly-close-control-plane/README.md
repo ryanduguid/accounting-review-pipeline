@@ -297,27 +297,36 @@ Exit code is 0 when a pack was verified and shown, 1 when verification failed.
 
 `close-control render` verifies a pack exactly as `view` does, then writes 2
 files into a new directory outside version control: `close-summary.md`, the
-summary's text for one audience, and `close-summary.pdf`, whose text is that
-Markdown line for line.
+text for one audience, and `close-summary.pdf`, whose text is that Markdown
+word for word, wrapped to the page. A word longer than a row is broken across
+rows, so every character is on the page.
 
 ```bash
 close-control render --pack-dir C:/close-data/review-pack --audience client --output C:/close-data/client-copy
 ```
 
 - `--audience internal` keeps every section of `close-summary.md`.
-- `--audience client` keeps the opening lines (title, overall status and the
-  review boundary) and the `## Client queries` section only. Every other
-  section, including one added later, stays internal until it is listed as
-  client-safe, so thresholds, controls not run, source digests and the
-  exception register never reach a client copy.
-- Every page is stamped `FINAL` only when the pack's overall status is `PASS`,
-  which a verified pack can hold only with every required control run, and
-  `DRAFT` otherwise. `FINAL` records that status; it does not approve a close.
-- The PDF uses the built-in Courier font, so a summary holding a character
-  outside Latin-1 is refused rather than shown wrongly. It records no date or
+- `--audience client` builds a new document from the pack's client-facing
+  fields: a `# Client queries` heading, the report dates compared and, for each
+  drafted query, its tenant, account, difference, question and evidence
+  requested. It copies no text from the summary, so the overall status,
+  thresholds, controls not run, source digests, the exception register, the
+  acknowledgement, query ids, control names, the preparer's notes on the
+  queries and the 30 June reset caveat never reach a client copy. A pack with
+  no client-query register is refused.
+- Every page is stamped `FINAL` only when no exception in the pack is `REVIEW`
+  or `BLOCKED` (an unmet required control is a `REVIEW` exception), and
+  `DRAFT` otherwise. A pack whose overall status is not the one its exceptions
+  give, such as an exception list edited to read `PASS`, is refused. `FINAL`
+  records that status; it does not approve a close.
+- The PDF uses the built-in Courier font, so text holding a character
+  outside Latin-1, or a soft hyphen, is refused rather than shown wrongly. It records no date or
   random identifier: the same pack always gives the same bytes.
-- It redacts nothing itself. The text was already through the review's
-  credential redaction, and `render` reads only a pack that verifies.
+- It refuses a copy holding any text the review's credential redaction would
+  still replace, apart from the redaction's own markers and the pack's digests.
+  A pack written by a version without the redaction, which verifies all the
+  same, is refused this way: run the review again with this version, then
+  render its pack.
 
 Exit code is 0 when both files were written, 1 when verification or writing
 failed; a failed run leaves no output directory.

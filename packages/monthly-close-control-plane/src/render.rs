@@ -2,20 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-//! Render a verified pack's summary as an internal or client copy: the
-//! Markdown for that audience and a PDF whose text is that Markdown, every
-//! page stamped DRAFT unless the pack's overall status is PASS. It reads
-//! only a pack `view` verifies, whose text the review already passed through
-//! the shared credential redaction, and redacts nothing again: a second pass
-//! would re-mark that redaction's own markers.
-use crate::{Result, publication, pyjson::Json, viewer};
+//! Render a verified pack as an internal or client copy: Markdown for that
+//! audience and a PDF whose text is that Markdown, every page stamped DRAFT
+//! unless the pack's exceptions leave nothing to review. The internal copy is
+//! the pack's summary; the client copy is built from the fields a client may
+//! read. Either is refused when the review's credential redaction would still
+//! replace any of its text, as in a pack from a version that did not redact.
+use crate::{Result, publication, pyjson::Json, queries, redact, report, viewer};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
 use std::path::{Path, PathBuf};
 
 pub const AUDIENCES: [&str; 2] = ["internal", "client"];
-/// The only section a client copy keeps after the opening lines. Every other
-/// heading, known or not, starts internal-only text.
-const CLIENT_SECTIONS: [&str; 1] = ["## Client queries"];
 /// A4 landscape, in points, with Courier at 7 points: 183 columns, 56 lines
 /// below the stamp on each page.
 const PAGE: (f32, f32) = (842.0, 595.0);
@@ -25,43 +22,146 @@ const LEADING: f32 = 9.0;
 const COLUMNS: usize = 183;
 const ROWS: usize = 56;
 
-/// FINAL only for a pack whose `overall_status` is PASS; a verified pack can
-/// only be PASS with every required control run. Anything else is DRAFT.
-pub fn stamp(document: &Json) -> &'static str {
-    if document
-        .get("overall_status")
-        .is_some_and(|status| status.is_str("PASS"))
-    {
-        "FINAL"
+/// FINAL only when no exception is REVIEW or BLOCKED. An unmet required
+/// control is a REVIEW exception the verifier matched to the pack's required
+/// controls, so FINAL also means none is unmet. The overall status must be
+/// the one the review derives from those exceptions; a pack that says
+/// otherwise was edited and renders nothing.
+fn stamp(document: &Json) -> Result<&'static str> {
+    let exceptions = document.at("exceptions").as_array().unwrap();
+    let derived = ["BLOCKED", "REVIEW"]
+        .into_iter()
+        .find(|status| {
+            exceptions
+                .iter()
+                .any(|item| item.at("status").is_str(status))
+        })
+        .unwrap_or("PASS");
+    let stated = viewer::field(document, "overall_status");
+    if stated != derived {
+        return Err(format!(
+            "the pack's overall status is {stated}, but its exceptions make it {derived}: the pack was edited after its review, so run the review again"
+        ));
+    }
+    Ok(if derived == "PASS" { "FINAL" } else { "DRAFT" })
+}
+
+/// The client copy, built only from fields a client may read: the report
+/// dates compared and, for each drafted query, its tenant, account,
+/// difference, question and evidence requested. Query ids, controls,
+/// statuses, the preparer's notes and the year-reset caveat stay internal.
+fn client_markdown(document: &Json) -> Result<String> {
+    let queries = document
+        .get("client_queries")
+        .and_then(Json::as_array)
+        .ok_or("the pack carries no client-query register, so it holds nothing for a client; run the review again with this version")?;
+    let dates = |member| {
+        let dates = document.at(member).as_array().unwrap();
+        dates
+            .iter()
+            .map(|date| date.as_pystr().unwrap().os_text())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut lines = vec![
+        "# Client queries".to_owned(),
+        String::new(),
+        format!(
+            "Report date(s): {}, compared with {}.",
+            dates("current_report_dates"),
+            dates("prior_report_dates")
+        ),
+        String::new(),
+    ];
+    if queries.is_empty() {
+        lines.push("There are no questions for this period.".into());
     } else {
-        "DRAFT"
+        lines.push("| Tenant | Account | Difference | Question | Evidence requested |".into());
+        lines.push("| --- | --- | ---: | --- | --- |".into());
+    }
+    for item in queries {
+        let evidence = viewer::field(item, "evidence_requested");
+        lines.push(format!(
+            "| {} | {} | {} | {} | {} |",
+            report::md_cell(viewer::absent(&viewer::field(item, "tenant"))),
+            report::md_cell(&viewer::account(item)),
+            viewer::absent(&viewer::field(item, "difference")),
+            report::md_cell(&viewer::field(item, "question")),
+            report::md_cell(
+                evidence
+                    .strip_suffix(queries::YEAR_RESET_CAVEAT)
+                    .unwrap_or(&evidence)
+            )
+        ));
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+/// The pack's digests and commit: hexadecimal the review wrote, not its
+/// input, which a second redaction pass would replace.
+fn digests(value: &Json, inside: bool, found: &mut Vec<String>) {
+    match value {
+        Json::Str(text) if inside => found.extend(
+            Some(text.os_text())
+                .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit())),
+        ),
+        Json::Array(items) => items.iter().for_each(|item| digests(item, inside, found)),
+        Json::Object(members) => {
+            for (key, item) in members {
+                let key = key.os_text();
+                digests(
+                    item,
+                    inside || key.ends_with("sha256") || key == "commit",
+                    found,
+                );
+            }
+        }
+        _ => {}
     }
 }
 
-/// The summary lines `audience` may read. The client copy keeps the opening
-/// lines and the client-query section; it drops everything else, so a section
-/// added later stays internal until it is listed here.
-pub fn audience_markdown(summary: &str, client: bool) -> String {
-    let mut keep = true;
-    let mut lines = Vec::new();
-    for (index, line) in summary.lines().enumerate() {
-        if index > 0 && line.starts_with('#') {
-            keep = !client || CLIENT_SECTIONS.contains(&line);
-        }
-        if keep {
-            lines.push(line);
-        }
+/// Refuses `markdown` when the review's credential redaction would still
+/// replace any of it. A redacted pack differs from a second pass only at the
+/// redaction's own markers and the pack's digests, so the check reads the
+/// text between markers with the digests removed; marker-like text that is
+/// not a marker is left in, and refused.
+fn require_redacted(markdown: &str, document: &Json) -> Result<()> {
+    let mut found = Vec::new();
+    digests(document, false, &mut found);
+    let text = found.iter().fold(markdown.to_owned(), |text, digest| {
+        text.replace(digest.as_str(), "")
+    });
+    let mut pieces = text.split(redact::MARKER);
+    let mut between = vec![pieces.next().unwrap().to_owned()];
+    for piece in pieces {
+        between.push(match piece.split_once(']') {
+            Some((number, after))
+                if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                after.to_owned()
+            }
+            _ => format!("{}{piece}", redact::MARKER),
+        });
     }
-    lines.join("\n") + "\n"
+    if between
+        .iter()
+        .any(|text| redact::credentials(text) != *text)
+    {
+        return Err("the pack holds credential-shaped text the review's redaction would replace: a version that did not redact wrote it, or it was edited since. Nothing was written; run the review again with this version, then render its pack".into());
+    }
+    Ok(())
 }
 
-/// `line` in the font's WinAnsi encoding; Latin-1 is the shared subset.
+/// `line` in the font's WinAnsi encoding; Latin-1 is the shared subset, less
+/// the soft hyphen, which WinAnsi shows as a visible one.
 fn latin1(line: &str) -> Result<Vec<u8>> {
     line.chars()
         .map(|c| {
             u8::try_from(u32::from(c))
                 .ok()
-                .filter(|&byte| byte >= 0x20 && byte != 0x7f && !(0x80..0xa0).contains(&byte))
+                .filter(|&byte| {
+                    byte >= 0x20 && byte != 0x7f && byte != 0xad && !(0x80..0xa0).contains(&byte)
+                })
                 .ok_or_else(|| {
                     format!("the summary holds {c:?}, which the PDF's built-in font cannot show")
                 })
@@ -69,22 +169,19 @@ fn latin1(line: &str) -> Result<Vec<u8>> {
         .collect()
 }
 
-/// `line` broken at spaces into rows of at most `COLUMNS` characters; a
-/// word longer than a row stays whole, so the text never gains a break
-/// inside a word.
+/// `line` broken into rows of at most `COLUMNS` characters, at the last space
+/// that fits, or inside a word longer than a row, so every character stays
+/// on the page.
 fn wrap(line: &[u8]) -> Vec<&[u8]> {
     let mut rows = Vec::new();
     let mut rest = line;
     while rest.len() > COLUMNS {
-        let Some(at) = rest[..=COLUMNS]
-            .iter()
-            .rposition(|&b| b == b' ')
-            .or_else(|| rest.iter().position(|&b| b == b' '))
-        else {
-            break;
+        let (row, next) = match rest[..=COLUMNS].iter().rposition(|&b| b == b' ') {
+            Some(at) => (&rest[..at], &rest[at + 1..]),
+            None => rest.split_at(COLUMNS),
         };
-        rows.push(&rest[..at]);
-        rest = &rest[at + 1..];
+        rows.push(row);
+        rest = next;
     }
     rows.push(rest);
     rows
@@ -136,8 +233,13 @@ pub fn pdf(stamp: &str, markdown: &str) -> Result<Vec<u8>> {
 /// new directory `output`. Returns the PDF's path and its stamp.
 pub fn render(pack_dir: &Path, audience: &str, output: &Path) -> Result<(PathBuf, &'static str)> {
     let pack = viewer::verify_pack(pack_dir)?;
-    let stamp = stamp(&pack.document);
-    let markdown = audience_markdown(&pack.summary_text, audience == "client");
+    let stamp = stamp(&pack.document)?;
+    let markdown = if audience == "client" {
+        client_markdown(&pack.document)?
+    } else {
+        pack.summary_text
+    };
+    require_redacted(&markdown, &pack.document)?;
     let pdf = pdf(stamp, &markdown)?;
     let written = publication::write_new_files(output, || {
         Ok(vec![

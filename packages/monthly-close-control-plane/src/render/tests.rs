@@ -29,6 +29,17 @@ fn cli(args: &[&str]) -> (i32, String, String) {
 /// `extra` requires one that does not run or `bank` names the account a
 /// material variance raises.
 fn review(temp: &TempDir, name: &str, bank: &str, extra: &[&str]) -> PathBuf {
+    review_dated(temp, name, bank, "2026-07-31", extra)
+}
+
+/// As `review`, comparing with a prior trial balance at `prior_date`.
+fn review_dated(
+    temp: &TempDir,
+    name: &str,
+    bank: &str,
+    prior_date: &str,
+    extra: &[&str],
+) -> PathBuf {
     let prior_cash = if bank == "Bank" { 100 } else { 90_000 };
     let current = trial_balance(
         temp,
@@ -40,7 +51,7 @@ fn review(temp: &TempDir, name: &str, bank: &str, extra: &[&str]) -> PathBuf {
     let prior = trial_balance(
         temp,
         &format!("{name}-prior.csv"),
-        "2026-07-31",
+        prior_date,
         bank,
         prior_cash,
     );
@@ -70,9 +81,51 @@ fn words(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `text` without its whitespace, so a word broken across rows still matches.
+fn letters(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+/// Panics unless every string the PDF shows lies wholly on its page, placed
+/// as a page-aware reader places it: Courier advances 0.6 of the font size a
+/// character.
+fn assert_on_the_page(document: &lopdf::Document) {
+    for page in document.get_pages().into_values() {
+        let content = document.get_page_content(page);
+        let (mut x, mut y, mut size, mut leading) = (0.0, 0.0, 0.0, 0.0);
+        for operation in lopdf::content::Content::decode(&content)
+            .unwrap()
+            .operations
+        {
+            let number = |index: usize| operation.operands[index].as_float().unwrap();
+            match operation.operator.as_str() {
+                "Tf" => size = number(1),
+                "TL" => leading = number(0),
+                "Td" => (x, y) = (x + number(0), y + number(1)),
+                "T*" => y -= leading,
+                "Tj" => {
+                    let shown = operation.operands[0].as_str().unwrap();
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "a row is far shorter than 2^24"
+                    )]
+                    let right = x + shown.len() as f32 * 0.6 * size;
+                    assert!(
+                        x >= 0.0 && right <= PAGE.0 && y >= 0.0 && y + size <= PAGE.1,
+                        "{:?} runs from ({x}, {y}) to x = {right}, off the page",
+                        String::from_utf8_lossy(shown)
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Each page's extracted text, which must open with `stamp`, joined without it.
 fn pdf_text(bytes: &[u8], stamp: &str) -> String {
     let document = lopdf::Document::load_mem(bytes).unwrap();
+    assert_on_the_page(&document);
     let pages: Vec<_> = document.get_pages().keys().copied().collect();
     assert!(!pages.is_empty());
     let mut text = String::new();
@@ -113,13 +166,34 @@ fn final_only_for_a_pass_and_draft_otherwise() {
     );
     rendered(&passed, "internal", "FINAL");
     rendered(&held, "internal", "DRAFT");
-    for document in [
-        Json::Null,
-        Json::object::<0>([]),
-        Json::object([("overall_status", Json::str("REVIEW"))]),
-        Json::object([("overall_status", Json::int(1))]),
+    assert!(
+        rendered(&passed, "client", "FINAL")
+            .ends_with("\n\nThere are no questions for this period.\n")
+    );
+    let pack = |stated: &str, statuses: &[&str]| {
+        let exceptions = statuses
+            .iter()
+            .map(|status| Json::object([("status", Json::str(status))]))
+            .collect();
+        Json::object([
+            ("overall_status", Json::str(stated)),
+            ("exceptions", Json::Array(exceptions)),
+        ])
+    };
+    assert_eq!(stamp(&pack("PASS", &[])), Ok("FINAL"));
+    assert_eq!(stamp(&pack("PASS", &["PASS"])), Ok("FINAL"));
+    assert_eq!(stamp(&pack("REVIEW", &["PASS", "REVIEW"])), Ok("DRAFT"));
+    assert_eq!(stamp(&pack("BLOCKED", &["REVIEW", "BLOCKED"])), Ok("DRAFT"));
+    for (stated, statuses) in [
+        ("PASS", &["BLOCKED"][..]),
+        ("PASS", &["REVIEW"]),
+        ("REVIEW", &["BLOCKED"]),
+        ("REVIEW", &[]),
     ] {
-        assert_eq!(stamp(&document), "DRAFT");
+        assert!(
+            stamp(&pack(stated, statuses)).is_err(),
+            "{stated} {statuses:?}"
+        );
     }
 }
 
@@ -172,41 +246,6 @@ fn a_summary_the_font_cannot_show_or_a_used_output_writes_nothing() {
 }
 
 #[test]
-fn the_client_copy_keeps_only_the_opening_lines_and_client_queries() {
-    let temp = TempDir::new();
-    let pack = review(
-        &temp,
-        "held",
-        "Bank",
-        &["--require-control", "account_mapping"],
-    );
-    let internal = rendered(&pack, "internal", "DRAFT");
-    let client = rendered(&pack, "client", "DRAFT");
-    for internal_only in [
-        "## Scope",
-        "## Source evidence",
-        "## Exceptions",
-        "thresholds",
-    ] {
-        assert!(internal.contains(internal_only), "{internal}");
-        assert!(!client.contains(internal_only), "{client}");
-    }
-    assert!(
-        client.starts_with("# Monthly Close Review Pack\n"),
-        "{client}"
-    );
-    assert!(client.contains("**Overall status: REVIEW**"), "{client}");
-    assert!(client.contains("## Client queries"), "{client}");
-    let summary =
-        "# Pack\nopening\n## Client queries\nasked\n### Detail\nhidden\n## Mystery\nnew\n";
-    assert_eq!(
-        audience_markdown(summary, true),
-        "# Pack\nopening\n## Client queries\nasked\n"
-    );
-    assert_eq!(audience_markdown(summary, false), summary);
-}
-
-#[test]
 fn the_pdf_text_is_the_markdown_however_lines_wrap() {
     let long_word = "x".repeat(COLUMNS + 10);
     let markdown = [
@@ -218,8 +257,12 @@ fn the_pdf_text_is_the_markdown_however_lines_wrap() {
     ]
     .join("\n");
     let bytes = pdf("DRAFT", &markdown).unwrap();
-    assert_eq!(pdf_text(&bytes, "DRAFT"), words(&markdown));
-    assert_eq!(wrap(long_word.as_bytes()), [long_word.as_bytes()]);
+    assert_eq!(letters(&pdf_text(&bytes, "DRAFT")), letters(&markdown));
+    let long_word = long_word.as_bytes();
+    assert_eq!(
+        wrap(long_word),
+        [&long_word[..COLUMNS], &long_word[COLUMNS..]]
+    );
     assert!(
         wrap("word ".repeat(100).as_bytes())
             .iter()
@@ -234,10 +277,19 @@ fn the_pdf_text_is_the_markdown_however_lines_wrap() {
         3
     );
     assert_eq!(pdf_text(&bytes, "FINAL"), words(&pages.join(" ")));
-    for refused in ["日本", "tab\there", "\u{80}"] {
+    for refused in [
+        "日本",
+        "tab\there",
+        "\u{1f}",
+        "\u{7f}",
+        "\u{80}",
+        "\u{9f}",
+        "soft\u{ad}hyphen",
+    ] {
         let error = pdf("DRAFT", refused).unwrap_err();
         assert!(error.contains("cannot show"), "{error}");
     }
+    assert!(pdf("DRAFT", " ~\u{a0}\u{ac}\u{ae}\u{ff}").is_ok());
 }
 
 #[test]
@@ -266,4 +318,133 @@ fn credential_shaped_text_never_reaches_a_copy() {
         assert!(!markdown.contains(SECRET), "{markdown}");
         assert!(markdown.contains(&format!("Bank {KEY}={}", crate::redact::MARKER)));
     }
+}
+
+#[test]
+fn a_pack_written_without_redaction_renders_nothing() {
+    let temp = TempDir::new();
+    let pack = review(&temp, "older", &format!("Bank {KEY}={SECRET}"), &[]);
+    // A release before the redaction wrote the value itself in every file.
+    let marker = format!("{}1]", crate::redact::MARKER);
+    for name in viewer::PACK_NAMES {
+        let path = pack.join(name);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace(&marker, SECRET)).unwrap();
+    }
+    assert_eq!(cli(&["view", "--pack-dir", pack.to_str().unwrap()]).0, 0);
+    for audience in AUDIENCES {
+        let output = temp.join(audience);
+        let (code, _, error) = render_cli(&pack, audience, &output);
+        assert_eq!(code, 1);
+        assert!(error.contains("run the review again"), "{error}");
+        assert!(!error.contains(SECRET), "{error}");
+        assert!(!output.exists());
+    }
+}
+
+#[test]
+fn a_status_edited_to_pass_renders_nothing() {
+    let temp = TempDir::new();
+    let pack = review(&temp, "edited", "Bank cheque", &[]);
+    for (name, from, to) in [
+        (
+            "close-review-pack.json",
+            "\"overall_status\": \"REVIEW\"",
+            "\"overall_status\": \"PASS\"",
+        ),
+        (
+            "close-summary.md",
+            "**Overall status: REVIEW**",
+            "**Overall status: PASS**",
+        ),
+    ] {
+        let path = pack.join(name);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{text}");
+        fs::write(&path, text.replace(from, to)).unwrap();
+    }
+    assert_eq!(cli(&["view", "--pack-dir", pack.to_str().unwrap()]).0, 0);
+    for audience in AUDIENCES {
+        let output = temp.join(audience);
+        let (code, _, error) = render_cli(&pack, audience, &output);
+        assert_eq!(code, 1);
+        assert!(error.contains("its exceptions make it REVIEW"), "{error}");
+        assert!(!output.exists());
+    }
+}
+
+#[test]
+fn the_client_copy_holds_only_client_facing_text() {
+    let temp = TempDir::new();
+    let note = temp.join("note.json");
+    fs::write(
+        &note,
+        r#"{"reviewer_initials": "QZ", "reviewed_on": "2026-09-01", "comment": "internal zebra remark"}"#,
+    )
+    .unwrap();
+    let pack = review_dated(
+        &temp,
+        "crossing",
+        "Bank cheque",
+        "2026-06-30",
+        &["--review-note", note.to_str().unwrap()],
+    );
+    let internal = rendered(&pack, "internal", "DRAFT");
+    let client = rendered(&pack, "client", "DRAFT");
+    let caveat = "putting this query to anyone";
+    let document = viewer::verify_pack(&pack).unwrap().document;
+    let query = &document.at("client_queries").as_array().unwrap()[0];
+    let query_id = query.at("query_id").as_pystr().unwrap().os_text();
+    for internal_only in [
+        "# Monthly Close Review Pack",
+        "Overall status",
+        "review aid",
+        "## Scope",
+        "thresholds",
+        "## Source evidence",
+        "## Exceptions",
+        "draft questions for the preparer",
+        "Nothing has been sent to anyone",
+        "Read and edit them",
+        "exceptions above",
+        caveat,
+        "## Human acknowledgement",
+        "QZ",
+        "zebra",
+        "period_variance",
+        &query_id,
+    ] {
+        assert!(
+            internal.contains(internal_only),
+            "{internal_only}: {internal}"
+        );
+        assert!(!client.contains(internal_only), "{internal_only}: {client}");
+    }
+    assert!(client.starts_with("# Client queries\n"), "{client}");
+    assert!(client.contains("2026-08-31"), "{client}");
+    assert!(client.contains("Bank cheque"), "{client}");
+    let question = query.at("question").as_pystr().unwrap().os_text();
+    assert!(client.contains(&question), "{client}");
+}
+
+#[test]
+fn marker_text_that_is_no_marker_or_a_pack_without_queries_is_refused() {
+    for text in [
+        "[REDACTED credential x]",
+        "[REDACTED credential ]",
+        "[REDACTED credential 1",
+    ] {
+        assert!(require_redacted(text, &Json::Null).is_err(), "{text}");
+    }
+    let markers = "[REDACTED credential 12] [quoted REDACTED credential 1]";
+    assert!(require_redacted(markers, &Json::Null).is_ok());
+    let error = client_markdown(&Json::object::<0>([])).unwrap_err();
+    assert!(error.contains("no client-query register"), "{error}");
+}
+
+#[test]
+fn no_glyph_is_placed_off_the_page() {
+    let markdown = format!("| Bank {} |\n{}", "x".repeat(250), "word ".repeat(100));
+    let bytes = pdf("DRAFT", &markdown).unwrap();
+    assert_eq!(letters(&pdf_text(&bytes, "DRAFT")), letters(&markdown));
 }
