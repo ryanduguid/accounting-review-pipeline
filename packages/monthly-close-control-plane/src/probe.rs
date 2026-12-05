@@ -276,8 +276,8 @@ const DEMO_COMMAND: &str = concat!(
     "                        payment history\n",
     "    rules               list each review control's id, when it runs, what it\n",
     "                        checks and its source\n",
-    "    render              write a verified pack's summary as an internal or client\n",
-    "                        PDF, stamped DRAFT unless the pack passed\n",
+    "    render              write a verified pack's summary, or its client queries,\n",
+    "                        as Markdown and PDF, stamped DRAFT unless it passed\n",
 );
 /// The root help line for `schedule` once it took the `prepayments` kind, and
 /// the line the frozen baseline printed.

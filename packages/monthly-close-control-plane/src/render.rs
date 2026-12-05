@@ -8,7 +8,7 @@
 //! the pack's summary; the client copy is built from the fields a client may
 //! read. Either is refused when the review's credential redaction would still
 //! replace any of its text, as in a pack from a version that did not redact.
-use crate::{Result, publication, pyjson::Json, queries, redact, report, viewer};
+use crate::{Result, equity, publication, pyjson::Json, queries, redact, report, viewer};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
 use std::path::{Path, PathBuf};
 
@@ -46,11 +46,12 @@ fn stamp(document: &Json) -> Result<&'static str> {
     Ok(if derived == "PASS" { "FINAL" } else { "DRAFT" })
 }
 
-/// The client copy, built only from fields a client may read: the report
-/// dates compared and, for each drafted query, its tenant, account,
-/// difference, question and evidence requested. Query ids, controls,
-/// statuses, the preparer's notes and the year-reset caveat stay internal.
-fn client_markdown(document: &Json) -> Result<String> {
+/// The client copy, built only from fields a client may read: a heading
+/// carrying `stamp`, the report dates compared and, for each drafted query,
+/// its tenant, account, difference, question and evidence requested. Query
+/// ids, controls, statuses, the preparer's notes and the year-reset caveat
+/// stay internal.
+fn client_markdown(document: &Json, stamp: &str) -> Result<String> {
     let queries = document
         .get("client_queries")
         .and_then(Json::as_array)
@@ -64,7 +65,7 @@ fn client_markdown(document: &Json) -> Result<String> {
             .join(", ")
     };
     let mut lines = vec![
-        "# Client queries".to_owned(),
+        format!("# Client queries ({stamp})"),
         String::new(),
         format!(
             "Report date(s): {}, compared with {}.",
@@ -97,19 +98,21 @@ fn client_markdown(document: &Json) -> Result<String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// The pack's digests and commit: hexadecimal the review wrote, not its
-/// input, which a second redaction pass would replace.
-fn digests(value: &Json, inside: bool, found: &mut Vec<String>) {
+/// The strings under keys ending `sha256` or named `commit`, where `inside`
+/// says the caller is under one: the pack's digests and commit.
+fn keyed_digests(value: &Json, inside: bool, found: &mut Vec<String>) {
     match value {
         Json::Str(text) if inside => found.extend(
             Some(text.os_text())
                 .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit())),
         ),
-        Json::Array(items) => items.iter().for_each(|item| digests(item, inside, found)),
+        Json::Array(items) => items
+            .iter()
+            .for_each(|item| keyed_digests(item, inside, found)),
         Json::Object(members) => {
             for (key, item) in members {
                 let key = key.os_text();
-                digests(
+                keyed_digests(
                     item,
                     inside || key.ends_with("sha256") || key == "commit",
                     found,
@@ -120,50 +123,113 @@ fn digests(value: &Json, inside: bool, found: &mut Vec<String>) {
     }
 }
 
+/// The hexadecimal the review wrote, not its input, which a second redaction
+/// pass would replace: the pack's digests and commit, and the digests the
+/// summary computes for each calculation-evidence entry and for the equity
+/// reconciliation, which the verifier recomputes from the same members.
+fn digests(document: &Json) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    keyed_digests(document, false, &mut found);
+    if let Some(entries) = document
+        .get("calculation_evidence")
+        .and_then(|block| block.get("supplied"))
+        .and_then(Json::as_array)
+    {
+        for entry in entries {
+            found.push(report::entry_digest(entry)?);
+        }
+    }
+    found.extend(
+        document
+            .get("equity_reconciliation")
+            .map(equity::result_digest),
+    );
+    Ok(found)
+}
+
 /// Refuses `markdown` when the review's credential redaction would still
 /// replace any of it. A redacted pack differs from a second pass only at the
-/// redaction's own markers and the pack's digests, so the check reads the
-/// text between markers with the digests removed; marker-like text that is
-/// not a marker is left in, and refused.
+/// redaction's own markers and its digests, so the check removes the digests
+/// and reads the text up to each marker together with the marker and the word
+/// characters glued to it: the redaction may replace that marker alone.
+/// Marker text in an unredacted pack is thus no cover for a value typed
+/// straight after it; a value after a space or other punctuation is read as
+/// separate text. Marker-like text that is not a marker is left in, and
+/// refused.
 fn require_redacted(markdown: &str, document: &Json) -> Result<()> {
-    let mut found = Vec::new();
-    digests(document, false, &mut found);
-    let text = found.iter().fold(markdown.to_owned(), |text, digest| {
-        text.replace(digest.as_str(), "")
-    });
+    let text = digests(document)?
+        .iter()
+        .fold(markdown.to_owned(), |text, digest| {
+            text.replace(digest.as_str(), "")
+        });
     let mut pieces = text.split(redact::MARKER);
     let mut between = vec![pieces.next().unwrap().to_owned()];
+    let mut markers = Vec::new();
     for piece in pieces {
-        between.push(match piece.split_once(']') {
+        match piece.split_once(']') {
             Some((number, after))
                 if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) =>
             {
-                after.to_owned()
+                markers.push(format!("{}{number}]", redact::MARKER));
+                between.push(after.to_owned());
             }
-            _ => format!("{}{piece}", redact::MARKER),
-        });
+            _ => between
+                .last_mut()
+                .unwrap()
+                .push_str(&format!("{}{piece}", redact::MARKER)),
+        }
     }
-    if between
-        .iter()
-        .any(|text| redact::credentials(text) != *text)
-    {
+    let redacted = between.iter().enumerate().all(|(index, piece)| {
+        let marker = markers.get(index).map_or("", String::as_str);
+        let glued = between.get(index + 1).map_or("", |next| {
+            let end = next
+                .find(|c: char| !c.is_alphanumeric() && !"-_./+=~%".contains(c))
+                .unwrap_or(next.len());
+            &next[..end]
+        });
+        redact::credentials(&format!("{piece}{marker}{glued}"))
+            .strip_prefix(piece.as_str())
+            .and_then(|rest| rest.strip_suffix(glued))
+            .is_some_and(|rest| {
+                rest == redact::credentials(marker)
+                    || (!marker.is_empty() && redact::is_marker(rest))
+            })
+    });
+    if !redacted {
         return Err("the pack holds credential-shaped text the review's redaction would replace: a version that did not redact wrote it, or it was edited since. Nothing was written; run the review again with this version, then render its pack".into());
     }
     Ok(())
 }
 
-/// `line` in the font's WinAnsi encoding; Latin-1 is the shared subset, less
-/// the soft hyphen, which WinAnsi shows as a visible one.
-fn latin1(line: &str) -> Result<Vec<u8>> {
+/// The characters WinAnsiEncoding places at bytes 0x80 to 0x9F, in order; NUL
+/// stands for the 5 bytes it leaves undefined.
+const WIN_ANSI_HIGH: [char; 32] = [
+    '\u{20ac}', '\0', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\0', '\u{17d}', '\0', '\0',
+    '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{2dc}',
+    '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\0', '\u{17e}', '\u{178}',
+];
+
+/// `line` in the font's WinAnsi encoding: Latin-1 less the soft hyphen, which
+/// WinAnsi shows as a visible one, and the dashes, curly quotes, euro sign and
+/// other characters it places at 0x80 to 0x9F.
+fn win_ansi(line: &str) -> Result<Vec<u8>> {
     line.chars()
         .map(|c| {
-            u8::try_from(u32::from(c))
-                .ok()
-                .filter(|&byte| {
-                    byte >= 0x20 && byte != 0x7f && byte != 0xad && !(0x80..0xa0).contains(&byte)
+            WIN_ANSI_HIGH
+                .iter()
+                .position(|&high| high == c && c != '\0')
+                .and_then(|at| u8::try_from(0x80 + at).ok())
+                .or_else(|| {
+                    u8::try_from(u32::from(c)).ok().filter(|&byte| {
+                        byte >= 0x20
+                            && byte != 0x7f
+                            && byte != 0xad
+                            && !(0x80..0xa0).contains(&byte)
+                    })
                 })
                 .ok_or_else(|| {
-                    format!("the summary holds {c:?}, which the PDF's built-in font cannot show")
+                    format!("the text holds {c:?}, which the PDF's built-in font cannot show")
                 })
         })
         .collect()
@@ -190,7 +256,7 @@ fn wrap(line: &[u8]) -> Vec<&[u8]> {
 /// A PDF of `markdown`, one row per wrapped line under `stamp` on each page.
 /// It holds no date or random identifier, so equal inputs give equal bytes.
 pub fn pdf(stamp: &str, markdown: &str) -> Result<Vec<u8>> {
-    let lines = markdown.lines().map(latin1).collect::<Result<Vec<_>>>()?;
+    let lines = markdown.lines().map(win_ansi).collect::<Result<Vec<_>>>()?;
     let rows: Vec<&[u8]> = lines.iter().flat_map(|line| wrap(line)).collect();
     let pages: Vec<_> = rows.chunks(ROWS).collect();
     let (catalog, tree, font) = (Ref::new(1), Ref::new(2), Ref::new(3));
@@ -228,14 +294,24 @@ pub fn pdf(stamp: &str, markdown: &str) -> Result<Vec<u8>> {
     Ok(pdf.finish())
 }
 
-/// Verify the pack at `pack_dir` as `view` does, then write
-/// `close-summary.md` for `audience` and the PDF rendered from it into the
-/// new directory `output`. Returns the PDF's path and its stamp.
+/// Verify the pack at `pack_dir` as `view` does, then write the Markdown for
+/// `audience` and the PDF rendered from it into the new directory `output`:
+/// `close-summary.md` and `.pdf` for `internal`, `client-queries.md` and
+/// `.pdf` for `client`. Returns the PDF's path and its stamp.
 pub fn render(pack_dir: &Path, audience: &str, output: &Path) -> Result<(PathBuf, &'static str)> {
+    let name = match audience {
+        "internal" => "close-summary",
+        "client" => "client-queries",
+        _ => {
+            return Err(format!(
+                "unknown audience {audience:?}: choose from internal, client"
+            ));
+        }
+    };
     let pack = viewer::verify_pack(pack_dir)?;
     let stamp = stamp(&pack.document)?;
     let markdown = if audience == "client" {
-        client_markdown(&pack.document)?
+        client_markdown(&pack.document, stamp)?
     } else {
         pack.summary_text
     };
@@ -243,11 +319,11 @@ pub fn render(pack_dir: &Path, audience: &str, output: &Path) -> Result<(PathBuf
     let pdf = pdf(stamp, &markdown)?;
     let written = publication::write_new_files(output, || {
         Ok(vec![
-            ("close-summary.md".into(), markdown.into_bytes()),
-            ("close-summary.pdf".into(), pdf),
+            (format!("{name}.md"), markdown.into_bytes()),
+            (format!("{name}.pdf"), pdf),
         ])
     })?;
-    Ok((written.join("close-summary.pdf"), stamp))
+    Ok((written.join(format!("{name}.pdf")), stamp))
 }
 
 #[cfg(test)]

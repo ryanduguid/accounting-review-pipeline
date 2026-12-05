@@ -138,19 +138,31 @@ fn pdf_text(bytes: &[u8], stamp: &str) -> String {
     words(&text)
 }
 
+/// The PDF `render` writes for `audience` into `output`.
+fn pdf_path(output: &Path, audience: &str) -> PathBuf {
+    output.join(if audience == "client" {
+        "client-queries.pdf"
+    } else {
+        "close-summary.pdf"
+    })
+}
+
 /// Renders `pack` for `audience` and checks the PDF's text against the
 /// Markdown written beside it, returning that Markdown.
 fn rendered(pack: &Path, audience: &str, stamp: &str) -> String {
     let output = PathBuf::from(format!("{}-{audience}", pack.display()));
     let (code, out, error) = render_cli(pack, audience, &output);
     assert_eq!(code, 0, "{error}");
+    let pdf = pdf_path(&output, audience);
+    let name = pdf.file_name().unwrap().to_str().unwrap();
     assert!(
-        out.contains(&format!("the {audience} copy, stamped {stamp}")),
+        out.contains(&format!("the {audience} copy, stamped {stamp}, to "))
+            && out.contains(&format!("{name}. FINAL")),
         "{out}"
     );
-    let markdown = fs::read_to_string(output.join("close-summary.md")).unwrap();
-    let pdf = fs::read(output.join("close-summary.pdf")).unwrap();
-    assert_eq!(pdf_text(&pdf, stamp), words(&markdown));
+    let markdown = fs::read_to_string(pdf.with_extension("md")).unwrap();
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    assert_eq!(pdf_text(&fs::read(&pdf).unwrap(), stamp), words(&markdown));
     markdown
 }
 
@@ -213,6 +225,14 @@ fn help_and_an_unknown_audience_follow_the_other_commands() {
         ),
         "{error}"
     );
+    let temp = TempDir::new();
+    let pack = review(&temp, "pack", "Bank", &[]);
+    for audience in ["Client", "client ", ""] {
+        let output = temp.join("out");
+        let error = render(&pack, audience, &output).unwrap_err();
+        assert!(error.contains("unknown audience"), "{error}");
+        assert!(!output.exists());
+    }
 }
 
 #[test]
@@ -230,6 +250,8 @@ fn an_unverifiable_pack_renders_nothing() {
 #[test]
 fn a_summary_the_font_cannot_show_or_a_used_output_writes_nothing() {
     let temp = TempDir::new();
+    let dash = review(&temp, "dash", "Motor vehicle \u{2013} fuel", &[]);
+    assert!(rendered(&dash, "internal", "DRAFT").contains("Motor vehicle \u{2013} fuel"));
     let pack = review(&temp, "wide", "Bank 日本", &[]);
     let output = temp.join("wide-copy");
     let (code, _, error) = render_cli(&pack, "internal", &output);
@@ -292,6 +314,26 @@ fn the_pdf_text_is_the_markdown_however_lines_wrap() {
     assert!(pdf("DRAFT", " ~\u{a0}\u{ac}\u{ae}\u{ff}").is_ok());
 }
 
+/// Text pasted from a word processor carries characters WinAnsi places at
+/// 0x80 to 0x9F; each is shown, and the 5 bytes it leaves undefined are not
+/// used.
+#[test]
+fn dashes_curly_quotes_and_the_euro_sign_are_shown() {
+    let pasted = "Motor vehicle \u{2013} fuel; Director\u{2019}s loan \u{201c}A\u{201d} \u{2014} \u{20ac}5\u{2026} \u{2022} \u{2122} \u{178}";
+    let bytes = pdf("DRAFT", pasted).unwrap();
+    assert_eq!(pdf_text(&bytes, "DRAFT"), pasted);
+    assert_eq!(
+        WIN_ANSI_HIGH
+            .iter()
+            .filter(|&&c| c != '\0')
+            .map(|&c| win_ansi(&c.to_string()).unwrap()[0])
+            .collect::<Vec<_>>(),
+        (0x80..=0x9f_u8)
+            .filter(|byte| ![0x81, 0x8d, 0x8f, 0x90, 0x9d].contains(byte))
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn equal_inputs_give_equal_bytes() {
     let markdown = "# Monthly Close Review Pack\n\n**Overall status: PASS**\n";
@@ -313,32 +355,132 @@ fn credential_shaped_text_never_reaches_a_copy() {
     for audience in AUDIENCES {
         let markdown = rendered(&pack, audience, "DRAFT");
         let output = PathBuf::from(format!("{}-{audience}", pack.display()));
-        let pdf = fs::read(output.join("close-summary.pdf")).unwrap();
+        let pdf = fs::read(pdf_path(&output, audience)).unwrap();
         assert!(!String::from_utf8_lossy(&pdf).contains(SECRET));
         assert!(!markdown.contains(SECRET), "{markdown}");
         assert!(markdown.contains(&format!("Bank {KEY}={}", crate::redact::MARKER)));
     }
 }
 
-#[test]
-fn a_pack_written_without_redaction_renders_nothing() {
+/// Reviews an account named `bank`, then writes `unredacted` in place of the
+/// first marker in every file, as a release before the redaction wrote the
+/// typed text itself; `view` accepts that pack and `render` refuses it.
+fn unredacted_pack_renders_nothing(bank: &str, unredacted: &str) {
     let temp = TempDir::new();
-    let pack = review(&temp, "older", &format!("Bank {KEY}={SECRET}"), &[]);
-    // A release before the redaction wrote the value itself in every file.
+    let pack = review(&temp, "older", bank, &[]);
     let marker = format!("{}1]", crate::redact::MARKER);
     for name in viewer::PACK_NAMES {
         let path = pack.join(name);
         let text = fs::read_to_string(&path).unwrap();
-        fs::write(&path, text.replace(&marker, SECRET)).unwrap();
+        fs::write(&path, text.replace(&marker, unredacted)).unwrap();
     }
     assert_eq!(cli(&["view", "--pack-dir", pack.to_str().unwrap()]).0, 0);
     for audience in AUDIENCES {
         let output = temp.join(audience);
         let (code, _, error) = render_cli(&pack, audience, &output);
-        assert_eq!(code, 1);
+        assert_eq!(code, 1, "{audience}");
         assert!(error.contains("run the review again"), "{error}");
         assert!(!error.contains(SECRET), "{error}");
         assert!(!output.exists());
+    }
+}
+
+#[test]
+fn a_pack_written_without_redaction_renders_nothing() {
+    unredacted_pack_renders_nothing(&format!("Bank {KEY}={SECRET}"), SECRET);
+}
+
+/// Marker text typed before a credential is not proof that it was redacted:
+/// the review would have replaced the marker text and the value together.
+#[test]
+fn a_credential_after_typed_marker_text_renders_nothing() {
+    let typed = format!("{}9]{SECRET}", crate::redact::MARKER);
+    unredacted_pack_renders_nothing(&format!("Bank {KEY}={typed}"), &typed);
+}
+
+/// The equity schedule, GST mapping and GST settlements the package's own
+/// optional-control test gives the example balances `prior` and `current`.
+fn equity_and_gst_inputs(temp: &TempDir, prior: &str, current: &str) -> [String; 3] {
+    let digest = |path: &str| crate::sha256(&fs::read(path).unwrap());
+    let schedule = temp.join("equity.json");
+    fs::write(
+        &schedule,
+        format!(
+            r#"{{"schema_version":1,"tenant":"Varrock Ventures Pty Ltd","opening_date":"2026-06-30",
+            "closing_date":"2026-07-31","currency":"AUD","basis":"ledger_equity",
+            "prior_source_sha256":"{}","current_source_sha256":"{}",
+            "equity_account_ids":["900"],"complete":true,"movements":[]}}"#,
+            digest(prior),
+            digest(current)
+        ),
+    )
+    .unwrap();
+    let gst = temp.join("gst.csv");
+    fs::write(
+        &gst,
+        "AccountID,GSTClass\n100,bas_excluded\n110,bas_excluded\n200,gst\n300,taxable_sales\n\
+         400,creditable_purchases\n500,creditable_purchases\n900,bas_excluded\n",
+    )
+    .unwrap();
+    let settlements = temp.join("settlements.csv");
+    fs::write(&settlements, "Reference,Amount\n").unwrap();
+    [schedule, gst, settlements].map(|path| path.to_str().unwrap().to_owned())
+}
+
+/// A pack of each optional shape the review writes, from the package's
+/// examples: calculation evidence (the README's example command), an equity
+/// schedule and a GST mapping. Each renders for both audiences.
+#[test]
+fn every_pack_shape_the_review_writes_renders() {
+    let temp = TempDir::new();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let example = |name: &str| examples.join(name).to_str().unwrap().to_owned();
+    let current = example("current_trial_balance.csv");
+    let prior = example("prior_trial_balance.csv");
+    let [schedule, gst, settlements] = equity_and_gst_inputs(&temp, &prior, &current);
+    let evidence = example("calculation-evidence-coal-lsl-levy.json");
+    for (name, section, extra) in [
+        (
+            "calculation",
+            report::CALCULATION_EVIDENCE_HEADING,
+            &[
+                "--calculation-evidence",
+                &evidence,
+                "--require-calculation",
+                "coal-lsl-levy",
+            ][..],
+        ),
+        (
+            "equity",
+            "## Equity reconciliation",
+            &[
+                "--equity-schedule",
+                &schedule,
+                "--equity-currency",
+                "AUD",
+                "--equity-currency-evidence",
+                "Fabricated report metadata: AUD",
+            ],
+        ),
+        (
+            "gst",
+            "- GST reasonableness",
+            &["--gst-mapping", &gst, "--gst-settlements", &settlements],
+        ),
+    ] {
+        let pack = temp.join(name);
+        let mut args = vec!["review", "--current", &current, "--prior", &prior];
+        args.extend(extra);
+        args.extend(["--output", pack.to_str().unwrap()]);
+        let (code, _, error) = cli(&args);
+        assert!(code == 0 || code == 2, "{name}: {error}");
+        let document = viewer::verify_pack(&pack).unwrap().document;
+        let stamp = stamp(&document).unwrap();
+        assert!(
+            rendered(&pack, "internal", stamp).contains(section),
+            "{name}"
+        );
+        rendered(&pack, "client", stamp);
     }
 }
 
@@ -420,12 +562,25 @@ fn the_client_copy_holds_only_client_facing_text() {
         );
         assert!(!client.contains(internal_only), "{internal_only}: {client}");
     }
-    assert!(client.starts_with("# Client queries\n"), "{client}");
-    assert!(client.contains("2026-08-31"), "{client}");
-    assert!(client.contains("Bank cheque"), "{client}");
-    let question = query.at("question").as_pystr().unwrap().os_text();
-    assert!(client.contains(&question), "{client}");
+    assert_eq!(client, CLIENT_COPY);
 }
+
+/// The whole client copy of the crossing-year fixture, so a field the client
+/// builder gains later fails here rather than passing a list of exclusions.
+const CLIENT_COPY: &str = concat!(
+    "# Client queries (DRAFT)\n",
+    "\n",
+    "Report date(s): 2026-08-31, compared with 2026-06-30.\n",
+    "\n",
+    "| Tenant | Account | Difference | Question | Evidence requested |\n",
+    "| --- | --- | ---: | --- | --- |\n",
+    "| Fabricated Varrock | 090 / Bank cheque | -89900.00 | What drove the year-to-date movement \
+     in this account against the prior period? | The transactions or documents behind the \
+     movement, and confirmation that no part of it belongs to another period. |\n",
+    "| Fabricated Varrock | 300 / Capital | 89900.00 | What drove the year-to-date movement in \
+     this account against the prior period? | The transactions or documents behind the movement, \
+     and confirmation that no part of it belongs to another period. |\n",
+);
 
 #[test]
 fn marker_text_that_is_no_marker_or_a_pack_without_queries_is_refused() {
@@ -438,7 +593,28 @@ fn marker_text_that_is_no_marker_or_a_pack_without_queries_is_refused() {
     }
     let markers = "[REDACTED credential 12] [quoted REDACTED credential 1]";
     assert!(require_redacted(markers, &Json::Null).is_ok());
-    let error = client_markdown(&Json::object::<0>([])).unwrap_err();
+    // Where the review itself leaves a marker, and where it never does.
+    let marker = "[REDACTED credential 3]";
+    for (text, written) in [
+        (format!("| Bank {KEY}={marker} | 100.00 |"), true),
+        (format!("{KEY}=\"{marker}\", next"), true),
+        (format!("({KEY}={marker})."), true),
+        (format!("{KEY}={marker}&token={marker}"), true),
+        (format!("https://example.com/{marker}/statement.pdf"), true),
+        (format!("Bearer {marker} for Xero"), true),
+        (format!("{KEY}={marker}{SECRET}"), false),
+        (format!("{KEY}={marker}/{SECRET}"), false),
+        (format!("{KEY}={marker}.{SECRET}"), false),
+        (format!("{marker}{KEY}={SECRET}"), false),
+        (format!("{marker} {}", "0f9e8d7c6b5a4938".repeat(2)), false),
+    ] {
+        assert_eq!(
+            require_redacted(&text, &Json::Null).is_ok(),
+            written,
+            "{text}"
+        );
+    }
+    let error = client_markdown(&Json::object::<0>([]), "DRAFT").unwrap_err();
     assert!(error.contains("no client-query register"), "{error}");
 }
 

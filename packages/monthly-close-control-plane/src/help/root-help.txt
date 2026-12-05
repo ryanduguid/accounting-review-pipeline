@@ -47,8 +47,8 @@ positional arguments:
                         payment history
     rules               list each review control's id, when it runs, what it
                         checks and its source
-    render              write a verified pack's summary as an internal or client
-                        PDF, stamped DRAFT unless the pack passed
+    render              write a verified pack's summary, or its client queries,
+                        as Markdown and PDF, stamped DRAFT unless it passed
 
 options:
   -h, --help            show this help message and exit
