@@ -486,9 +486,10 @@ fn only_digests_and_commits_in_the_writers_form_are_exempt() {
     let digest = "0f9e8d7c6b5a4938".repeat(4);
     let commit = "0f9e8d7c6b".repeat(4);
     let nested = Json::object([("commit", Json::str(&digest))]);
+    let producer = |commit: &str| Json::object([("commit", Json::str(commit))]);
     for (key, value, exempt) in [
-        ("commit", Json::str(&commit), Some(&commit[..])),
-        ("commit", Json::str("unknown"), None),
+        ("producer", producer(&commit), Some(&commit[..])),
+        ("producer", producer("unknown"), None),
         ("file_sha256", Json::str(&digest), Some(&digest[..])),
         ("source_sha256", nested, Some(&digest[..])),
     ] {
@@ -496,14 +497,54 @@ fn only_digests_and_commits_in_the_writers_form_are_exempt() {
         assert_eq!(found, Vec::from_iter(exempt.map(str::to_owned)), "{key}");
     }
     for (key, value) in [
-        ("commit", Json::str(&digest)),
-        ("commit", Json::str("")),
+        ("producer", producer(&digest)),
+        ("producer", producer("")),
+        ("producer", Json::object([("commit", Json::Null)])),
         ("file_sha256", Json::str(&commit)),
         ("file_sha256", Json::Null),
     ] {
         let error = digests(&Json::object([(key, value)])).unwrap_err();
         assert!(error.contains(NOT_THE_FORM), "{key}: {error}");
     }
+}
+
+/// Only the producer's commit is exempt: a member named `commit` anywhere
+/// else, such as a calculation-evidence value, is ordinary text.
+#[test]
+fn a_commit_outside_the_producer_exempts_nothing() {
+    let commit = "0f9e8d7c6b".repeat(4);
+    let values = Json::object([("commit", Json::str(&commit))]);
+    for document in [
+        Json::object([("commit", Json::str(&commit))]),
+        Json::object([("calculation_evidence", Json::object([("values", values)]))]),
+    ] {
+        assert_eq!(digests(&document).unwrap(), Vec::<String>::new());
+    }
+}
+
+/// A calculation-evidence file changed since it was produced is reported in
+/// the pack, which renders for both audiences: the reason quotes no digest
+/// the pack does not record.
+#[test]
+fn a_changed_calculation_evidence_file_renders_for_both_audiences() {
+    let temp = TempDir::new();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/calculation-evidence-coal-lsl-levy.json");
+    let text = fs::read_to_string(example).unwrap();
+    let recorded = "08a47c17355895c1f71d6ef34a99d45f4e759332776e60784112c6bd9fdfcdd4";
+    assert!(text.contains(recorded));
+    let evidence = temp.join("changed.json");
+    fs::write(
+        &evidence,
+        text.replace(recorded, &format!("1{}", &recorded[1..])),
+    )
+    .unwrap();
+    let extra = ["--calculation-evidence", evidence.to_str().unwrap()];
+    let pack = review(&temp, "changed", "Bank", &extra);
+    let document = viewer::verify_pack(&pack).unwrap().document;
+    let stamp = stamp(&document).unwrap();
+    assert!(rendered(&pack, "internal", stamp).contains("does not match the calculation block"));
+    rendered(&pack, "client", stamp);
 }
 
 /// The equity schedule, GST mapping and GST settlements the package's own

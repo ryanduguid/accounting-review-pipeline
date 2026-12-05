@@ -98,41 +98,33 @@ fn client_markdown(document: &Json, stamp: &str) -> Result<String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// The values under keys ending `sha256` or named `commit`, where `commit`
-/// says the caller is under one and which: the pack's digests and commit.
-/// Each must be in the form the review writes, a digest of 64 lowercase
-/// hexadecimal digits or a commit of 40 (or `unknown`, which exempts nothing),
-/// so a pack cannot choose the text the redaction check ignores.
-fn keyed_digests(value: &Json, commit: Option<bool>, found: &mut Vec<String>) -> Result<()> {
+/// `value` when it is in the form the review writes (`shape`), so a pack
+/// cannot choose the text the redaction check ignores.
+fn writers_form(value: &Json, shape: fn(&str) -> bool) -> Result<String> {
+    let text = value
+        .as_pystr()
+        .map(|text| text.os_text())
+        .unwrap_or_default();
+    if !shape(&text) {
+        return Err("the pack records a digest or commit that is not in the form the review writes (64 lowercase hexadecimal digits, or 40 for a commit), so the credential check cannot exempt it. Nothing was written".into());
+    }
+    Ok(text)
+}
+
+/// The values at any depth under keys ending `sha256` (`under` says the caller
+/// is under one): the pack's digests, each 64 lowercase hexadecimal digits.
+fn keyed_digests(value: &Json, under: bool, found: &mut Vec<String>) -> Result<()> {
     match value {
         Json::Array(items) => items
             .iter()
-            .try_for_each(|item| keyed_digests(item, commit, found)),
+            .try_for_each(|item| keyed_digests(item, under, found)),
         Json::Object(members) => members.iter().try_for_each(|(key, item)| {
-            let key = key.os_text();
-            let here = (key.ends_with("sha256") || key == "commit").then_some(key == "commit");
-            keyed_digests(item, commit.or(here), found)
+            keyed_digests(item, under || key.os_text().ends_with("sha256"), found)
         }),
         _ => {
-            let Some(commit) = commit else {
-                return Ok(());
-            };
-            let text = value
-                .as_pystr()
-                .map(|text| text.os_text())
-                .unwrap_or_default();
-            if commit && text == "unknown" {
-                return Ok(());
+            if under {
+                found.push(writers_form(value, viewer::is_digest)?);
             }
-            let shape: fn(&str) -> bool = if commit {
-                report::is_commit
-            } else {
-                viewer::is_digest
-            };
-            if !shape(&text) {
-                return Err("the pack records a digest or commit that is not in the form the review writes (64 lowercase hexadecimal digits, or 40 for a commit), so the credential check cannot exempt it. Nothing was written".into());
-            }
-            found.push(text);
             Ok(())
         }
     }
@@ -154,12 +146,22 @@ fn without(text: &str, digest: &str) -> String {
 }
 
 /// The hexadecimal the review wrote, not its input, which a second redaction
-/// pass would replace: the pack's digests and commit, and the digests the
-/// summary computes for each calculation-evidence entry and for the equity
-/// reconciliation, which the verifier recomputes from the same members.
+/// pass would replace: the pack's digests, the 40-digit `producer.commit`
+/// (`unknown` exempts nothing), and the digests the summary computes for each
+/// calculation-evidence entry and for the equity reconciliation, which the
+/// verifier recomputes from the same members.
 fn digests(document: &Json) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    keyed_digests(document, None, &mut found)?;
+    keyed_digests(document, false, &mut found)?;
+    if let Some(commit) = document
+        .get("producer")
+        .and_then(|producer| producer.get("commit"))
+        && commit
+            .as_pystr()
+            .is_none_or(|text| text.os_text() != "unknown")
+    {
+        found.push(writers_form(commit, report::is_commit)?);
+    }
     if let Some(entries) = document
         .get("calculation_evidence")
         .and_then(|block| block.get("supplied"))
