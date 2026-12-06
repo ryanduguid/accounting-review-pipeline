@@ -26,6 +26,8 @@ jobs:
         os: [ubuntu-24.04, windows-latest]
     timeout-minutes: 20
     steps:
+      - name: Fail on purpose to prove the gate fails
+        run: exit 1
       # The current repository uses the event revision, including the PR merge.
       # Companion commits stay fixed until deliberately updated.
       - name: Check out accounting-review-pipeline
