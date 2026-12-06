@@ -42,11 +42,9 @@ CI in this repository runs the Rust `setup_utility` and `utility_workflows` exam
 
 These generator scripts read CPython's frozen `unicodedata` database, internal `re._parser` AST and 0.2.0 test records to emit deterministic Rust lookup tables and test fixtures.
 
-### Canonical copy: the aggregate gate check
+### Retired: the aggregate gate check
 
-- `.github/ci/check_gates.py`
-
-This file is a byte-for-byte copy of the checker in `ryanduguid/release-policy` (`tests/test_ci_gates.py` pins its digest), so it changes there first. That repository now has a native `release-policy check-gates`; the gate jobs switch to its released binary, and this copy and its tests go, once a release-policy release includes that subcommand (0.6.0 does not).
+The gate jobs run the released `release-policy check-gates` 0.8.0, pinned by the SHA-256 of its `x86_64-unknown-linux-musl` archive, in place of the copied `.github/ci/check_gates.py`. Release Policy's `tests/rust/data/check_gates.json` holds the copy's test cases; `tests/test_ci_gates.py` keeps the one it lacks, a gate moved into an occupied workflow, and runs against the same pinned binary.
 
 ### Differential oracles and test suites (`tests/`)
 
