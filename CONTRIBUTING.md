@@ -81,7 +81,7 @@ Branch protection requires one aggregate per workflow: `pipeline-gates`,
 are not listed separately. Each aggregate fails if an expected job fails, is
 cancelled or does not run, and fails when a job in its workflow is missing from
 its `needs` or when a pull request removes a job without adding a
-`# removed-jobs: <job>` comment to that workflow (`.github/ci/check_gates.py`).
+`# removed-jobs: <job>` comment to that workflow (`release-policy check-gates`).
 Gate lineage combines the existing destination with the unique reported-context
 source. Callable-only job names occupy a separate namespace from standalone jobs.
 The reader resolves static matrix include rows and literal outcomes of matrix

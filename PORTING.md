@@ -10,6 +10,7 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 ## Ported CI helpers
 
 - `tools/xtask` (`xtask select-paths`, and `xtask check-ca-bundle` behind the `ca-bundle` feature): Rust port of `.github/ci/select_paths.py` and `.github/ci/check_ca_bundle.py`, which it replaced with their tests `tests/test_ci_paths.py` and `tests/test_ci_ca_bundle.py`. Path selection uses the standard library alone; the CA bundle check adds `serde_json`, `sha2` and `miniz_oxide` and fetches through `curl`. The workflows build it with the runner image's stable Rust, and the `ci.yml` changes job runs its tests before every selection. A `CI_PATHS` pattern with a `[` character class is refused rather than approximated. The dependency-audit step tests moved unchanged to `tests/test_ci_audit.py` (see Differential oracles and test suites).
+- Aggregate gate check: the gate jobs run the released `release-policy check-gates`, pinned in each workflow by version and by the SHA-256 of its `x86_64-unknown-linux-musl` archive, in place of the copied `.github/ci/check_gates.py`. Release Policy's `tests/rust/data/check_gates.json` holds the copy's test cases, including a gate moved into an occupied workflow without declared removals. `tests/test_ci_gates.py` keeps the declared half, where a pull request moves a gate into an occupied workflow and names every removed job, runs it against the same pinned binary, and checks that every workflow copy of the pin agrees.
 
 ## Ported test suites
 
@@ -41,12 +42,6 @@ CI in this repository runs the Rust `setup_utility` and `utility_workflows` exam
 - `packages/evatt/tools/record_python_tests.py`
 
 These generator scripts read CPython's frozen `unicodedata` database, internal `re._parser` AST and 0.2.0 test records to emit deterministic Rust lookup tables and test fixtures.
-
-### Canonical copy: the aggregate gate check
-
-- `.github/ci/check_gates.py`
-
-This file is a byte-for-byte copy of the checker in `ryanduguid/release-policy` (`tests/test_ci_gates.py` pins its digest), so it changes there first. That repository now has a native `release-policy check-gates`; the gate jobs switch to its released binary, and this copy and its tests go, once a release-policy release includes that subcommand (0.6.0 does not).
 
 ### Differential oracles and test suites (`tests/`)
 
