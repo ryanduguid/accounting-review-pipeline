@@ -10,6 +10,7 @@ joined-conformance changes job downloads the pinned release and sets it.
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -81,6 +82,31 @@ class OccupiedDestinationTests(unittest.TestCase):
         result = self.run_fixture("dependency-audit, rust, python-coverage, upload-coverage, pipeline-gates")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("windows-workspace", result.stderr)
+
+
+PIN_PATTERNS = {
+    "version": r"^\s*POLICY_VERSION: (.+)$",
+    "sha256": r"^\s*POLICY_SHA256: (.+)$",
+    "archive": r"^\s*archive=(\"\$RUNNER_TEMP/release-policy-.+)$",
+    "url": r"^\s*\"(https://github\.com/ryanduguid/release-policy/releases/download/.+)\"\s*\\?$",
+}
+
+
+class PinTests(unittest.TestCase):
+    """Every workflow copy of the binary's download, version and digest agrees,
+    the conformance test step's own copy included."""
+
+    def test_every_copy_of_the_pin_is_identical(self):
+        found = {name: [] for name in PIN_PATTERNS}
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = workflow.read_text(encoding="utf-8")
+            for name, pattern in PIN_PATTERNS.items():
+                found[name] += [(workflow.name, value) for value in re.findall(pattern, text, re.MULTILINE)]
+        copies = len(found["sha256"])
+        self.assertGreater(copies, 1)
+        for name, entries in found.items():
+            self.assertEqual(len(entries), copies, f"{name}: every copy needs one {name} literal")
+            self.assertEqual(len({value for _, value in entries}), 1, f"{name} differs between copies: {entries}")
 
 
 if __name__ == "__main__":
