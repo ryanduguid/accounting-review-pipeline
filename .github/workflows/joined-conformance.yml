@@ -34,7 +34,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify path selection
-        run: python -m unittest tests.test_ci_paths tests.test_release_pins tests.test_release_checks -v
+        run: python -m unittest tests.test_ci_paths tests.test_release_pins tests.test_release_checks tests.test_boundaries -v
       - name: Check each AI register entry names its component's version
         run: python -m unittest tests.test_ai_register_entries -v
       - name: Select affected checks
@@ -66,6 +66,7 @@ jobs:
             pyproject.toml
             uv.lock
             justfile
+            tests/test_boundaries.py
             tests/test_ci_paths.py
         run: python .github/ci/select_paths.py >> "$GITHUB_OUTPUT"
 

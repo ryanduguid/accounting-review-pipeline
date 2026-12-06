@@ -42,6 +42,8 @@ test: setup
         echo "==> ${directory}"
         (cd "${directory}" && cargo test --locked --all-features)
     done
+    echo "==> repository boundaries"
+    uv run --no-sync python -B -m unittest tests.test_boundaries -v
     echo "==> joined conformance"
     uv run --no-sync python -B -m unittest tests.test_xero_trial_balance_contract -v
     echo "==> shared blocks"
