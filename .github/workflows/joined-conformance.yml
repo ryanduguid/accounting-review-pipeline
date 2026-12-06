@@ -39,8 +39,8 @@ jobs:
           persist-credentials: false
       - name: Verify aggregate gate checks
         env:
-          POLICY_VERSION: "0.8.0"
-          POLICY_SHA256: "e84de8fbc406c67f4e36fc2f745bb9d252d3c8794da140f962002bbf93799748"
+          POLICY_VERSION: "0.9.0"
+          POLICY_SHA256: "d181319a7ac28508f138c138275458185f51a616eb3ba1f1c30cb6b06a431677"
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/release-policy-${POLICY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
@@ -144,8 +144,8 @@ jobs:
           sparse-checkout: .github
       - name: Require every job to be listed and kept
         env:
-          POLICY_VERSION: "0.8.0"
-          POLICY_SHA256: "e84de8fbc406c67f4e36fc2f745bb9d252d3c8794da140f962002bbf93799748"
+          POLICY_VERSION: "0.9.0"
+          POLICY_SHA256: "d181319a7ac28508f138c138275458185f51a616eb3ba1f1c30cb6b06a431677"
           RESULTS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
