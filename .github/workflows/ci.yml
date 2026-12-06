@@ -47,13 +47,13 @@ jobs:
       - name: Install the pinned RustSec audit tool
         id: install-cargo-audit
         continue-on-error: true
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-audit@0.23.0
           fallback: none
       - name: Install the pinned RustSec audit tool (retry)
         if: steps.install-cargo-audit.outcome == 'failure'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-audit@0.23.0
           fallback: none
@@ -265,13 +265,13 @@ jobs:
         id: install-cargo-llvm-cov
         continue-on-error: true
         if: env.SELECTED == 'true'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
       - name: install the pinned coverage tool (retry)
         if: steps.install-cargo-llvm-cov.outcome == 'failure'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
