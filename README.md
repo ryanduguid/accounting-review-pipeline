@@ -134,6 +134,8 @@ The [full command and all 8 exceptions](packages/monthly-close-control-plane/REA
 
 [Read the 5-minute close case](packages/monthly-close-control-plane/docs/manager-case-study.md) · [Workpaper Review Gate](packages/review-ready-gate/README.md)
 
+The Workpaper Review Gate has its own [worked example in your browser](https://duguid.com.au/tools/workpaper-review-gate/#worked-example), with a fictional BAS pack run before and after correction.
+
 Every invented entity the components share, and the proposal to consolidate them into one fabricated firm, is recorded in [docs/fabricated-firm.md](docs/fabricated-firm.md).
 
 A firm keeping an AI register can draw on the supplier information for evatt, the Xero Ledger Review Gate and the Workpaper Review Gate in [docs/ai-register-entries.md](docs/ai-register-entries.md).
