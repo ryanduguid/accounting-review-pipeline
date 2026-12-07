@@ -1,3 +1,12 @@
+# v1.2.1
+
+## Fixed
+
+- Enabled `Json::get_mut`, `Json::as_array_mut` and `pyjson::canonical` under
+  `#[cfg(any(test, feature = "probe"))]` so default-feature `cargo test --locked`
+  builds cleanly during release packaging (the `v1.2.0` tag failed before
+  publication; all `v1.2.0` changes ship in `v1.2.1`).
+
 # v1.2.0
 
 ## Added
