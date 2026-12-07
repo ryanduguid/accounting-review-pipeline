@@ -3,12 +3,14 @@
 Standard library only. Enforces invariants stated in AGENTS.md:
 1. Offline boundary: only packages/xero-trial-balance-export/ may depend on
    network/OAuth crates (direct Cargo.toml with package aliases and target
-   tables, or transitive Cargo.lock) or import Python network/HTTP modules
-   (including constant-string __import__ / importlib.import_module).
+   tables, or transitive Cargo.lock), use Rust std::net/core::net APIs, import
+   Python network/HTTP modules (including constant-string __import__ /
+   importlib.import_module), or invoke external network clients (curl, wget,
+   etc.) from production code.
 2. Component independence: no component Cargo.toml may path-depend on a sibling
    component, and no component Python production module may import a sibling.
 3. Virtual uv workspace root: root pyproject.toml declares no [project] or
-   [build-system] and defines [tool.uv.workspace].
+   [build-system] and defines a [tool.uv.workspace] table.
 4. Root workflow authority: no component under packages/, adapters/ or apps/
    carries a nested .github/ directory or a nested release.yml.
 
@@ -19,6 +21,7 @@ and a positive control (valid input passes).
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import tomllib
 import unittest
@@ -30,30 +33,90 @@ ALLOWED_NETWORK_COMPONENTS = frozenset({"packages/xero-trial-balance-export"})
 
 NETWORK_CRATES = frozenset(
     {
+        "actix-web",
         "async-net",
+        "async-tls",
         "attohttpc",
+        "aws-smithy-http",
+        "axum",
+        "boring",
         "curl",
         "curl-sys",
+        "dns-lookup",
+        "ftp",
         "h2",
         "h3",
+        "hickory-resolver",
+        "http-body",
+        "http-client",
+        "http-types",
         "hyper",
         "hyper-util",
         "isahc",
+        "lettre",
         "minreq",
         "mio",
         "native-tls",
+        "nyquest",
         "oauth2",
+        "octocrab",
+        "openidconnect",
+        "openssl",
+        "openssl-sys",
+        "poem",
         "quinn",
         "reqwest",
+        "rocket",
+        "rquest",
+        "russh",
         "rustls",
         "socket2",
+        "ssh2",
+        "suppaftp",
         "surf",
+        "tiny_http",
         "tokio-native-tls",
         "tokio-rustls",
+        "tokio-tungstenite",
+        "tonic",
+        "trust-dns-resolver",
         "tungstenite",
         "ureq",
+        "warp",
+        "wreq",
+        "xero",
+        "xero-rs",
     }
 )
+
+NETWORK_EXECUTABLES = frozenset(
+    {
+        "curl",
+        "ftp",
+        "http",
+        "invoke-restmethod",
+        "invoke-webrequest",
+        "nc",
+        "ncat",
+        "netcat",
+        "scp",
+        "sftp",
+        "ssh",
+        "telnet",
+        "wget",
+        "xh",
+    }
+)
+
+_RUST_COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+_RUST_NET_API_RE = re.compile(
+    r"\b(?:(?:std|core)\s*::\s*net|TcpStream|TcpListener|UdpSocket)\b"
+)
+_RUST_NESTED_USE_NET_RE = re.compile(
+    r"\buse\s+(?:std|core)\s*::\s*\{[^}]*\bnet\b", re.DOTALL
+)
+_RUST_CMD_NEW_RE = re.compile(r'\bCommand\s*::\s*new\s*\(\s*(?:r#*)?"([^"]+)"')
+_SUBPROCESS_CALLS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
 
 PYTHON_NETWORK_MODULES = frozenset(
     {
@@ -236,6 +299,80 @@ def python_forbidden_imports(source: str, forbidden: frozenset[str], filename: s
     return sorted(hits)
 
 
+def _normalise_executable(raw: str) -> str:
+    name = raw.strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def rust_network_violations(source: str) -> list[str]:
+    """Detect Rust std::net/core::net APIs and external network-client commands."""
+    code = _RUST_COMMENT_RE.sub("", source)
+    hits: set[str] = set()
+    for match in _RUST_NET_API_RE.finditer(code):
+        hits.add(re.sub(r"\s+", "", match.group(0)))
+    if _RUST_NESTED_USE_NET_RE.search(code):
+        hits.add("std::net")
+    for match in _RUST_CMD_NEW_RE.finditer(code):
+        exe = _normalise_executable(match.group(1))
+        if exe in NETWORK_EXECUTABLES:
+            hits.add(f"exec:{exe}")
+    return sorted(hits)
+
+
+def python_network_exec_violations(source: str, filename: str = "<memory>") -> list[str]:
+    """Detect Python subprocess/os calls invoking external network clients."""
+    tree = ast.parse(source, filename=filename)
+    subprocess_aliases: set[str] = {"subprocess"}
+    os_aliases: set[str] = {"os"}
+    direct_exec_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "subprocess" and alias.asname:
+                    subprocess_aliases.add(alias.asname)
+                elif alias.name == "os" and alias.asname:
+                    os_aliases.add(alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if node.module == "subprocess":
+                for alias in node.names:
+                    if alias.name in _SUBPROCESS_CALLS:
+                        direct_exec_aliases.add(alias.asname or alias.name)
+            elif node.module == "os":
+                for alias in node.names:
+                    if alias.name in {"system", "popen"}:
+                        direct_exec_aliases.add(alias.asname or alias.name)
+
+    hits: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        is_exec_call = (
+            isinstance(node.func, ast.Name) and node.func.id in direct_exec_aliases
+        ) or (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and (
+                (node.func.value.id in subprocess_aliases and node.func.attr in _SUBPROCESS_CALLS)
+                or (node.func.value.id in os_aliases and node.func.attr in {"system", "popen"})
+            )
+        )
+        if not is_exec_call:
+            continue
+        arg0 = node.args[0]
+        raw_cmd: str | None = None
+        if isinstance(arg0, (ast.List, ast.Tuple)) and arg0.elts:
+            raw_cmd = _const_str(arg0.elts[0])
+        else:
+            cmd_str = _const_str(arg0)
+            if cmd_str and cmd_str.split():
+                raw_cmd = cmd_str.split()[0].strip("\"'")
+        if raw_cmd:
+            exe = _normalise_executable(raw_cmd)
+            if exe in NETWORK_EXECUTABLES:
+                hits.add(f"exec:{exe}")
+    return sorted(hits)
+
+
 def validate_root_virtual_workspace(pyproject_text: str) -> list[str]:
     data = tomllib.loads(pyproject_text)
     errors: list[str] = []
@@ -244,7 +381,7 @@ def validate_root_virtual_workspace(pyproject_text: str) -> list[str]:
     if "build-system" in data:
         errors.append("root pyproject.toml must not declare [build-system]")
     uv_cfg = data.get("tool", {}).get("uv", {}) if isinstance(data.get("tool"), dict) else {}
-    if not isinstance(uv_cfg, dict) or "workspace" not in uv_cfg:
+    if not isinstance(uv_cfg, dict) or not isinstance(uv_cfg.get("workspace"), dict):
         errors.append("root pyproject.toml must declare [tool.uv.workspace]")
     return errors
 
@@ -288,16 +425,22 @@ class BoundaryTests(unittest.TestCase):
                     self.assertEqual(cargo_lock_network_deps(lockfile.read_text(encoding="utf-8")), [])
 
         for rel in tracked_files():
-            if not rel.endswith(".py") or not rel.startswith(("packages/", "adapters/", "apps/")):
+            if not rel.startswith(("packages/", "adapters/", "apps/")):
                 continue
-            if "/tests/" in rel or "/differential/" in rel:
+            if any(part in rel for part in ("/tests/", "/differential/", "/benches/", "/examples/", "/fuzz/", "/tools/")):
                 continue
             comp_rel = "/".join(rel.split("/")[:2])
             if comp_rel in ALLOWED_NETWORK_COMPONENTS:
                 continue
-            with self.subTest(module=rel):
-                src = (ROOT / rel).read_text(encoding="utf-8")
-                self.assertEqual(python_forbidden_imports(src, PYTHON_NETWORK_MODULES, filename=rel), [])
+            if rel.endswith(".py"):
+                with self.subTest(module=rel):
+                    src = (ROOT / rel).read_text(encoding="utf-8")
+                    self.assertEqual(python_forbidden_imports(src, PYTHON_NETWORK_MODULES, filename=rel), [])
+                    self.assertEqual(python_network_exec_violations(src, filename=rel), [])
+            elif rel.endswith(".rs"):
+                with self.subTest(rust_source=rel):
+                    src = (ROOT / rel).read_text(encoding="utf-8")
+                    self.assertEqual(rust_network_violations(src), [])
 
     def test_components_do_not_depend_on_siblings(self) -> None:
         components = component_roots()
@@ -334,13 +477,31 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(nested_workflow_violations(tracked_files()), [])
 
     def test_controls_cargo_network_and_sibling_checks(self) -> None:
-        # Negative controls: aliased crate, target-scoped crate, transitive lock, sibling path
+        # Negative controls: aliased crate, target-scoped crate, newer client crate, transitive lock, sibling path
         bad_alias = '[dependencies]\nclient = { package = "reqwest", version = "0.12" }\n'
         bad_target = '[target."cfg(windows)".dependencies]\nureq = "3"\n'
+        bad_new_client = '[dependencies]\nnyquest = "0.4"\n'
         good_manifest = '[dependencies]\nserde = "1"\n'
         self.assertEqual(cargo_network_deps(bad_alias), ["reqwest"])
         self.assertEqual(cargo_network_deps(bad_target), ["ureq"])
+        self.assertEqual(cargo_network_deps(bad_new_client), ["nyquest"])
         self.assertEqual(cargo_network_deps(good_manifest), [])
+
+        bad_rust = (
+            "use std::{fs, net::TcpStream};\n"
+            "use core::net::SocketAddr;\n"
+            'fn fetch() { let _ = std::process::Command::new("curl.exe"); }\n'
+        )
+        good_rust = (
+            "// Offline module: no std::net or TcpStream\n"
+            "/* core::net is intentionally unused */\n"
+            'fn ok() { let _ = std::process::Command::new("git"); }\n'
+        )
+        self.assertEqual(
+            rust_network_violations(bad_rust),
+            ["TcpStream", "core::net", "exec:curl", "std::net"],
+        )
+        self.assertEqual(rust_network_violations(good_rust), [])
 
         bad_lock = '[[package]]\nname = "hyper"\nversion = "1.0.0"\n'
         good_lock = '[[package]]\nname = "serde"\nversion = "1.0.0"\n'
@@ -361,24 +522,44 @@ class BoundaryTests(unittest.TestCase):
         )
 
     def test_controls_python_imports_workspace_and_nested_workflows(self) -> None:
-        # Negative and positive controls for static + dynamic Python imports
+        # Negative and positive controls for static + dynamic Python imports and external network execs
         bad_py = (
             "import importlib\n"
+            "import os as o\n"
+            "import subprocess as sp\n"
+            "from subprocess import run as sp_run\n"
+            "from os import popen\n"
             "from urllib import request\n"
             "m1 = __import__('httpx')\n"
             "m2 = importlib.import_module('socket')\n"
+            "sp.run(['curl', 'https://example.invalid'])\n"
+            "sp_run(['/usr/bin/wget', 'https://example.invalid'])\n"
+            "o.system('nc example.invalid 80')\n"
+            "popen('ssh host')\n"
         )
-        good_py = "from urllib.parse import urlsplit\nimport decimal\n"
+        good_py = (
+            "import subprocess\n"
+            "from urllib.parse import urlsplit\n"
+            "import decimal\n"
+            "subprocess.run(['git', 'status'])\n"
+        )
         self.assertEqual(
             python_forbidden_imports(bad_py, PYTHON_NETWORK_MODULES),
             ["httpx", "socket", "urllib.request"],
         )
         self.assertEqual(python_forbidden_imports(good_py, PYTHON_NETWORK_MODULES), [])
+        self.assertEqual(
+            python_network_exec_violations(bad_py),
+            ["exec:curl", "exec:nc", "exec:ssh", "exec:wget"],
+        )
+        self.assertEqual(python_network_exec_violations(good_py), [])
 
         # Workspace controls
         bad_ws = '[project]\nname = "root"\n[build-system]\nrequires = []\n'
+        bad_ws_type = '[tool.uv]\nworkspace = "invalid"\n'
         good_ws = '[tool.uv.workspace]\nmembers = []\n'
         self.assertEqual(len(validate_root_virtual_workspace(bad_ws)), 3)
+        self.assertEqual(len(validate_root_virtual_workspace(bad_ws_type)), 1)
         self.assertEqual(validate_root_virtual_workspace(good_ws), [])
 
         # Nested workflow controls
