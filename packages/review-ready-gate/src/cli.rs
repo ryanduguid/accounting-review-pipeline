@@ -452,7 +452,7 @@ fn gate(args: &Arguments) -> i32 {
             exceptions::append_audit_log(
                 log_path,
                 &key,
-                "ent_00000000000a",
+                "ent_000000000000000a",
                 "gate_runner",
                 &pack.status,
             )

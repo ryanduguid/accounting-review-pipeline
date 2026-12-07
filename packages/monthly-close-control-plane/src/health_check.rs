@@ -13,6 +13,7 @@ use crate::{
     pycsv,
     pyjson::Json,
 };
+use num_bigint::BigInt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -330,6 +331,9 @@ fn load_transactions(path: &Path) -> Result<Vec<TxRow>> {
             .ok_or_else(|| format!("account transactions CSV row {row_num}: invalid ISO date"))?;
         let debit = parse_cents_optional(table.cell(row, "Debit"), "transactions Debit")?;
         let credit = parse_cents_optional(table.cell(row, "Credit"), "transactions Credit")?;
+        let amount_cents = debit.checked_sub(credit).ok_or_else(|| {
+            format!("account transactions CSV row {row_num}: debit - credit overflow")
+        })?;
         out.push(TxRow {
             row_num: *row_num,
             date,
@@ -337,7 +341,7 @@ fn load_transactions(path: &Path) -> Result<Vec<TxRow>> {
             contact_norm: normalise_contact_name(table.cell(row, "Contact")),
             reference: table.cell(row, "Reference").to_string(),
             tax_type: table.cell(row, "TaxType").to_string(),
-            amount_cents: debit - credit,
+            amount_cents,
         });
     }
     Ok(out)
@@ -451,23 +455,36 @@ fn check_concentration(
     txs: &[TxRow],
     threshold_pct: i128,
     findings: &mut Vec<HealthFinding>,
-) {
+) -> Result<()> {
     let mut totals: BTreeMap<&str, i128> = BTreeMap::new();
     let mut grand: i128 = 0;
     for tx in txs {
         if tx.contact_norm.is_empty() {
             continue;
         }
-        let abs = tx.amount_cents.abs();
-        *totals.entry(&tx.contact_norm).or_default() += abs;
-        grand += abs;
+        let abs = tx.amount_cents.checked_abs().ok_or_else(|| {
+            format!(
+                "account transactions CSV row {}: amount overflow",
+                tx.row_num
+            )
+        })?;
+        let entry = totals.entry(&tx.contact_norm).or_default();
+        *entry = entry
+            .checked_add(abs)
+            .ok_or("account transactions contact total overflow")?;
+        grand = grand
+            .checked_add(abs)
+            .ok_or("account transactions grand total overflow")?;
     }
     if grand == 0 || totals.len() < 2 {
-        return;
+        return Ok(());
     }
+    let grand_big = BigInt::from(grand);
+    let thresh_big = &grand_big * threshold_pct;
     for (contact, vol) in totals {
-        if vol * 100 >= grand * threshold_pct {
-            let pct = (vol * 100) / grand;
+        let vol_100 = BigInt::from(vol) * 100;
+        if vol_100 >= thresh_big {
+            let pct = vol_100 / &grand_big;
             findings.push(HealthFinding {
                 finding_code: "CONCENTRATION_RISK",
                 risk: Risk::Medium,
@@ -477,6 +494,7 @@ fn check_concentration(
             });
         }
     }
+    Ok(())
 }
 
 fn check_trial_balance(key: &[u8], path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> {
@@ -495,7 +513,15 @@ fn check_trial_balance(key: &[u8], path: &Path, findings: &mut Vec<HealthFinding
         let debit = parse_cents_strict(table.cell(row, "Debit"), "TB Debit")?;
         let credit = parse_cents_strict(table.cell(row, "Credit"), "TB Credit")?;
         let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
-        if opening + debit - credit != closing {
+        let expected = opening
+            .checked_add(debit)
+            .and_then(|v| v.checked_sub(credit))
+            .ok_or_else(|| {
+                format!(
+                    "trial balance CSV row {row_num} (account {code}): balance arithmetic overflow"
+                )
+            })?;
+        if expected != closing {
             return Err(format!(
                 "trial balance CSV row {row_num} (account {code}): Opening + Debit - Credit does not equal ClosingBalance"
             ));
@@ -628,7 +654,7 @@ pub fn run(config: &HealthCheckConfig<'_>) -> Result<Json> {
         }
         check_gst_codes(key, &txs, &mut findings);
         check_duplicate_expenses(key, &txs, config.duplicate_window_days, &mut findings);
-        check_concentration(key, &txs, config.concentration_pct, &mut findings);
+        check_concentration(key, &txs, config.concentration_pct, &mut findings)?;
     }
     if let Some(p) = config.trial_balance {
         check_trial_balance(key, p, &mut findings)?;
@@ -864,5 +890,59 @@ mod tests {
         .unwrap();
         assert_eq!(pyjson::dumps(&r1, false), pyjson::dumps(&r1_again, false));
         assert_ne!(pyjson::dumps(&r1, false), pyjson::dumps(&r2, false));
+    }
+
+    #[test]
+    fn health_check_fails_closed_on_i128_overflow() {
+        let dir = TempDir::new();
+        let max_d = format!("{}.{:02}", i128::MAX / 100, i128::MAX % 100);
+        let tx_sub = dir.join("tx_sub.csv");
+        fs::write(&tx_sub, format!("Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,A,D,R,GST,{max_d},-1.00\n")).unwrap();
+        assert!(
+            run(&HealthCheckConfig {
+                transactions: Some(&tx_sub),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        let tb_ovf = dir.join("tb_ovf.csv");
+        fs::write(&tb_ovf, format!("AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Bank,{max_d},1.00,0.00,0.00\n")).unwrap();
+        assert!(
+            run(&HealthCheckConfig {
+                trial_balance: Some(&tb_ovf),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        let mk_tx = |row_num, contact: &str, amount_cents| TxRow {
+            row_num,
+            date: isodate::date_fromisoformat("2026-10-01").unwrap(),
+            account: "400".into(),
+            contact_norm: contact.into(),
+            reference: String::new(),
+            tax_type: "GST".into(),
+            amount_cents,
+        };
+        let key = b"health-check-overflow-test-32byt";
+        let mut findings = Vec::new();
+        assert!(check_concentration(key, &[mk_tx(2, "a", i128::MIN)], 30, &mut findings).is_err());
+        assert!(
+            check_concentration(
+                key,
+                &[mk_tx(2, "a", i128::MAX), mk_tx(3, "a", 1)],
+                30,
+                &mut findings
+            )
+            .is_err()
+        );
+        assert!(
+            check_concentration(
+                key,
+                &[mk_tx(2, "a", i128::MAX), mk_tx(3, "b", 1)],
+                30,
+                &mut findings
+            )
+            .is_err()
+        );
     }
 }

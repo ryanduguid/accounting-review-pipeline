@@ -134,7 +134,6 @@ fn is_valid_hex_hash(
         && hex
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && hex.bytes().any(|b| (b'a'..=b'f').contains(&b))
 }
 
 fn has_hyphen_digit_pii(value: &str) -> bool {
@@ -164,19 +163,23 @@ fn is_title_word(word: &str) -> bool {
 }
 
 fn has_personal_name(value: &str) -> bool {
-    let mut prev_title = false;
-    for word in value.split_whitespace() {
+    const PERSON_LABELS: [&str; 7] = [
+        "contact", "client", "vendor", "customer", "payee", "employee", "director",
+    ];
+    let mut prev_person_label = false;
+    for (idx, word) in value.split_whitespace().enumerate() {
         let base = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
         if let Some(stem) = base.strip_suffix("'s")
             && is_title_word(stem)
         {
             return true;
         }
-        let title = is_title_word(base);
-        if prev_title && title {
+        if (idx > 0 && is_title_word(base))
+            || (prev_person_label && base.chars().any(|c| c.is_ascii_alphabetic()))
+        {
             return true;
         }
-        prev_title = title;
+        prev_person_label = PERSON_LABELS.contains(&base.to_ascii_lowercase().as_str());
     }
     false
 }
@@ -230,11 +233,11 @@ pub fn reject_text_pii(value: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
-/// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<12..64 hex>` with >= 1 hex letter).
+/// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<16..64 hex>`).
 pub fn validate_opaque_token(value: &str, field: &str) -> Result<()> {
-    if !is_valid_hex_hash(value, &OPAQUE_PREFIXES, 12, 64) {
+    if !is_valid_hex_hash(value, &OPAQUE_PREFIXES, 16, 64) {
         return Err(format!(
-            "field '{field}' must be a prefixed opaque hex identifier (<prefix>_<12..64 hex>)"
+            "field '{field}' must be a prefixed opaque hex identifier (<prefix>_<16..64 hex>)"
         ));
     }
     Ok(())
@@ -367,7 +370,7 @@ mod tests {
         let event = AuditEvent {
             timestamp: "2026-12-07T01:02:03Z",
             actor_hash: &actor,
-            opaque_entity_id: "ent_0123456789ab",
+            opaque_entity_id: "ent_000000000000000a",
             action: "health_check",
             opaque_record_ids: &ids,
             outcome: "review",
@@ -412,11 +415,14 @@ mod tests {
                 "should reject {bad}"
             );
         }
-        assert!(validate_prefixed_opaque("acc_deadbeef1234", "ent_", "entity").is_err());
+        let numeric_hash = format!("{}{}{}", "ent_", "00000000", "12345678");
+        assert!(validate_opaque_token(&numeric_hash, "id").is_ok());
+        assert!(validate_prefixed_opaque(&numeric_hash, "ent_", "entity").is_ok());
+        assert!(validate_prefixed_opaque("acc_000000000000000a", "ent_", "entity").is_err());
         let bad_actor = AuditEvent {
             timestamp: "2026-12-07T01:02:03Z",
             actor_hash: "alice",
-            opaque_entity_id: "ent_0123456789ab",
+            opaque_entity_id: "ent_000000000000000a",
             action: "check",
             opaque_record_ids: &[],
             outcome: "ok",
@@ -433,6 +439,10 @@ mod tests {
         assert!(validate_source_ref("bad").is_err());
         assert!(validate_source_ref("tb:").is_err());
         assert!(reject_text_pii("Accrue prepaid insurance per schedule 2026-10", "r").is_ok());
+        assert!(reject_text_pii("Reclassify GST and BAS under AASB 16 for FY26", "r").is_ok());
+        assert!(reject_text_pii("Contact Alice re invoice", "r").is_err());
+        assert!(reject_text_pii("contact alice re invoice", "r").is_err());
+        assert!(reject_text_pii("Alice Smith", "r").is_err());
         assert!(reject_text_pii("Reclassify Alice Smith invoice", "r").is_err());
         assert!(reject_text_pii("Alice's expense claim", "r").is_err());
         assert!(reject_text_pii("ctrl\x07char", "r").is_err());

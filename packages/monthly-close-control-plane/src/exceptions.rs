@@ -796,8 +796,8 @@ mod tests {
 
     fn sample_new_task() -> NewTask<'static> {
         NewTask {
-            task_id: "ex_0123456789ab",
-            opaque_ref: "acc_deadbeef1234",
+            task_id: "ex_000000000000000a",
+            opaque_ref: "acc_000000000000000a",
             assignee_principal: "prep_a1",
             reviewer_principal: Some("rev_b1"),
             source_ref: "tb:2026-10:400",
@@ -835,10 +835,12 @@ mod tests {
         let (_, kr) = make_keyring(&dir);
         let p = dir.join("exceptions.json");
         assert_eq!(
-            init_ledger(&p, "ent_0123456789ab").unwrap().ledger_version,
+            init_ledger(&p, "ent_000000000000000a")
+                .unwrap()
+                .ledger_version,
             1
         );
-        assert!(init_ledger(&p, "ent_0123456789ab").is_err());
+        assert!(init_ledger(&p, "ent_000000000000000a").is_err());
         let t = sample_new_task();
         let bads = [
             NewTask {
@@ -880,7 +882,7 @@ mod tests {
         let dir = TempDir::new();
         let (_, kr) = make_keyring(&dir);
         let p = dir.join("exceptions.json");
-        init_ledger(&p, "ent_0123456789ab").unwrap();
+        init_ledger(&p, "ent_000000000000000a").unwrap();
         let t = sample_new_task();
         let l2 = create_task(&p, &kr, "prep_a1:secret-a1", 1, &t).unwrap();
         assert_eq!(
@@ -896,7 +898,7 @@ mod tests {
                 &kr,
                 "prep_a1:secret-a1",
                 2,
-                "ex_0123456789ab",
+                "ex_000000000000000a",
                 TaskState::InReview
             )
             .is_err()
@@ -908,10 +910,19 @@ mod tests {
         let dir = TempDir::new();
         let (_, kr) = make_keyring(&dir);
         let p = dir.join("exceptions.json");
-        init_ledger(&p, "ent_0123456789ab").unwrap();
+        init_ledger(&p, "ent_000000000000000a").unwrap();
         create_task(&p, &kr, "prep_a1:secret-a1", 1, &sample_new_task()).unwrap();
-        let tr = |tok, v, st| transition_task(&p, &kr, tok, v, "ex_0123456789ab", st);
-        let ap = |tok, v| approve_task(&p, &kr, tok, v, "ex_0123456789ab", "2026-12-07T02:00:00Z");
+        let tr = |tok, v, st| transition_task(&p, &kr, tok, v, "ex_000000000000000a", st);
+        let ap = |tok, v| {
+            approve_task(
+                &p,
+                &kr,
+                tok,
+                v,
+                "ex_000000000000000a",
+                "2026-12-07T02:00:00Z",
+            )
+        };
         assert!(tr("rev_c1:secret-c1", 2, TaskState::InProgress).is_err());
         assert!(tr("prep_a1:secret-a1", 2, TaskState::Done).is_err());
         assert!(ap("rev_b1:secret-b1", 2).is_err());
@@ -928,14 +939,14 @@ mod tests {
         let dir = TempDir::new();
         let (_, kr) = make_keyring(&dir);
         let p = dir.join("exceptions.json");
-        init_ledger(&p, "ent_0123456789ab").unwrap();
+        init_ledger(&p, "ent_000000000000000a").unwrap();
         create_task(&p, &kr, "prep_a1:secret-a1", 1, &sample_new_task()).unwrap();
         let l3 = transition_task(
             &p,
             &kr,
             "prep_a1:secret-a1",
             2,
-            "ex_0123456789ab",
+            "ex_000000000000000a",
             TaskState::InReview,
         )
         .unwrap();
@@ -944,13 +955,13 @@ mod tests {
             &kr,
             "rev_b1:secret-b1",
             l3.ledger_version,
-            "ex_0123456789ab",
+            "ex_000000000000000a",
             "2026-12-07T02:00:00Z",
         )
         .unwrap();
         assert!(verify_signoff(&l4, &kr).is_empty());
         let mut tampered = l4.clone();
-        tampered.tasks[0].opaque_ref = "acc_cafebabe9999".into();
+        tampered.tasks[0].opaque_ref = "acc_000000000000000b".into();
         assert!(
             verify_signoff(&tampered, &kr)
                 .iter()
@@ -960,18 +971,20 @@ mod tests {
             |v, id| transition_task(&p, &kr, "prep_a1:secret-a1", v, id, TaskState::InProgress);
         let ap = |v, id| approve_task(&p, &kr, "rev_b1:secret-b1", v, id, "2026-12-07T02:00:00Z");
         assert!(
-            tr(l4.ledger_version, "ex_0123456789ab").is_err() && tr(1, "ex_0123456789ab").is_err()
+            tr(l4.ledger_version, "ex_000000000000000a").is_err()
+                && tr(1, "ex_000000000000000a").is_err()
         );
         assert!(
-            ap(1, "ex_0123456789ab").is_err() && tr(l4.ledger_version, "ex_0123456789ff").is_err()
+            ap(1, "ex_000000000000000a").is_err()
+                && tr(l4.ledger_version, "ex_00000000000000ff").is_err()
         );
-        assert!(ap(l4.ledger_version, "ex_0123456789ff").is_err());
+        assert!(ap(l4.ledger_version, "ex_00000000000000ff").is_err());
     }
 
     fn sample_done_task() -> ExceptionTask {
         ExceptionTask {
-            task_id: "ex_0123456789ab".into(),
-            opaque_ref: "acc_deadbeef1234".into(),
+            task_id: "ex_000000000000000a".into(),
+            opaque_ref: "acc_000000000000000a".into(),
             state: TaskState::Done,
             preparer_principal: "prep_a1".into(),
             assignee_principal: "prep_a1".into(),
@@ -1000,7 +1013,7 @@ mod tests {
             ..t.clone()
         };
         let t3 = ExceptionTask {
-            task_id: "ex_0123456789ac".into(),
+            task_id: "ex_000000000000000b".into(),
             state: TaskState::Skipped,
             reviewer_principal: None,
             approved_by_principal: None,
@@ -1012,7 +1025,7 @@ mod tests {
         let ledger = ExceptionLedger {
             schema_version: 99,
             ledger_version: 0,
-            entity_id: "ent_0123456789ab".into(),
+            entity_id: "ent_000000000000000a".into(),
             tasks: vec![t, t2, t3],
         };
         let codes: Vec<&str> = verify_signoff(&ledger, &kr)
@@ -1064,7 +1077,7 @@ mod tests {
         let empty = ExceptionLedger {
             schema_version: 1,
             ledger_version: 1,
-            entity_id: "ent_0123456789ab".into(),
+            entity_id: "ent_000000000000000a".into(),
             tasks: Vec::new(),
         };
         assert!(empty.save_atomic(&dir.join("missing/ledger.json")).is_err());
@@ -1072,7 +1085,7 @@ mod tests {
         assert!(LedgerLock::acquire(&dir.join("missing/ledger.json")).is_err());
         let (_, kr) = make_keyring(&dir);
         let lp = dir.join("no_rev.json");
-        init_ledger(&lp, "ent_0123456789ab").unwrap();
+        init_ledger(&lp, "ent_000000000000000a").unwrap();
         let nt = NewTask {
             reviewer_principal: None,
             ..sample_new_task()

@@ -389,17 +389,16 @@ const HEX_PREFIXES: &[&str] = &[
     "tsk", "org", "ref", "run",
 ];
 
-/// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<12..64 hex>` with >= 1 hex letter).
+/// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<16..64 hex>`).
 pub fn is_opaque_id(value: &str) -> bool {
     let Some((prefix, hex)) = value.split_once('_') else {
         return false;
     };
     HEX_PREFIXES.contains(&prefix)
-        && (12..=64).contains(&hex.len())
+        && (16..=64).contains(&hex.len())
         && hex
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && hex.bytes().any(|b| (b'a'..=b'f').contains(&b))
 }
 
 fn is_audit_label(value: &str) -> bool {
@@ -478,10 +477,10 @@ mod tests {
         let key = b"test-hmac-key-material-32-bytes!";
         let mac = hmac_sha256(
             key,
-            b"arp:exception-approval:v1\x001\x00ent_0123456789ab\x00ex_0123456789ab\x00acc_deadbeef1234\x00prep_a\x00prep_a\x00rev_b\x00rev_b\x00done\x002\x002026-12-07T01:02:03Z",
+            b"arp:exception-approval:v1\x001\x00ent_000000000000000a\x00ex_000000000000000a\x00acc_000000000000000a\x00prep_a\x00prep_a\x00rev_b\x00rev_b\x00done\x002\x002026-12-07T01:02:03Z",
         );
         let clean = dir.join("clean.json");
-        fs::write(&clean, format!(r#"{{"schema_version":1,"ledger_version":3,"entity_id":"ent_0123456789ab","tasks":[{{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"{mac}","version":2}},{{"task_id":"ex_0123456789ac","opaque_ref":"acc_deadbeef1234","state":"skipped","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"N/A","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#)).unwrap();
+        fs::write(&clean, format!(r#"{{"schema_version":1,"ledger_version":3,"entity_id":"ent_000000000000000a","tasks":[{{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"{mac}","version":2}},{{"task_id":"ex_000000000000000b","opaque_ref":"acc_000000000000000a","state":"skipped","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"N/A","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#)).unwrap();
         assert!(
             validate_exception_ledger(&clean, Some(&kr))
                 .unwrap()
@@ -492,13 +491,13 @@ mod tests {
             "KEYRING_REQUIRED"
         );
         let null_mac = dir.join("null_mac.json");
-        fs::write(&null_mac, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_0123456789ab","tasks":[{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":"rev_b","approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
+        fs::write(&null_mac, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_000000000000000a","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":"rev_b","approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
         assert_eq!(
             validate_exception_ledger(&null_mac, Some(&kr)).unwrap()[0].code,
             "INVALID_APPROVAL_MAC"
         );
         let bad = dir.join("bad.json");
-        fs::write(&bad, r#"{"schema_version":2,"ledger_version":0,"entity_id":"alice","tasks":[{"task_id":"ex_0123456789ab","opaque_ref":"acc_123456789012","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"prep_a","requires_review":true,"approved_by_principal":"rev_c","approved_at":"2026-12-07T01:02:03Z","approval_mac":"bad","version":5},{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"bogus","preparer_principal":"","assignee_principal":"ghost","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
+        fs::write(&bad, r#"{"schema_version":2,"ledger_version":0,"entity_id":"alice","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_123456789012","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"prep_a","requires_review":true,"approved_by_principal":"rev_c","approved_at":"2026-12-07T01:02:03Z","approval_mac":"bad","version":5},{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"bogus","preparer_principal":"","assignee_principal":"ghost","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
         let codes: Vec<String> = validate_exception_ledger(&bad, Some(&kr))
             .unwrap()
             .into_iter()
@@ -543,7 +542,9 @@ mod tests {
         ] {
             assert!(!is_opaque_id(bad), "should reject {bad}");
         }
-        let ent = "ent_00000000000a";
+        let numeric_hash = format!("{}{}{}", "ent_", "00000000", "12345678");
+        assert!(is_opaque_id(&numeric_hash));
+        let ent = "ent_000000000000000a";
         let log = dir.join("audit.jsonl");
         append_audit_log(&log, key, ent, "rev_b", "BLOCKED").unwrap();
         assert!(
@@ -564,7 +565,7 @@ mod tests {
         fs::write(&short_kr, r#"{"hmac_key":"short","principals":{}}"#).unwrap();
         assert!(VerifierKeyring::load(&short_kr).is_err());
         let bad_bool = dir.join("bad_bool.json");
-        fs::write(&bad_bool, r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_demo01","tasks":[{"task_id":"t1","opaque_ref":"acc_deadbeef1234","state":"to_do","preparer_principal":"a","assignee_principal":"a","reviewer_principal":null,"source_ref":"s","proposed_treatment":"","rationale":"r","decision_owner":"a","requires_review":"yes","approved_by_principal":null,"version":1}]}"#).unwrap();
+        fs::write(&bad_bool, r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_demo01","tasks":[{"task_id":"t1","opaque_ref":"acc_000000000000000a","state":"to_do","preparer_principal":"a","assignee_principal":"a","reviewer_principal":null,"source_ref":"s","proposed_treatment":"","rationale":"r","decision_owner":"a","requires_review":"yes","approved_by_principal":null,"version":1}]}"#).unwrap();
         assert!(validate_exception_ledger(&bad_bool, None).is_err());
     }
 }

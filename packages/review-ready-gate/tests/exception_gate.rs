@@ -53,7 +53,7 @@ fn gate_blocks_unsigned_or_tampered_ledger_and_writes_audit() {
     let tmp = TempDir::new();
     let kr = write_keyring(&tmp);
     let unsigned = tmp.0.join("unsigned.json");
-    fs::write(&unsigned, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_0123456789ab","tasks":[{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"in_review","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
+    fs::write(&unsigned, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_000000000000000a","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"in_review","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
     let audit = tmp.0.join("audit.jsonl");
     let blocked = run_gate(
         tmp.0.join("out_blocked"),
@@ -81,7 +81,7 @@ fn gate_blocks_unsigned_or_tampered_ledger_and_writes_audit() {
     let key = tmp.0.join("audit.key");
     fs::write(&key, "test-hmac-key-material-32-bytes!").unwrap();
     let signed = tmp.0.join("signed.json");
-    fs::write(&signed, r#"{"schema_version":1,"ledger_version":3,"entity_id":"ent_0123456789ab","tasks":[{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"467e102e9f2f9231f0f698f888685c3726c89d9b7f7e9c7a4e677a9bb5835f8c","version":2}]}"#).unwrap();
+    fs::write(&signed, r#"{"schema_version":1,"ledger_version":3,"entity_id":"ent_000000000000000a","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"467e102e9f2f9231f0f698f888685c3726c89d9b7f7e9c7a4e677a9bb5835f8c","version":2}]}"#).unwrap();
     let bad_mac = run_gate(
         tmp.0.join("out_bad_mac"),
         &[
@@ -127,7 +127,7 @@ fn gate_reports_errors_and_passes_clean_ledger() {
     let clean = tmp.0.join("clean.json");
     fs::write(
         &clean,
-        r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_0123456789ab","tasks":[]}"#,
+        r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_000000000000000a","tasks":[]}"#,
     )
     .unwrap();
     let ok = run_gate(

@@ -56,7 +56,7 @@ fn cli_health_check_and_help() {
     let key = write_audit_key(&dir);
     let (c, a, k) = (contacts.display(), audit.display(), key.display());
     let out = run_line(&format!(
-        "health-check --contacts {c} --as-of 2026-10-31 --stale-days 30 --hash-key-file {k} --audit-log {a} --audit-key-file {k} --timestamp 2026-12-07T01:02:03Z --entity-id ent_0123456789ab --actor-id prep_a1"
+        "health-check --contacts {c} --as-of 2026-10-31 --stale-days 30 --hash-key-file {k} --audit-log {a} --audit-key-file {k} --timestamp 2026-12-07T01:02:03Z --entity-id ent_000000000000000a --actor-id prep_a1"
     ));
     assert_eq!(out.status.code(), Some(2));
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -95,7 +95,7 @@ fn cli_exceptions_lifecycle_and_tamper_detection() {
     fs::write(&tr, "rev_b1:s-b1\n").unwrap();
     let (l, a) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
     let (k, ad, p1, p2) = (kr.display(), a.display(), tp.display(), tr.display());
-    must_exc(&l, "--action init --entity-id ent_0123456789ab", 0);
+    must_exc(&l, "--action init --entity-id ent_000000000000000a", 0);
     must_exc(
         &l,
         &format!("--action create --keyring {k} --actor-token prep_a1:s-a1"),
@@ -104,7 +104,7 @@ fn cli_exceptions_lifecycle_and_tamper_detection() {
     must_exc(
         &l,
         &format!(
-            "--action create --keyring {k} --actor-token-file {p1} --expected-version 1 --task-id ex_0123456789ab --opaque-ref acc_deadbeef1234 --assignee prep_a1 --reviewer rev_b1 --source-ref tb:400 --treatment Accrue --rationale Cut-off --decision-owner rev_b1 --requires-review"
+            "--action create --keyring {k} --actor-token-file {p1} --expected-version 1 --task-id ex_000000000000000a --opaque-ref acc_000000000000000a --assignee prep_a1 --reviewer rev_b1 --source-ref tb:400 --treatment Accrue --rationale Cut-off --decision-owner rev_b1 --requires-review"
         ),
         0,
     );
@@ -112,14 +112,14 @@ fn cli_exceptions_lifecycle_and_tamper_detection() {
     must_exc(
         &l,
         &format!(
-            "--action transition --keyring {k} --actor-token-file {p1} --expected-version 2 --task-id ex_0123456789ab --state in_review"
+            "--action transition --keyring {k} --actor-token-file {p1} --expected-version 2 --task-id ex_000000000000000a --state in_review"
         ),
         0,
     );
     must_exc(
         &l,
         &format!(
-            "--action approve --keyring {k} --actor-token-file {p2} --expected-version 3 --task-id ex_0123456789ab --audit-log {ad}"
+            "--action approve --keyring {k} --actor-token-file {p2} --expected-version 3 --task-id ex_000000000000000a --audit-log {ad}"
         ),
         0,
     );
@@ -130,7 +130,7 @@ fn cli_exceptions_lifecycle_and_tamper_detection() {
     );
     let raw = fs::read_to_string(&l)
         .unwrap()
-        .replace("acc_deadbeef1234", "acc_cafebabe9999");
+        .replace("acc_000000000000000a", "acc_000000000000000b");
     fs::write(&l, raw).unwrap();
     must_exc(&l, &format!("--action verify --keyring {k}"), 2);
 }
@@ -151,7 +151,7 @@ fn cli_exceptions_errors_and_refusal_audit() {
     );
     assert_eq!(
         code(&format!(
-            "exceptions --ledger {l} --action init --entity-id ent_0123456789ab"
+            "exceptions --ledger {l} --action init --entity-id ent_000000000000000a"
         )),
         Some(0)
     );
@@ -189,7 +189,7 @@ fn cli_schedule_tieout_and_audit_key_env() {
     for (sch, expected) in [(&sch_ok, 0), (&sch_bad, 2)] {
         let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
             .env("ARP_TEST_AUDIT_KEY", "test-audit-hmac-key-env-32-bytes")
-            .args(format!("schedule-tieout --schedule {} --trial-balance {} --hash-key-env ARP_TEST_AUDIT_KEY --audit-log {} --audit-key-env ARP_TEST_AUDIT_KEY --entity-id ent_0123456789ab --actor-id prep_a1", sch.display(), tb.display(), audit.display()).split_whitespace())
+            .args(format!("schedule-tieout --schedule {} --trial-balance {} --hash-key-env ARP_TEST_AUDIT_KEY --audit-log {} --audit-key-env ARP_TEST_AUDIT_KEY --entity-id ent_000000000000000a --actor-id prep_a1", sch.display(), tb.display(), audit.display()).split_whitespace())
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(expected));
@@ -219,7 +219,7 @@ fn cli_bank_prep() {
     ] {
         assert_eq!(
             code(&format!(
-                "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement {close_s} --opening-ledger 500.00 --closing-ledger 600.00 --audit-log {a} --audit-key-file {k} --entity-id ent_0123456789ab --actor-id prep_a1",
+                "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement {close_s} --opening-ledger 500.00 --closing-ledger 600.00 --audit-log {a} --audit-key-file {k} --entity-id ent_000000000000000a --actor-id prep_a1",
                 s.display()
             )),
             Some(expected)
@@ -245,21 +245,21 @@ fn cli_audit_key_validation_errors() {
     let (c, a, sk) = (contacts.display(), audit.display(), short_key.display());
     for args in [
         format!(
-            "health-check --contacts {c} --audit-log {a} --entity-id ent_0123456789ab --actor-id prep_a1"
+            "health-check --contacts {c} --audit-log {a} --entity-id ent_000000000000000a --actor-id prep_a1"
         ),
         format!(
-            "health-check --contacts {c} --audit-log {a} --audit-key-file {} --entity-id ent_0123456789ab --actor-id prep_a1",
+            "health-check --contacts {c} --audit-log {a} --audit-key-file {} --entity-id ent_000000000000000a --actor-id prep_a1",
             dir.join("no.key").display()
         ),
         format!(
-            "health-check --contacts {c} --audit-log {a} --audit-key-file {sk} --entity-id ent_0123456789ab --actor-id prep_a1"
+            "health-check --contacts {c} --audit-log {a} --audit-key-file {sk} --entity-id ent_000000000000000a --actor-id prep_a1"
         ),
     ] {
         assert_eq!(code(&args), Some(1));
     }
     let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
         .env("ARP_SHORT_KEY", "short")
-        .args(format!("health-check --contacts {c} --audit-log {a} --audit-key-env ARP_SHORT_KEY --entity-id ent_0123456789ab --actor-id prep_a1").split_whitespace())
+        .args(format!("health-check --contacts {c} --audit-log {a} --audit-key-env ARP_SHORT_KEY --entity-id ent_000000000000000a --actor-id prep_a1").split_whitespace())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -272,11 +272,11 @@ fn cli_mutate_version_mismatch_errors() {
     let tp = dir.join("p.tok");
     fs::write(&tp, "prep_a1:s-a1\n").unwrap();
     let l = dir.join("e.json");
-    must_exc(&l, "--action init --entity-id ent_0123456789ab", 0);
+    must_exc(&l, "--action init --entity-id ent_000000000000000a", 0);
     must_exc(
         &l,
         &format!(
-            "--action create --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_0123456789ab --opaque-ref acc_deadbeef1234 --assignee prep_a1 --source-ref tb:1 --decision-owner rev_b1",
+            "--action create --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_000000000000000a --opaque-ref acc_000000000000000a --assignee prep_a1 --source-ref tb:1 --decision-owner rev_b1",
             kr.display(),
             tp.display()
         ),
@@ -285,7 +285,7 @@ fn cli_mutate_version_mismatch_errors() {
     must_exc(
         &l,
         &format!(
-            "--action transition --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_0123456789ab --state in_review",
+            "--action transition --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_000000000000000a --state in_review",
             kr.display(),
             tp.display()
         ),
