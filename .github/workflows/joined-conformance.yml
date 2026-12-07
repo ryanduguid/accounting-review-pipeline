@@ -49,6 +49,8 @@ jobs:
           printf '%s %s\n' "$POLICY_SHA256" "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" release-policy
           RELEASE_POLICY="$RUNNER_TEMP/release-policy" python -m unittest tests.test_ci_gates -v
+      - name: Verify repository boundaries
+        run: python -m unittest tests.test_boundaries -v
       - name: Select affected checks
         id: select
         env:
@@ -75,6 +77,7 @@ jobs:
             pyproject.toml
             uv.lock
             justfile
+            tests/test_boundaries.py
             tools/xtask/**
           # The runner image's stable Rust; tools/xtask pins its toolchain only for its own checks.
           RUSTUP_TOOLCHAIN: stable
