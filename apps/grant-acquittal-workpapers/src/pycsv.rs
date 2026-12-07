@@ -18,18 +18,14 @@ enum State {
 #[derive(Debug, PartialEq, Eq)]
 pub struct CsvError(pub String);
 
-fn lines(text: &str) -> Vec<&str> {
-    text.split_inclusive('\n').collect()
-}
-
 pub struct Reader<'a> {
-    lines: std::vec::IntoIter<&'a str>,
+    lines: std::str::SplitInclusive<'a, char>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Reader<'a> {
         Reader {
-            lines: lines(text).into_iter(),
+            lines: text.split_inclusive('\n'),
         }
     }
 }

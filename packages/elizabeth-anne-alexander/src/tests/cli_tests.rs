@@ -227,17 +227,6 @@ fn test_a_finished_run_is_not_failed_by_a_path_the_output_stream_cannot_encode()
     assert_eq!(result.code, 0);
     assert!(workdir.join("build/demo/receipt.json").is_file());
     assert!(result.out.contains("\u{141}"));
-}
-
-#[test]
-fn test_a_run_leaves_the_error_handler_of_every_stream_it_prints_to_alone() {
-    // The Rust entry point takes its streams as arguments and never reconfigures
-    // them; what remains to check is that both outcomes report through them.
-    let dir = TempDir::new();
-    let workdir = dir.path().join("demo-\u{141}ukasz");
-    std::fs::create_dir(&workdir).unwrap();
-    let env = env(&workdir);
-    assert_eq!(evaluate_to(&env, "build/demo").code, 0);
     let blocked = evaluate_to(&env, dir.path().join("elsewhere").to_str().unwrap());
     assert_eq!(blocked.code, 2);
     assert!(blocked.err.contains("blocked"));

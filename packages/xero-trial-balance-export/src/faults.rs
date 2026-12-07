@@ -4,7 +4,7 @@
 
 //! Test-only failure injection at operating-system calls no test can make
 //! fail: socket set-up (socket, reuse_address, nonblocking), random bytes,
-//! the runtime, the home folder, spawning git, try_wait and lock_write.
+//! the home folder, spawning git, try_wait and lock_write.
 //! Compiled into test builds only.
 
 use std::cell::RefCell;

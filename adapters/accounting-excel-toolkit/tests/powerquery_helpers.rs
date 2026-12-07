@@ -40,7 +40,6 @@ fn abn_format_guards_are_consulted_by_the_result_expression() {
         r"(?m)result\s*=\s*",
         r"if not allowedFormatting\s*",
         r"or Text\.Length\(digitsOnly\) <> 11\s*",
-        r#"or Text\.Select\(digitsOnly, \{"0"\.\."9"\}\) <> digitsOnly\s*"#,
         r#"or Text\.StartsWith\(digitsOnly, "0"\) then\s*"#,
         r"false",
     ));

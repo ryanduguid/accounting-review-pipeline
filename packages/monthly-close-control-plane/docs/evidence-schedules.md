@@ -103,10 +103,6 @@ either end and nothing scheduled, and `UNREVERSED_ACCRUAL` and
 scheduled has nothing to roll and is left out, as the prepayments kind leaves
 out a nil unscheduled balance.
 
-```powershell
-cargo run --locked --release --bin close-control -- schedule --kind rollforward --input examples/schedules/rollforward.json
-```
-
 The fabricated schedule rolls September 2026: insurance from $1,000 to $900,
 a support contract's deferred revenue from $2,400 to $2,200 with a $500
 workshop deposit added, and the audit fee accrued while August's cleaning

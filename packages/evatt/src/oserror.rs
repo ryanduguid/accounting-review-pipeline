@@ -1,95 +1,10 @@
 //! Copied from apps/grant-acquittal-workpapers/src/oserror.rs; adapted for evatt CPython 3.14.
 //! How CPython prints a path and an `OSError` raised for it.
 
-use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::Path;
 
+pub use crate::pypath::{decode_os, display, encode_os, text as path_text};
 use crate::pytext;
-
-const SEP: char = if cfg!(windows) { '\\' } else { '/' };
-
-/// `os.path.splitroot(p)` (Python 3.15) for a path already using `SEP`.
-fn splitroot(p: &str) -> (&str, &str, &str) {
-    if !cfg!(windows) {
-        return if !p.starts_with('/') {
-            ("", "", p)
-        } else if !p[1..].starts_with('/') || p[2..].starts_with('/') {
-            ("", "/", &p[1..])
-        } else {
-            ("", "//", &p[2..])
-        };
-    }
-    if let Some(rest) = p.strip_prefix('\\') {
-        if !rest.starts_with('\\') {
-            // Relative path with root, e.g. \Windows
-            return ("", "\\", rest);
-        }
-        // UNC drives, e.g. \\server\share or \\?\UNC\server\share; device drives, e.g. \\.\device
-        let start = if p.get(..8).is_some_and(|head| head.eq_ignore_ascii_case("\\\\?\\UNC\\")) {
-            8
-        } else {
-            2
-        };
-        let Some(index) = p[start..].find('\\').map(|i| i + start) else {
-            return (p, "", "");
-        };
-        let Some(index2) = p[index + 1..].find('\\').map(|i| i + index + 1) else {
-            return (p, "", "");
-        };
-        return (&p[..index2], &p[index2..index2 + 1], &p[index2 + 1..]);
-    }
-    let mut chars = p.char_indices();
-    match (chars.next(), chars.next()) {
-        (Some(_), Some((colon, ':'))) => {
-            let (drive, rest) = p.split_at(colon + 1);
-            match rest.strip_prefix('\\') {
-                // Absolute drive-letter path, e.g. X:\Windows
-                Some(tail) => (drive, "\\", tail),
-                // Relative path with drive, e.g. X:Windows
-                None => (drive, "", rest),
-            }
-        }
-        _ => ("", "", p),
-    }
-}
-
-/// `str(PurePath(path))`: `_parse_path` then `_format_parsed_parts`.
-fn parse_and_format(path: &str) -> String {
-    if path.is_empty() {
-        return ".".into();
-    }
-    let path = if cfg!(windows) {
-        path.replace('/', "\\")
-    } else {
-        path.to_string()
-    };
-    let (drive, mut root, rel) = splitroot(&path);
-    if root.is_empty() && drive.starts_with(SEP) && !drive.ends_with(SEP) {
-        let parts: Vec<&str> = drive.split(SEP).collect();
-        // e.g. //server/share, or //?/unc/server/share
-        if (parts.len() == 4 && !matches!(parts[2], "" | "?" | "." | "?.")) || parts.len() == 6 {
-            root = if cfg!(windows) { "\\" } else { "/" };
-        }
-    }
-    let mut tail: Vec<&str> = rel.split(SEP).filter(|part| !part.is_empty() && *part != ".").collect();
-    let sep = SEP.to_string();
-    let text = if !drive.is_empty() || !root.is_empty() {
-        format!("{drive}{root}{}", tail.join(&sep))
-    } else {
-        // A first part that reads as a drive keeps a leading "." so it stays relative.
-        if cfg!(windows) && tail.first().is_some_and(|first| !splitroot(first).0.is_empty()) {
-            tail.insert(0, ".");
-        }
-        tail.join(&sep)
-    };
-    if text.is_empty() { ".".into() } else { text }
-}
-
-/// `str(Path(raw))`: separators collapsed and `.` parts dropped, `..` kept.
-pub fn display(raw: &str) -> String {
-    parse_and_format(raw)
-}
 
 /// `str(Path(raw) / name)` for a plain file name: `os.path.join(raw, name)`, then parsed.
 pub fn join(raw: &str, name: &str) -> String {
@@ -99,10 +14,10 @@ pub fn join(raw: &str, name: &str) -> String {
         } else {
             format!("{raw}/{name}")
         };
-        return parse_and_format(&joined);
+        return display(&joined);
     }
     let raw = raw.replace('/', "\\");
-    let (drive, root, path) = splitroot(&raw);
+    let (drive, root, path) = crate::pypath::splitroot(&raw);
     let mut path = path.to_string();
     if !path.is_empty() && !path.ends_with('\\') {
         path.push('\\');
@@ -114,68 +29,7 @@ pub fn join(raw: &str, name: &str) -> String {
     } else {
         format!("{drive}{root}{path}")
     };
-    parse_and_format(&joined)
-}
-
-/// `os.fsdecode` of an OS string as Python holds it: undecodable bytes (Unix)
-/// or unpaired UTF-16 surrogates (Windows) become lone surrogates, which a
-/// Rust string carries as `pytext::push_code_point` escapes.
-pub fn decode_os(text: &OsStr) -> String {
-    let mut out = String::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        for chunk in text.as_bytes().utf8_chunks() {
-            chunk
-                .valid()
-                .chars()
-                .for_each(|ch| pytext::push_code_point(&mut out, ch as u32));
-            // surrogateescape: each undecodable byte becomes U+DC00 + byte.
-            chunk
-                .invalid()
-                .iter()
-                .for_each(|&byte| pytext::push_code_point(&mut out, 0xDC00 + byte as u32));
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        for unit in char::decode_utf16(text.encode_wide()) {
-            let cp = unit.map_or_else(|error| error.unpaired_surrogate() as u32, |ch| ch as u32);
-            pytext::push_code_point(&mut out, cp);
-        }
-    }
-    out
-}
-
-/// `os.fsencode`: the OS string a Python str names, reversing `decode_os`.
-pub fn encode_os(text: &str) -> OsString {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        let mut bytes = Vec::with_capacity(text.len());
-        for cp in pytext::code_points(text) {
-            match (cp, char::from_u32(cp)) {
-                (0xDC80..=0xDCFF, _) => bytes.push((cp - 0xDC00) as u8),
-                (_, Some(ch)) => bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
-                // Python's fsencode refuses any other surrogate; callers check first.
-                (_, None) => bytes.extend_from_slice("\u{FFFD}".as_bytes()),
-            }
-        }
-        OsString::from_vec(bytes)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStringExt;
-        let mut units = Vec::with_capacity(text.len());
-        for cp in pytext::code_points(text) {
-            match char::from_u32(cp) {
-                Some(ch) => units.extend_from_slice(ch.encode_utf16(&mut [0; 2])),
-                None => units.push(cp as u16),
-            }
-        }
-        OsString::from_wide(&units)
-    }
+    display(&joined)
 }
 
 fn quoted(path: &str) -> String {
@@ -232,10 +86,6 @@ pub fn os_error(error: &io::Error, path: &str, other: Option<&str>) -> String {
     }
 }
 
-pub fn path_text(path: &Path) -> String {
-    decode_os(path.as_os_str())
-}
-
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
@@ -261,7 +111,9 @@ mod tests {
 
     #[test]
     fn undecodable_arguments_round_trip_like_surrogateescape() {
+        use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
+        use std::path::Path;
         let raw = OsStr::from_bytes(b"in\xff");
         let text = decode_os(raw);
         assert_eq!(pytext::repr_os(&text), "'in\\udcff'");
@@ -317,7 +169,9 @@ mod windows_tests {
 
     #[test]
     fn unpaired_surrogates_round_trip() {
+        use std::ffi::OsString;
         use std::os::windows::ffi::OsStringExt;
+        use std::path::Path;
         let raw = OsString::from_wide(&[0x69, 0x6E, 0xD800]);
         let text = decode_os(&raw);
         assert_eq!(pytext::repr_os(&text), r"'in\ud800'");

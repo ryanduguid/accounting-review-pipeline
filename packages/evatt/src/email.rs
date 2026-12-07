@@ -73,10 +73,8 @@ pub fn spans(text: &str) -> Vec<Span> {
         if chars[pos].1 != '@' {
             continue;
         }
-        let at = pos;
         pos += 1;
         if let Some(start) = start
-            && start < at
             && let Some(end) = domain_end(&chars, pos)
         {
             let (start, end_byte) = (chars[start].0, chars[end].0);

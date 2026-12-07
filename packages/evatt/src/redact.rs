@@ -389,10 +389,6 @@ fn digit_runs(text: &str) -> Vec<(usize, usize)> {
     runs
 }
 
-fn passes_identifier_check(digits: &str) -> Result<bool> {
-    Ok(checked_kind(digits)?.is_some())
-}
-
 /// The first identifier kind whose check `digits` passes.
 pub fn checked_kind(digits: &str) -> Result<Option<&'static str>> {
     for kind in ["abn", "medicare", "tfn", "acn"] {
@@ -517,8 +513,7 @@ fn chain_identifiers(
             if wanted && (whole_runs || !crossed.contains(&Gap::Wrap)) {
                 let joined: String = window.iter().map(|digit| digit.0).collect();
                 let span = (runs[head].0, runs[tail].1);
-                if passes_identifier_check(&joined)?
-                    && (!crossed.contains(&Gap::Money) || near_label(text, span, false))
+                if checked_kind(&joined)?.is_some() && (!crossed.contains(&Gap::Money) || near_label(text, span, false))
                 {
                     found.push(span);
                 }
@@ -628,7 +623,7 @@ pub fn numbers_counted(text: &str) -> Result<(Vec<Span>, ScanStats)> {
         if count < 8 && !((6..=7).contains(&count) && account_labelled(text, start, &mut stats)) {
             continue;
         }
-        if patterns::full("_AMOUNT", value)? && !passes_identifier_check(&digits)? {
+        if patterns::full("_AMOUNT", value)? && checked_kind(&digits)?.is_none() {
             continue;
         }
         found.push((start, end));
@@ -666,7 +661,11 @@ struct EntityMatch {
     close: String,
 }
 
-fn entity_matches(text: &str, entries: &[Entity]) -> Result<Vec<EntityMatch>> {
+fn entity_matches(
+    text: &str,
+    entries: &[Entity],
+    matchers: Option<&[Option<fancy_regex::Regex>]>,
+) -> Result<Vec<EntityMatch>> {
     let mut found = Vec::new();
     for (priority, entity) in entries.iter().enumerate() {
         let value = entity.value.os_text();
@@ -681,7 +680,15 @@ fn entity_matches(text: &str, entries: &[Entity]) -> Result<Vec<EntityMatch>> {
         if patterns::value_parts(&value)?.is_empty() {
             continue;
         }
-        for m in entities::matcher(entity)?.captures_iter(text) {
+        let compiled;
+        let matcher = match matchers.and_then(|all| all.get(priority)).and_then(Option::as_ref) {
+            Some(existing) => existing,
+            None => {
+                compiled = entities::matcher(entity)?;
+                &compiled
+            }
+        };
+        for m in matcher.captures_iter(text) {
             let m = m.map_err(patterns::runtime)?;
             let whole = m.get(0).unwrap();
             found.push(EntityMatch {
@@ -703,7 +710,11 @@ fn partial_number(numbers: &[(usize, usize)], start: usize, end: usize) -> bool 
     first < next && (start > numbers[first].0 || end < numbers[next - 1].1)
 }
 
-fn replace_entities(text: &str, entries: &[Entity]) -> Result<(Traced, Counts)> {
+fn replace_entities(
+    text: &str,
+    entries: &[Entity],
+    matchers: Option<&[Option<fancy_regex::Regex>]>,
+) -> Result<(Traced, Counts)> {
     let protected: Vec<_> = patterns::matches("CARRIED_PLACEHOLDER", text)?
         .iter()
         .map(|m| {
@@ -722,7 +733,7 @@ fn replace_entities(text: &str, entries: &[Entity]) -> Result<(Traced, Counts)> 
     let mut cursor = 0;
     let mut previous_close = String::new();
     let mut accepted = false;
-    for m in entity_matches(text, entries)? {
+    for m in entity_matches(text, entries, matchers)? {
         if m.start < cursor
             || patterns::intersects(&protected, m.start, m.end)
             || patterns::intersects(&ambiguous, m.start, m.end)
@@ -771,7 +782,7 @@ fn number_unknowns(numeric: &Mask, ambiguous: &Mask, lines: &Lines) -> Result<Ve
         let (start, end) = (numeric.original[s.start], numeric.original[s.end]);
         // An ambiguous group can sit inside a valid number, or a window of one.
         let digits: String = s.value.chars().filter(|c| pytext::is_decimal(*c as u32)).collect();
-        let holds_identifier = patterns::intersects(&windows, s.start, s.end) || passes_identifier_check(&digits)?;
+        let holds_identifier = patterns::intersects(&windows, s.start, s.end) || checked_kind(&digits)?.is_some();
         if patterns::intersects(&protected, start, end) && !holds_identifier {
             continue;
         }
@@ -932,9 +943,17 @@ impl Redaction {
 }
 
 pub fn redact(text: &str, entries: &[Entity]) -> Result<Redaction> {
+    redact_with_matchers(text, entries, None)
+}
+
+pub(crate) fn redact_with_matchers(
+    text: &str,
+    entries: &[Entity],
+    matchers: Option<&[Option<fancy_regex::Regex>]>,
+) -> Result<Redaction> {
     let text = pytext::nfc(&text.replace("\r\n", "\n"));
     let (first, mut counts) = structured(&text)?;
-    let (second, entities) = replace_entities(&first.text, entries)?;
+    let (second, entities) = replace_entities(&first.text, entries, matchers)?;
     let origin: Vec<_> = second
         .origin
         .iter()

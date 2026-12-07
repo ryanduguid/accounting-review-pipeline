@@ -952,6 +952,17 @@ fn assert_review_example_json(output: &Path, result: &Json) {
     assert_eq!(pyjson::dumps_indent2(&written), pyjson::dumps_indent2(result));
 }
 
+fn assert_refused_without_output(fixture: &Fixture, output: &Path, result: &Json, expected: &str) {
+    assert_eq!(refused(workpaper::write_files(result, output)), expected);
+    assert!(directory_names(output).is_empty());
+    assert_eq!(
+        refused(workpaper::write(result, "missing-parent/published", fixture.root())),
+        expected
+    );
+    assert!(!fixture.root().join("missing-parent").exists());
+    assert!(fixture.temporary_directories().is_empty());
+}
+
 #[test]
 fn malformed_result_leaves_no_partial_workpaper() {
     let fixture = Fixture::new();
@@ -961,21 +972,15 @@ fn malformed_result_leaves_no_partial_workpaper() {
 
     let missing = Json::object([]);
     let mut malformed = fixture.review().unwrap();
-    let Json::Object(fields) = &mut malformed else {
-        panic!("fixture must produce a workpaper object");
-    };
-    fields.iter_mut().find(|(key, _)| key.is("findings")).unwrap().1 = Json::Null;
+    *field_mut(&mut malformed, "findings") = Json::Null;
 
     for (result, name) in [(missing, "budget_lines"), (malformed, "findings")] {
-        let expected = format!("Invalid workpaper: {name} must be a list");
-        assert_eq!(refused(workpaper::write_files(&result, &output)), expected);
-        assert!(directory_names(&output).is_empty());
-        assert_eq!(
-            refused(workpaper::write(&result, "missing-parent/published", fixture.root())),
-            expected
+        assert_refused_without_output(
+            &fixture,
+            &output,
+            &result,
+            &format!("Invalid workpaper: {name} must be a list"),
         );
-        assert!(!fixture.root().join("missing-parent").exists());
-        assert!(fixture.temporary_directories().is_empty());
     }
     assert_eq!(source_byte_snapshot(&fixture), sources);
 }
@@ -984,23 +989,16 @@ fn malformed_result_leaves_no_partial_workpaper() {
 fn non_object_table_row_is_refused_before_publication() {
     let fixture = Fixture::new();
     let mut result = fixture.review().unwrap();
-    let Json::Object(fields) = &mut result else {
-        panic!("fixture must produce a workpaper object");
-    };
-    fields.iter_mut().find(|(key, _)| key.is("findings")).unwrap().1 =
+    *field_mut(&mut result, "findings") =
         Json::Array(vec![Json::object([("reference", Json::str("synthetic"))]), Json::Null]);
     let output = fixture.root().join("files");
     std::fs::create_dir(&output).unwrap();
-    let expected = "Invalid workpaper: findings[1] must be an object";
-
-    assert_eq!(refused(workpaper::write_files(&result, &output)), expected);
-    assert!(directory_names(&output).is_empty());
-    assert_eq!(
-        refused(workpaper::write(&result, "missing-parent/published", fixture.root())),
-        expected
+    assert_refused_without_output(
+        &fixture,
+        &output,
+        &result,
+        "Invalid workpaper: findings[1] must be an object",
     );
-    assert!(!fixture.root().join("missing-parent").exists());
-    assert!(fixture.temporary_directories().is_empty());
 }
 
 #[test]
@@ -1013,20 +1011,13 @@ fn non_unicode_table_cells_are_refused_without_output() {
         (r#"[{"reference":"\ud800"}]"#, "values"),
     ] {
         let mut result = fixture.review().unwrap();
-        let Json::Object(fields) = &mut result else {
-            panic!("fixture must produce a workpaper object");
-        };
-        fields.iter_mut().find(|(key, _)| key.is("findings")).unwrap().1 =
-            pyjson::loads_bytes(json.as_bytes()).unwrap();
-        let expected = format!("Invalid workpaper: findings[0] field {kind} must be valid Unicode");
-
-        assert_eq!(refused(workpaper::write_files(&result, &output)), expected);
-        assert!(directory_names(&output).is_empty());
-        assert_eq!(
-            refused(workpaper::write(&result, "missing-parent/published", fixture.root())),
-            expected
+        *field_mut(&mut result, "findings") = pyjson::loads_bytes(json.as_bytes()).unwrap();
+        assert_refused_without_output(
+            &fixture,
+            &output,
+            &result,
+            &format!("Invalid workpaper: findings[0] field {kind} must be valid Unicode"),
         );
-        assert!(!fixture.root().join("missing-parent").exists());
     }
 }
 
@@ -1071,15 +1062,12 @@ fn incomplete_report_is_refused_before_output() {
         let count = fields.len();
         fields.retain(|(key, _)| !key.is(name));
         assert_eq!(fields.len(), count - 1, "{name}");
-        let expected = format!("Invalid workpaper: report field {name} is missing");
-        assert_eq!(refused(workpaper::write_files(&result, &output)), expected);
-        assert!(directory_names(&output).is_empty());
-        assert_eq!(
-            refused(workpaper::write(&result, "missing-parent/published", fixture.root())),
-            expected
+        assert_refused_without_output(
+            &fixture,
+            &output,
+            &result,
+            &format!("Invalid workpaper: report field {name} is missing"),
         );
-        assert!(!fixture.root().join("missing-parent").exists());
-        assert!(fixture.temporary_directories().is_empty());
     }
 
     workpaper::write_files(&valid, &output).unwrap();
@@ -1097,18 +1085,13 @@ fn invalid_report_text_is_refused_before_output() {
         ("scope", "null", "must be text"),
     ] {
         let mut result = fixture.review().unwrap();
-        let Json::Object(fields) = &mut result else {
-            panic!("fixture must produce a workpaper object");
-        };
-        fields.iter_mut().find(|(key, _)| key.is(field)).unwrap().1 = pyjson::loads_bytes(json.as_bytes()).unwrap();
-        let expected = format!("Invalid workpaper: report field {field} {problem}");
-        assert_eq!(refused(workpaper::write_files(&result, &output)), expected);
-        assert!(directory_names(&output).is_empty());
-        assert_eq!(
-            refused(workpaper::write(&result, "missing-parent/published", fixture.root())),
-            expected
+        *field_mut(&mut result, field) = pyjson::loads_bytes(json.as_bytes()).unwrap();
+        assert_refused_without_output(
+            &fixture,
+            &output,
+            &result,
+            &format!("Invalid workpaper: report field {field} {problem}"),
         );
-        assert!(!fixture.root().join("missing-parent").exists());
     }
 }
 

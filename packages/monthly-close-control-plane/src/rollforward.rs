@@ -140,11 +140,11 @@ fn accruals(
     Ok(workpaper)
 }
 
-fn ledger(data: &Json, list: &str) -> Result<BTreeMap<PyStr, Decimal>> {
+pub(crate) fn ledger(data: &Json, list: &str, label: &str) -> Result<BTreeMap<PyStr, Decimal>> {
     let mut balances = BTreeMap::new();
     for row in rows(data.at(list), "account_id balance", "account_id", list)? {
         let account = row.at("account_id").as_pystr().unwrap().clone();
-        balances.insert(account, money(row.at("balance"), list)?);
+        balances.insert(account, money(row.at("balance"), label)?);
     }
     Ok(balances)
 }
@@ -156,8 +156,8 @@ fn accounts(
     totals: &BTreeMap<PyStr, Roll>,
     findings: &mut Vec<Json>,
 ) -> Result<Vec<Json>> {
-    let opening = ledger(data, "opening_balances")?;
-    let closing = ledger(data, "ledger_balances")?;
+    let opening = ledger(data, "opening_balances", "opening_balances")?;
+    let closing = ledger(data, "ledger_balances", "ledger_balances")?;
     let ledger_accounts: BTreeSet<&PyStr> = opening
         .iter()
         .chain(&closing)
@@ -252,10 +252,6 @@ mod tests {
             pyjson::canonical(data).into_bytes(),
         );
         review_snapshot(&snapshot, "rollforward")
-    }
-
-    fn set(data: &mut Json, field: &str, value: Json) {
-        data.set(field, value);
     }
 
     /// Set `field` of the `index`th row of `list`.
@@ -460,15 +456,15 @@ mod tests {
             "Each of deferred_revenue needs",
         );
         refused(
-            &|d| set(d, "period_start", Json::str("2026-09-02")),
+            &|d| d.set("period_start", Json::str("2026-09-02")),
             "first of a month",
         );
         refused(
-            &|d| set(d, "period_start", Json::str("2026-10-01")),
+            &|d| d.set("period_start", Json::str("2026-10-01")),
             "must not follow the cutoff",
         );
         refused(
-            &|d| set(d, "period_start", Json::str("0001-01-01")),
+            &|d| d.set("period_start", Json::str("0001-01-01")),
             "must follow 0001-01-01",
         );
         refused(
@@ -480,17 +476,17 @@ mod tests {
             "An accrual needs",
         );
         refused(
-            &|d| set(d, "opening_balances", Json::Null),
+            &|d| d.set("opening_balances", Json::Null),
             "opening_balances",
         );
         refused(
             &|d| {
                 for list in ["prepayments", "deferred_revenue", "accruals"] {
-                    set(d, list, Json::Array(Vec::new()));
+                    d.set(list, Json::Array(Vec::new()));
                 }
             },
             "an empty schedule",
         );
-        refused(&|d| set(d, "extra", Json::Null), "expected exactly");
+        refused(&|d| d.set("extra", Json::Null), "expected exactly");
     }
 }

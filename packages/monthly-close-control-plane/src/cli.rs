@@ -44,15 +44,21 @@ const COMMANDS: [&str; 23] = [
     "rules",
     "render",
 ];
+fn usage_block(help: &'static str) -> &'static str {
+    let sep = if help.contains("\r\n\r\n") {
+        "\r\n\r\n"
+    } else {
+        "\n\n"
+    };
+    &help[..help.find(sep).unwrap() + sep.len() / 2]
+}
+
 fn text(command: &str, usage: bool) -> &'static str {
     macro_rules! saved {
-        ($name:literal) => {
-            if usage {
-                include_str!(concat!("help/", $name, "-usage.txt"))
-            } else {
-                include_str!(concat!("help/", $name, "-help.txt"))
-            }
-        };
+        ($name:literal) => {{
+            let help = include_str!(concat!("help/", $name, "-help.txt"));
+            if usage { usage_block(help) } else { help }
+        }};
     }
     match command {
         "review" | "workbench" => saved!("review"),
@@ -97,6 +103,18 @@ fn usage_error(command: &str, message: &str) -> i32 {
     );
     1
 }
+fn both(flags: &'static [&'static str]) -> (&'static [&'static str], &'static [&'static str]) {
+    (flags, flags)
+}
+
+fn status_exit(value: &Json) -> i32 {
+    if value.at("status").is_str("PASS") {
+        0
+    } else {
+        2
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one match arm per command's option lists"
@@ -194,56 +212,28 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--current-tb",
             ],
         ),
-        "classify" => (
-            &[
-                "--original-transactions",
-                "--current-transactions",
-                "--coding-evidence",
-                "--currency",
-            ],
-            &[
-                "--original-transactions",
-                "--current-transactions",
-                "--coding-evidence",
-                "--currency",
-            ],
-        ),
-        "schedule" => (&["--kind", "--input"], &["--kind", "--input"]),
-        "demo" => (&["--output"], &["--output"]),
-        "duplicates" => (
-            &[
-                "--documents",
-                "--currency",
-                "--period-start",
-                "--period-end",
-            ],
-            &[
-                "--documents",
-                "--currency",
-                "--period-start",
-                "--period-end",
-            ],
-        ),
-        "fixed-assets" => (
-            &["--register", "--trial-balance", "--currency"],
-            &["--register", "--trial-balance", "--currency"],
-        ),
-        "coding" => (
-            &["--lines", "--currency", "--period-start", "--period-end"],
-            &["--lines", "--currency", "--period-start", "--period-end"],
-        ),
-        "scorecard" => (&["--result"], &["--result"]),
-        "jet" => (
-            &["--transactions", "--currency", "--period-end"],
-            &["--transactions", "--currency", "--period-end"],
-        ),
+        "classify" => both(&[
+            "--original-transactions",
+            "--current-transactions",
+            "--coding-evidence",
+            "--currency",
+        ]),
+        "schedule" => both(&["--kind", "--input"]),
+        "demo" => both(&["--output"]),
+        "duplicates" => both(&[
+            "--documents",
+            "--currency",
+            "--period-start",
+            "--period-end",
+        ]),
+        "fixed-assets" => both(&["--register", "--trial-balance", "--currency"]),
+        "coding" => both(&["--lines", "--currency", "--period-start", "--period-end"]),
+        "scorecard" => both(&["--result"]),
+        "jet" => both(&["--transactions", "--currency", "--period-end"]),
         "mcp" => (&[], &["DIRECTORY"]),
         "rules" => (&[], &["action"]),
-        "render" => (
-            &["--pack-dir", "--audience", "--output"],
-            &["--pack-dir", "--audience", "--output"],
-        ),
-        "payroll" => (&["--register"], &["--register"]),
+        "render" => both(&["--pack-dir", "--audience", "--output"]),
+        "payroll" => both(&["--register"]),
         "statement" => (
             &[
                 "--statement",
@@ -254,26 +244,14 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             ],
             &["--statement", "--currency"],
         ),
-        "overdue" => (
-            &["--invoices", "--currency", "--as-at"],
-            &["--invoices", "--currency", "--as-at"],
-        ),
-        "prepost" => (
-            &[
-                "--drafts",
-                "--posted",
-                "--currency",
-                "--period-start",
-                "--period-end",
-            ],
-            &[
-                "--drafts",
-                "--posted",
-                "--currency",
-                "--period-start",
-                "--period-end",
-            ],
-        ),
+        "overdue" => both(&["--invoices", "--currency", "--as-at"]),
+        "prepost" => both(&[
+            "--drafts",
+            "--posted",
+            "--currency",
+            "--period-start",
+            "--period-end",
+        ]),
         "bas" => (
             &[
                 "--ledger",
@@ -951,11 +929,7 @@ fn run(command: &str, args: &Arguments) -> i32 {
                     _ => schedules::review_schedule(&args.path("--input"), args.raw("--kind"))?,
                 };
                 stdio::out_literal(&(pyjson::pretty(&value) + "\n"));
-                Ok(if value.at("status").is_str("PASS") {
-                    0
-                } else {
-                    2
-                })
+                Ok(status_exit(&value))
             }
             "reconcile" => {
                 let destination = publication::require_new_output(&args.path("--output"))?;
@@ -989,11 +963,7 @@ fn run(command: &str, args: &Arguments) -> i32 {
                     value.at("outstanding").as_array().unwrap().len()
                 );
                 crate::outln!("  Review: {}", pypath::text(&path));
-                Ok(if value.at("status").is_str("PASS") {
-                    0
-                } else {
-                    2
-                })
+                Ok(status_exit(&value))
             }
             command => {
                 assert_eq!(command, "drivers", "command checked");
@@ -1029,11 +999,7 @@ fn run(command: &str, args: &Arguments) -> i32 {
                     );
                 }
                 crate::outln!("  CSV: {}", pypath::text(&path));
-                Ok(if value.at("status").is_str("PASS") {
-                    0
-                } else {
-                    2
-                })
+                Ok(status_exit(&value))
             }
         }
     };
@@ -1324,5 +1290,7 @@ mod tests {
         for raw in ["1__2", "_1", "1_", "", "1.0", "0x10"] {
             assert!(integer(raw).is_none());
         }
+        assert_eq!(usage_block("usage: x\n\noptions:\n"), "usage: x\n");
+        assert_eq!(usage_block("usage: x\r\n\r\noptions:\r\n"), "usage: x\r\n");
     }
 }

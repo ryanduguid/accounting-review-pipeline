@@ -78,14 +78,12 @@ pub fn record_widths(
     text: &str,
     header_names: &[&str],
 ) -> Result<(usize, Vec<Vec<String>>), String> {
-    let framed: Vec<(usize, Vec<String>)> = records("the export", text)
+    let mut rows = records("the export", text)
         .into_iter()
         .enumerate()
         .map(|(index, row)| (index + 1, row))
-        .filter(|(_, row)| !(row.len() <= 1 && row.concat().trim().is_empty()))
-        .collect();
-    let (header_number, header) = framed
-        .iter()
+        .filter(|(_, row)| !(row.len() <= 1 && row.concat().trim().is_empty()));
+    let (_, header) = rows
         .find(|(_, row)| {
             row.first()
                 .is_some_and(|first| header_names.contains(&first.trim()))
@@ -93,17 +91,14 @@ pub fn record_widths(
         .ok_or("header row not found")?;
     let width = header.len();
     let mut body = Vec::new();
-    for (number, row) in &framed {
-        if number <= header_number {
-            continue;
-        }
+    for (number, row) in rows {
         if row.len() != width {
             return Err(format!(
                 "CSV record {number} has {} fields; the header has {width}",
                 row.len()
             ));
         }
-        body.push(row.clone());
+        body.push(row);
     }
     Ok((width, body))
 }

@@ -26,8 +26,7 @@ expression Fx_MoneyDisplay = ```
 	```
 
 expression Fx_RequireRows = ```
-	let
-	    Validate = (rows as table, required as list, keys as list, source as text) as table =>
+	(rows as table, required as list, keys as list, source as text) as table =>
 	    let
 	        Missing = Table.SelectRows(rows, (row) => List.AnyTrue(List.Transform(required,
 	            (name) => Record.Field(row, name) = null or Text.Trim(Text.From(Record.Field(row, name))) = ""))),
@@ -40,8 +39,6 @@ expression Fx_RequireRows = ```
 	        else if DuplicateKeys then
 	            error Error.Record(source, "Duplicate key", "Key columns: " & Text.Combine(keys, ", "))
 	        else rows
-	in
-	    Validate
 	```
 
 expression Source_Dim_Account = ```

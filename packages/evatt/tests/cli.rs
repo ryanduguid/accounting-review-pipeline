@@ -120,6 +120,9 @@ impl Repo {
         args
     }
     fn disclosure(&self, name: &str) -> Output {
+        self.disclosure_at(name, "out.disclosure.json")
+    }
+    fn disclosure_at(&self, name: &str, path: &str) -> Output {
         self.run(&[
             name,
             "--in",
@@ -135,8 +138,14 @@ impl Repo {
             } else {
                 "--record"
             },
-            "out.disclosure.json",
+            path,
         ])
+    }
+    #[track_caller]
+    fn assert_unchanged<I: IntoIterator<Item = (&'static str, Vec<u8>)>>(&self, before: I) {
+        for (name, expected) in before {
+            assert_eq!(self.get(name), expected, "{name}");
+        }
     }
 }
 fn code(output: &Output) -> i32 {
@@ -425,9 +434,7 @@ fn invalid_utf8_input_and_maps_preserve_every_existing_artifact() {
             stderr(&output),
             native_output(&format!("error: 'utf-8' codec can't decode {diagnostic}\n"))
         );
-        for (name, expected) in before {
-            assert_eq!(repo.get(name), expected, "{name}");
-        }
+        repo.assert_unchanged(before);
     }
 }
 
@@ -455,9 +462,7 @@ fn malformed_entity_map_json_preserves_every_existing_artifact() {
         assert_eq!(code(&output), 1);
         assert!(output.stdout.is_empty());
         assert_eq!(stderr(&output), native_output(&format!("error: {diagnostic}\n")));
-        for (name, bytes) in before {
-            assert_eq!(repo.get(name), bytes, "{name}");
-        }
+        repo.assert_unchanged(before);
     }
 }
 
@@ -483,9 +488,7 @@ fn git_lookup_skips_directories_and_preserves_existing_artifacts() {
     assert_eq!(output.stdout, expected.stdout);
     assert_eq!(output.stderr, expected.stderr);
     assert!(obstruction.is_dir());
-    for (name, bytes) in before {
-        assert_eq!(repo.get(name), bytes, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[cfg(unix)]
@@ -520,9 +523,7 @@ fn git_timeout_preserves_files_and_redaction_can_retry() {
         error.ends_with("; put git on PATH and re-run once the repository is idle\n"),
         "{error}"
     );
-    for (name, bytes) in before {
-        assert_eq!(repo.get(name), bytes, "{name}");
-    }
+    repo.assert_unchanged(before);
 
     let retry = repo.run(&repo.normal("redact"));
     assert_eq!(code(&retry), 0, "{}", stderr(&retry));
@@ -549,9 +550,7 @@ fn missing_and_undecodable_windows_pathext_keep_lookup_contracts() {
     assert_eq!(code(&output), 1);
     assert!(output.stdout.is_empty());
     assert!(stderr(&output).contains("git is not on PATH"));
-    for (name, bytes) in before {
-        assert_eq!(repo.get(name), bytes, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[test]
@@ -579,9 +578,7 @@ fn recursive_output_directory_conflicts_preserve_existing_artifacts() {
     }
     assert!(!target.exists());
     assert_eq!(repo.get("occupied"), b"fabricated directory-conflict sentinel\n");
-    for (name, bytes) in before {
-        assert_eq!(repo.get(name), bytes, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[test]
@@ -608,19 +605,7 @@ fn record_path_propagates_real_filesystem_errors_without_changing_artifacts() {
         assert!(error.starts_with("[WinError 123]"), "{error}");
         assert!(error.contains(name), "{error}");
     }
-    let refused = repo.run(&[
-        "disclosure-record",
-        "--in",
-        "in.md",
-        "--map",
-        "entities.json",
-        "--destination",
-        "model:sample",
-        "--decision-ref",
-        "sample:42",
-        "--out",
-        name,
-    ]);
+    let refused = repo.disclosure_at("disclosure-record", name);
     assert_eq!(code(&refused), 1);
     assert!(refused.stdout.is_empty());
     assert_eq!(
@@ -628,9 +613,7 @@ fn record_path_propagates_real_filesystem_errors_without_changing_artifacts() {
         native_output("error: cannot read or create disclosure files; existing files are never overwritten\n")
     );
     assert_eq!(repo.get("occupied"), b"fabricated record-path sentinel\n");
-    for (name, bytes) in before {
-        assert_eq!(repo.get(name), bytes, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[cfg(windows)]
@@ -658,9 +641,7 @@ fn windows_record_paths_refuse_real_file_and_directory_links() {
         assert!(std::fs::symlink_metadata(link).unwrap().file_type().is_symlink());
         assert_eq!(repo.get("records/record.json"), b"fabricated disclosure evidence\n");
     }
-    for (name, bytes) in before {
-        assert_eq!(repo.get(name), bytes, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[test]
@@ -760,28 +741,14 @@ fn disclosure_records_cannot_replace_the_payload_map_or_redaction_artifacts() {
         }
         let before =
             ["in.md", "entities.json", "in.md.manifest.json", "in.md.triage.md"].map(|name| (name, repo.get(name)));
-        let output = repo.run(&[
-            "disclosure-record",
-            "--in",
-            "in.md",
-            "--map",
-            "entities.json",
-            "--destination",
-            "model:sample",
-            "--decision-ref",
-            "sample:42",
-            "--out",
-            path,
-        ]);
+        let output = repo.disclosure_at("disclosure-record", path);
         assert_eq!(code(&output), 1, "{path}");
         assert!(output.stdout.is_empty());
         assert_eq!(
             stderr(&output),
             native_output("error: invalid disclosure input or record path; use local ignored, untracked records\n")
         );
-        for (name, expected) in before {
-            assert_eq!(repo.get(name), expected, "{name}");
-        }
+        repo.assert_unchanged(before);
     }
 }
 
@@ -911,19 +878,7 @@ fn record_static_links_missing_dotdot_and_fifo_are_refused() {
     std::fs::create_dir(repo.path("records")).unwrap();
     symlink("records", repo.path("linked")).unwrap();
     for path in ["linked/out.disclosure.json", "missing/../linked/../out.disclosure.json"] {
-        let output = repo.run(&[
-            "disclosure-record",
-            "--in",
-            "in.md",
-            "--map",
-            "entities.json",
-            "--destination",
-            "model:sample",
-            "--decision-ref",
-            "sample:42",
-            "--out",
-            path,
-        ]);
+        let output = repo.disclosure_at("disclosure-record", path);
         assert_eq!(code(&output), 1);
         assert!(!repo.path("missing").exists());
     }
@@ -1238,9 +1193,7 @@ fn named_ascii_stdout_refuses_unicode_after_a_successful_restore() {
         native_output("error: stdout cannot encode supplied text\n")
     );
     assert_eq!(repo.get("résumé.md"), b"Jane Roe\n");
-    for (name, expected) in before {
-        assert_eq!(repo.get(name), expected, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[test]
@@ -1286,9 +1239,7 @@ fn unbuffered_verify_write_failure_overrides_the_command_outcome() {
         .unwrap();
     assert_eq!(code(&output), 1);
     assert_eq!(stderr(&output), native_output("error: cannot write CLI diagnostic\n"));
-    for (name, expected) in before {
-        assert_eq!(repo.get(name), expected, "{name}");
-    }
+    repo.assert_unchanged(before);
 }
 
 #[cfg(windows)]
@@ -1327,19 +1278,7 @@ fn an_uncreatable_output_directory_stops_the_triage_and_the_disclosure_record() 
         "sealed/new/out.md",
     ]);
     repo.put("in.md", b"PERSON_01\n");
-    let record = repo.run(&[
-        "disclosure-record",
-        "--in",
-        "in.md",
-        "--map",
-        "entities.json",
-        "--destination",
-        "model:sample",
-        "--decision-ref",
-        "sample:42",
-        "--out",
-        "sealed/new/out.disclosure.json",
-    ]);
+    let record = repo.disclosure_at("disclosure-record", "sealed/new/out.disclosure.json");
     std::fs::set_permissions(repo.path("sealed"), std::fs::Permissions::from_mode(0o700)).unwrap();
     // The disclosure record states its refusal without the system detail.
     for (output, expected) in [

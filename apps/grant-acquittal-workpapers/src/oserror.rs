@@ -54,7 +54,7 @@ fn splitroot(p: &str) -> (&str, &str, &str) {
 }
 
 /// `str(PurePath(path))`: `_parse_path` then `_format_parsed_parts`.
-fn parse_and_format(path: &str) -> String {
+pub fn display(path: &str) -> String {
     if path.is_empty() {
         return ".".into();
     }
@@ -85,11 +85,6 @@ fn parse_and_format(path: &str) -> String {
     if text.is_empty() { ".".into() } else { text }
 }
 
-/// `str(Path(raw))`: separators collapsed and `.` parts dropped, `..` kept.
-pub fn display(raw: &str) -> String {
-    parse_and_format(raw)
-}
-
 /// `str(Path(raw) / name)` for a plain file name: `os.path.join(raw, name)`, then parsed.
 pub fn join(raw: &str, name: &str) -> String {
     if !cfg!(windows) {
@@ -98,7 +93,7 @@ pub fn join(raw: &str, name: &str) -> String {
         } else {
             format!("{raw}/{name}")
         };
-        return parse_and_format(&joined);
+        return display(&joined);
     }
     let raw = raw.replace('/', "\\");
     let (drive, root, path) = splitroot(&raw);
@@ -113,7 +108,7 @@ pub fn join(raw: &str, name: &str) -> String {
     } else {
         format!("{drive}{root}{path}")
     };
-    parse_and_format(&joined)
+    display(&joined)
 }
 
 /// `os.fsdecode` of an OS string as Python holds it: undecodable bytes (Unix)

@@ -211,7 +211,7 @@ fn execute(args: &Arguments) -> Result<String> {
     Ok("Review workflow verification completed.".into())
 }
 
-fn html_line_endings(content: String) -> String {
+fn native_line_endings(content: String) -> String {
     if cfg!(windows) {
         content.replace('\n', "\r\n")
     } else {
@@ -223,7 +223,7 @@ fn html_output(run: &Path, bin_dir: &Path, previous: Option<&Path>, output: &Pat
     let output = files::new_output(output)?;
     let content = html::render(run, bin_dir, previous)?;
     fs::create_dir_all(output.parent().unwrap()).map_err(|error| error.to_string())?;
-    let content = html_line_endings(content);
+    let content = native_line_endings(content);
     files::write_new(&output, content.as_bytes())
 }
 
@@ -264,11 +264,7 @@ pub fn entry(args: Vec<OsString>, stdout: &mut dyn Write, stderr: &mut dyn Write
         Ok(text) => (0, stdout, text),
         Err((code, text)) => (code, stderr, text),
     };
-    let text = if cfg!(windows) {
-        text.replace('\n', "\r\n")
-    } else {
-        text
-    };
+    let text = native_line_endings(text);
     if stream.write_all(text.as_bytes()).is_err() {
         1
     } else {
@@ -448,6 +444,6 @@ mod tests {
     #[test]
     fn html_line_endings_match_the_host_platform() {
         let expected = if cfg!(windows) { "a\r\nb\r\n" } else { "a\nb\n" };
-        assert_eq!(html_line_endings("a\nb\n".into()), expected);
+        assert_eq!(native_line_endings("a\nb\n".into()), expected);
     }
 }

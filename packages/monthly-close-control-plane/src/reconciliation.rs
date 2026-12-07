@@ -16,7 +16,6 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs::File,
     io::{BufReader, Cursor, Read},
     path::{Path, PathBuf},
 };
@@ -820,72 +819,23 @@ fn read_transactions_from(
     Ok(current)
 }
 
-trait Sources {
-    fn read_opening(
-        &mut self,
-        identity: &Json,
-        expected: [&str; 3],
-        start: Date,
-    ) -> Result<(Vec<Entry>, Notes, Option<Json>)>;
-    fn read_transactions(
-        &mut self,
-        expected: [&str; 3],
-        start: Date,
-        end: Date,
-        old_len: usize,
-    ) -> Result<(Option<Vec<Entry>>, Json)>;
-    fn read_decisions(
-        &mut self,
-        ordered: &[Entry],
-        items: &BTreeMap<&str, usize>,
-        escaped: bool,
-    ) -> Result<(Vec<Allocation>, Option<Json>)>;
+struct Sources<'a, R: Read> {
+    tx: (&'a Path, Option<R>),
+    open: Option<(&'a Path, R)>,
+    dec: Option<(&'a Path, R)>,
 }
 
-struct DiskSources<'a> {
-    tx_path: &'a Path,
-    tx_file: Option<File>,
-    open_path: Option<&'a Path>,
-    open_file: Option<File>,
-    dec_path: Option<&'a Path>,
-    dec_file: Option<File>,
-}
-
-impl<'a> DiskSources<'a> {
-    fn open(config: &'a ReconcileConfig) -> Result<Self> {
-        let open_one = |p: &Path, label: &str| {
-            crate::beneath::open(p).map_err(|e| loader::open_error(e, p, label))
-        };
-        Ok(Self {
-            tx_path: &config.transactions,
-            tx_file: Some(open_one(&config.transactions, "Transactions")?),
-            open_path: config.opening_items.as_deref(),
-            open_file: config
-                .opening_items
-                .as_deref()
-                .map(|p| open_one(p, "Opening items"))
-                .transpose()?,
-            dec_path: config.decisions.as_deref(),
-            dec_file: config
-                .decisions
-                .as_deref()
-                .map(|p| open_one(p, "Decisions"))
-                .transpose()?,
-        })
-    }
-}
-
-impl Sources for DiskSources<'_> {
+impl<R: Read> Sources<'_, R> {
     fn read_opening(
         &mut self,
         identity: &Json,
         expected: [&str; 3],
         start: Date,
     ) -> Result<(Vec<Entry>, Notes, Option<Json>)> {
-        let (Some(path), Some(file)) = (self.open_path, self.open_file.take()) else {
+        let Some((path, source)) = self.open.take() else {
             return Ok((Vec::new(), Notes::default(), None));
         };
-        let mut reader = HashingReader::new(file);
+        let mut reader = HashingReader::new(source);
         let (items, notes) = read_opening_from(&mut reader, path, identity, expected, start)?;
         Ok((items, notes, Some(file_evidence(path, &reader.finish()))))
     }
@@ -897,11 +847,11 @@ impl Sources for DiskSources<'_> {
         old_len: usize,
     ) -> Result<(Option<Vec<Entry>>, Json)> {
         let mut reader =
-            BufReader::with_capacity(64 * 1024, HashingReader::new(self.tx_file.take().unwrap()));
+            BufReader::with_capacity(64 * 1024, HashingReader::new(self.tx.1.take().unwrap()));
         let current =
-            read_transactions_from(&mut reader, self.tx_path, expected, start, end, old_len)?;
+            read_transactions_from(&mut reader, self.tx.0, expected, start, end, old_len)?;
         let sha = reader.into_inner().finish();
-        Ok((current, file_evidence(self.tx_path, &sha)))
+        Ok((current, file_evidence(self.tx.0, &sha)))
     }
     fn read_decisions(
         &mut self,
@@ -909,75 +859,13 @@ impl Sources for DiskSources<'_> {
         items: &BTreeMap<&str, usize>,
         escaped: bool,
     ) -> Result<(Vec<Allocation>, Option<Json>)> {
-        let (Some(path), Some(file)) = (self.dec_path, self.dec_file.take()) else {
+        let Some((path, source)) = self.dec.take() else {
             return Ok((Vec::new(), None));
         };
-        let mut reader = BufReader::with_capacity(64 * 1024, HashingReader::new(file));
+        let mut reader = BufReader::with_capacity(64 * 1024, HashingReader::new(source));
         let allocations = read_decisions_from(&mut reader, path, ordered, items, escaped)?;
         let sha = reader.into_inner().finish();
         Ok((allocations, Some(file_evidence(path, &sha))))
-    }
-}
-
-struct SnapshotSources {
-    tx: SourceSnapshot,
-    open: Option<SourceSnapshot>,
-    dec: Option<SourceSnapshot>,
-}
-
-impl Sources for SnapshotSources {
-    fn read_opening(
-        &mut self,
-        identity: &Json,
-        expected: [&str; 3],
-        start: Date,
-    ) -> Result<(Vec<Entry>, Notes, Option<Json>)> {
-        let Some(snap) = self.open.take() else {
-            return Ok((Vec::new(), Notes::default(), None));
-        };
-        let (items, notes) = read_opening_from(
-            Cursor::new(&snap.content),
-            &snap.path,
-            identity,
-            expected,
-            start,
-        )?;
-        Ok((items, notes, Some(file_evidence(&snap.path, &snap.sha256))))
-    }
-    fn read_transactions(
-        &mut self,
-        expected: [&str; 3],
-        start: Date,
-        end: Date,
-        old_len: usize,
-    ) -> Result<(Option<Vec<Entry>>, Json)> {
-        let current = read_transactions_from(
-            Cursor::new(&self.tx.content),
-            &self.tx.path,
-            expected,
-            start,
-            end,
-            old_len,
-        )?;
-        Ok((current, file_evidence(&self.tx.path, &self.tx.sha256)))
-    }
-    fn read_decisions(
-        &mut self,
-        ordered: &[Entry],
-        items: &BTreeMap<&str, usize>,
-        escaped: bool,
-    ) -> Result<(Vec<Allocation>, Option<Json>)> {
-        let Some(snap) = self.dec.take() else {
-            return Ok((Vec::new(), None));
-        };
-        let allocations = read_decisions_from(
-            Cursor::new(&snap.content),
-            &snap.path,
-            ordered,
-            items,
-            escaped,
-        )?;
-        Ok((allocations, Some(file_evidence(&snap.path, &snap.sha256))))
     }
 }
 
@@ -1059,9 +947,9 @@ fn pack_status(open_diff: i128, close_diff: i128, has_outstanding: bool) -> &'st
 fn base_fields(
     config: &ReconcileConfig,
     params: ReconcileParams,
-    stats: [String; 6],
+    stats: [String; 5],
 ) -> Vec<(PyStr, Json)> {
-    let [status, movement, open_diff, close_diff, out_total, _] = stats;
+    let [status, movement, open_diff, close_diff, out_total] = stats;
     vec![
         (
             PyStr::from("schema"),
@@ -1095,37 +983,13 @@ fn pack_fields(
     suggestions: Vec<Json>,
     sources: Json,
 ) -> Json {
-    let [status, movement, open_diff, close_diff, out_total] = stats;
     let id_keys = params
         .identity_strs
         .each_ref()
         .map(|s| PyStr::from(s.as_str()));
-    let mut fields = base_fields(
-        config,
-        params,
-        [
-            status,
-            movement,
-            open_diff,
-            close_diff,
-            out_total,
-            String::new(),
-        ],
-    );
+    let mut fields = base_fields(config, params, stats);
     let tx_arr: Vec<Json> = data.ordered.iter().map(|e| e.to_json(&id_keys)).collect();
-    let out_arr = if outstanding.len() == data.ordered.len() {
-        tx_arr.clone()
-    } else {
-        let mut out = Vec::with_capacity(outstanding.len());
-        let mut j = 0;
-        for (entry, json) in data.ordered.iter().zip(&tx_arr) {
-            if j < outstanding.len() && std::ptr::eq(entry, outstanding[j]) {
-                out.push(json.clone());
-                j += 1;
-            }
-        }
-        out
-    };
+    let out_arr: Vec<Json> = outstanding.iter().map(|e| e.to_json(&id_keys)).collect();
     fields.extend([
         (PyStr::from("transactions"), Json::Array(tx_arr)),
         (PyStr::from("opening_ids"), Json::Array(data.opening_ids)),
@@ -1190,10 +1054,10 @@ fn assemble_pack(
     pack
 }
 
-fn reconcile_sources(
+fn reconcile_sources<R: Read>(
     config: &ReconcileConfig,
     params: ReconcileParams,
-    sources: &mut impl Sources,
+    sources: &mut Sources<'_, R>,
 ) -> Result<Json> {
     let expected = params.identity_strs.each_ref().map(String::as_str);
     let (old, notes, open_ev) = sources.read_opening(&params.identity, expected, params.start)?;
@@ -1244,7 +1108,25 @@ fn reconcile_sources(
 pub fn reconcile(config: &ReconcileConfig) -> Result<Json> {
     decimal::with_precision(40, || {
         let params = parse_params(config)?;
-        let mut sources = DiskSources::open(config)?;
+        let open_one = |p: &Path, label: &str| {
+            crate::beneath::open(p).map_err(|e| loader::open_error(e, p, label))
+        };
+        let mut sources = Sources {
+            tx: (
+                &config.transactions,
+                Some(open_one(&config.transactions, "Transactions")?),
+            ),
+            open: config
+                .opening_items
+                .as_deref()
+                .map(|p| Ok::<_, String>((p, open_one(p, "Opening items")?)))
+                .transpose()?,
+            dec: config
+                .decisions
+                .as_deref()
+                .map(|p| Ok::<_, String>((p, open_one(p, "Decisions")?)))
+                .transpose()?,
+        };
         reconcile_sources(config, params, &mut sources)
     })
 }
@@ -1255,18 +1137,25 @@ pub fn reconcile_with(
 ) -> Result<Json> {
     decimal::with_precision(40, || {
         let params = parse_params(config)?;
-        let mut sources = SnapshotSources {
-            tx: capture(&config.transactions, "Transactions")?,
-            open: config
-                .opening_items
-                .as_deref()
-                .map(|p| capture(p, "Opening items"))
-                .transpose()?,
-            dec: config
-                .decisions
-                .as_deref()
-                .map(|p| capture(p, "Decisions"))
-                .transpose()?,
+        let tx = capture(&config.transactions, "Transactions")?;
+        let open = config
+            .opening_items
+            .as_deref()
+            .map(|p| capture(p, "Opening items"))
+            .transpose()?;
+        let dec = config
+            .decisions
+            .as_deref()
+            .map(|p| capture(p, "Decisions"))
+            .transpose()?;
+        let mut sources = Sources {
+            tx: (&tx.path, Some(Cursor::new(tx.content.as_slice()))),
+            open: open
+                .as_ref()
+                .map(|s| (s.path.as_path(), Cursor::new(s.content.as_slice()))),
+            dec: dec
+                .as_ref()
+                .map(|s| (s.path.as_path(), Cursor::new(s.content.as_slice()))),
         };
         reconcile_sources(config, params, &mut sources)
     })
@@ -1610,62 +1499,28 @@ mod tests {
         );
     }
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one carry scenario with its assertions"
-    )]
     fn rendered_carry_retains_partial_groups_and_unrelated_net_zero_items() {
-        let mut config = config();
-        config.period_start = "2026-07-01".into();
-        config.period_end = "2026-07-31".into();
-        config.closing_balance = "43".into();
-        config.decisions = Some("decisions.csv".into());
-        let csv = COLUMNS.join(",") + "\n";
-        let july = csv.clone()
-            + "Synthetic,CLEAR,AUD,sale,2026-07-01,Partial,Sale,100,0\nSynthetic,CLEAR,AUD,part,2026-07-02,Partial,Payment,0,60\nSynthetic,CLEAR,AUD,original,2026-07-03,Reversal,Original,20,0\nSynthetic,CLEAR,AUD,reversal,2026-07-04,Reversal,Reversal,0,20\nSynthetic,CLEAR,AUD,batch,2026-07-05,Batch,Receivable,200,0\nSynthetic,CLEAR,AUD,payout,2026-07-06,Batch,Payout,0,197\nSynthetic,CLEAR,AUD,unrelated-dr,2026-07-10,Customer-A,Receipt,50,0\nSynthetic,CLEAR,AUD,unrelated-cr,2026-07-10,Customer-B,Payment,0,50\n";
+        let july = "Synthetic,CLEAR,AUD,sale,2026-07-01,Partial,Sale,100,0\nSynthetic,CLEAR,AUD,part,2026-07-02,Partial,Payment,0,60\nSynthetic,CLEAR,AUD,original,2026-07-03,Reversal,Original,20,0\nSynthetic,CLEAR,AUD,reversal,2026-07-04,Reversal,Reversal,0,20\nSynthetic,CLEAR,AUD,batch,2026-07-05,Batch,Receivable,200,0\nSynthetic,CLEAR,AUD,payout,2026-07-06,Batch,Payout,0,197\nSynthetic,CLEAR,AUD,unrelated-dr,2026-07-10,Customer-A,Receipt,50,0\nSynthetic,CLEAR,AUD,unrelated-cr,2026-07-10,Customer-B,Payment,0,50\n";
         let july_decisions = "Group,TransactionID,Decision,Note\nreversed,original,accept,Checked reversal\nreversed,reversal,accept,Checked reversal\n";
-        let first = reconcile_with(&config, &mut |path, _| {
-            Ok(SourceSnapshot::new(
-                path,
-                if path == Path::new("transactions.csv") {
-                    july.as_bytes()
-                } else {
-                    july_decisions.as_bytes()
-                }
-                .to_vec(),
-            ))
-        })
-        .unwrap();
+        let first = month(
+            ("2026-07-01", "2026-07-31"),
+            ("0", "43"),
+            july,
+            None,
+            july_decisions,
+        );
         assert!(first.at("status").is_str("REVIEW"));
         assert_eq!(first.at("outstanding").as_array().unwrap().len(), 6);
-        let carry = crate::reconciliation_report::rendered(&first)
-            .unwrap()
-            .into_iter()
-            .find(|(name, _)| name == "carry-forward.json")
-            .unwrap()
-            .1;
-        config.period_start = "2026-08-01".into();
-        config.period_end = "2026-08-31".into();
-        config.opening_balance = "43".into();
-        config.closing_balance = "0".into();
-        config.opening_items = Some("opening.json".into());
-        let august = csv
-            + "Synthetic,CLEAR,AUD,final,2026-08-02,Partial,Final payment,0,40\nSynthetic,CLEAR,AUD,fee,2026-08-03,Batch,Fee already posted,0,3\n";
+        let carry = carried_forward(&first);
+        let august = "Synthetic,CLEAR,AUD,final,2026-08-02,Partial,Final payment,0,40\nSynthetic,CLEAR,AUD,fee,2026-08-03,Batch,Fee already posted,0,3\n";
         let decisions = "Group,TransactionID,Decision,Note\nsettled,sale,accept,Checked payments\nsettled,part,accept,Checked payments\nsettled,final,accept,Checked payments\nbatch,batch,accept,Checked source fee\nbatch,payout,accept,Checked source fee\nbatch,fee,accept,Checked source fee\n";
-        let second = reconcile_with(&config, &mut |path, _| {
-            Ok(SourceSnapshot::new(
-                path,
-                if path == Path::new("transactions.csv") {
-                    august.as_bytes()
-                } else if path == Path::new("opening.json") {
-                    &carry
-                } else {
-                    decisions.as_bytes()
-                }
-                .to_vec(),
-            ))
-        })
-        .unwrap();
+        let second = month(
+            ("2026-08-01", "2026-08-31"),
+            ("43", "0"),
+            august,
+            Some(&carry),
+            decisions,
+        );
         assert!(second.at("status").is_str("REVIEW"));
         assert!(second.at("outstanding_total").is_str("0.00"));
         let outstanding = second.at("outstanding").as_array().unwrap();
@@ -1685,13 +1540,6 @@ mod tests {
                 .count(),
             2
         );
-    }
-
-    struct BrokenReader;
-    impl Read for BrokenReader {
-        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("broken stream"))
-        }
     }
 
     #[test]
@@ -1754,9 +1602,18 @@ mod tests {
             .contains("more fields than its header")
         );
         assert!(
-            read_transactions_from(BufReader::new(BrokenReader), path, exp, start, end, 0)
-                .unwrap_err()
-                .contains("could not be read")
+            read_transactions_from(
+                BufReader::new(crate::test_support::FaultReader(
+                    [crate::test_support::Step::OtherErr].into()
+                )),
+                path,
+                exp,
+                start,
+                end,
+                0
+            )
+            .unwrap_err()
+            .contains("could not be read")
         );
     }
 
@@ -1895,32 +1752,29 @@ mod tests {
         ]);
         let start = date("2026-09-01").unwrap();
         let exp = ["Synthetic", "CLEAR", "AUD"];
-        let base_item = r#"{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD","TransactionID":"T1","Date":"2026-08-01","Reference":"","Description":"","Debit":"1","Credit":"0"}"#;
-        let wrap = |bal: &str, items: &str| {
-            format!(
-                r#"{{"schema":"clearing-carry-v1","identity":{{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD"}},"period_end":"2026-08-31","balance":"{bal}","items":[{items}],"notes":{{}}}}"#
-            )
-        };
         let bad_surr = format!(
             "{},{}",
-            base_item.replace("\"T1\"", "\"T\\ud800\""),
-            base_item.replace("\"1\"", "\"bad\"")
+            BASE_OPENING_ITEM.replace("\"T1\"", "\"T\\ud800\""),
+            BASE_OPENING_ITEM.replace("\"1\"", "\"bad\"")
         );
-        let bad_amt = format!("{},123", base_item.replace("\"1\"", "\"bad\""));
+        let bad_amt = format!("{},123", BASE_OPENING_ITEM.replace("\"1\"", "\"bad\""));
         let bad_schema = r#"{"schema":"bad","identity":{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD"},"period_end":"2026-08-31","balance":"1","items":[123],"notes":{}}"#;
         let wrong_period = r#"{"schema":"clearing-carry-v1","identity":{"Tenant":"Synthetic","AccountID":"CLEAR","Currency":"AUD"},"period_end":"2026-07-31","balance":"1","items":[],"notes":{}}"#;
-        let wrong_bal = wrap("99", base_item);
+        let wrong_bal = opening_doc("99", BASE_OPENING_ITEM);
         let cases: [(String, &str); 7] = [
             (
-                wrap("0", "123"),
+                opening_doc("0", "123"),
                 "Opening items must be transaction objects.",
             ),
             (
-                wrap("1", &bad_surr),
+                opening_doc("1", &bad_surr),
                 "row 1 TransactionID contains a control or formatting character.",
             ),
-            (wrap("1", &bad_amt), "row 1 has invalid Debit"),
-            (wrap(r"1\ud800", base_item), "row 0 has invalid amount"),
+            (opening_doc("1", &bad_amt), "row 1 has invalid Debit"),
+            (
+                opening_doc(r"1\ud800", BASE_OPENING_ITEM),
+                "row 0 has invalid amount",
+            ),
             (bad_schema.into(), "invalid schema"),
             (wrong_period.into(), "immediately preceding period"),
             (wrong_bal, "do not equal their recorded balance"),
@@ -1956,9 +1810,15 @@ mod tests {
                 .contains("UTF-8")
         );
         assert!(
-            read_opening_from(BrokenReader, &open, &id, exp, start)
-                .unwrap_err()
-                .contains("could not be read")
+            read_opening_from(
+                crate::test_support::FaultReader([crate::test_support::Step::OtherErr].into()),
+                &open,
+                &id,
+                exp,
+                start
+            )
+            .unwrap_err()
+            .contains("could not be read")
         );
         let bom_ok = opening_doc("1", BASE_OPENING_ITEM);
         let ok_bytes = format!("\u{feff}{bom_ok}");

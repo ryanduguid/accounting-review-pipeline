@@ -209,24 +209,20 @@ fn decode_utf16(bytes: &[u8], encoding: &str) -> Result<Vec<u32>, String> {
             body[body.len() - 1]
         ));
     }
-    let units: Vec<u32> = body
-        .chunks(2)
-        .map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) } as u32)
-        .collect();
-    let mut out = Vec::with_capacity(units.len());
-    let mut i = 0;
-    while i < units.len() {
-        let unit = units[i];
-        if (0xD800..0xDC00).contains(&unit) && units.get(i + 1).is_some_and(|n| (0xDC00..0xE000).contains(n)) {
-            out.push(0x10000 + ((unit - 0xD800) << 10) + (units[i + 1] - 0xDC00));
-            i += 2;
+    let units = body.as_chunks::<2>().0.iter().map(|&c| {
+        if big {
+            u16::from_be_bytes(c)
         } else {
-            // surrogatepass keeps an unpaired surrogate as a code point.
-            out.push(unit);
-            i += 1;
+            u16::from_le_bytes(c)
         }
-    }
-    Ok(out)
+    });
+    // surrogatepass keeps an unpaired surrogate as a code point.
+    Ok(char::decode_utf16(units)
+        .map(|item| match item {
+            Ok(ch) => ch as u32,
+            Err(err) => err.unpaired_surrogate() as u32,
+        })
+        .collect())
 }
 
 fn decode_utf32(bytes: &[u8], encoding: &str) -> Result<Vec<u32>, String> {
@@ -606,8 +602,7 @@ pub fn float_repr(value: f64) -> String {
         } else {
             format!(".{rest}")
         };
-        let exp_sign = if exponent < 0 { '-' } else { '+' };
-        return format!("{sign}{first}{rest}e{exp_sign}{:02}", exponent.abs());
+        return format!("{sign}{first}{rest}e{exponent:+03}");
     }
     let n = digits.len() as i32;
     if decpt <= 0 {

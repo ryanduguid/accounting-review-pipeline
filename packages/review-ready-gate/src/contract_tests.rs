@@ -96,8 +96,7 @@ fn acknowledgement_requires_separation_then_date_and_never_changes_status() {
     note(&path, "XY", "2026-04-12", "Fabricated review.");
     for example in ["bas-ready", "bas-not-ready", "bas-blocked"] {
         let input = test_support::examples().join(example);
-        let original =
-            engine::review_pack("bas", &input, None, Decimal::parse("0.01").unwrap(), &[]).unwrap();
+        let original = test_support::review("bas", &input).unwrap();
         let acknowledged = engine::review_pack(
             "bas",
             &input,
@@ -113,14 +112,8 @@ fn acknowledgement_requires_separation_then_date_and_never_changes_status() {
 }
 fn saved(tmp: &TempDir) -> std::path::PathBuf {
     let output = tmp.join("pack");
-    let pack = engine::review_pack(
-        "bas",
-        &test_support::examples().join("bas-not-ready"),
-        None,
-        Decimal::parse("0.01").unwrap(),
-        &[],
-    )
-    .unwrap();
+    let pack =
+        test_support::review("bas", &test_support::examples().join("bas-not-ready")).unwrap();
     report::write_review_pack(&pack, &output).unwrap();
     viewer::verify_pack(&output).unwrap();
     output
@@ -322,8 +315,7 @@ fn escaped_finding_pack(tmp: &TempDir) -> std::path::PathBuf {
          OI-escaped,BLOCKING,AB,2026-04-08,OPEN,Fabricated pipe | and slash \\ witness with * and ` near Å,\n",
     )
     .unwrap();
-    let pack =
-        engine::review_pack("bas", &input, None, Decimal::parse("0.01").unwrap(), &[]).unwrap();
+    let pack = test_support::review("bas", &input).unwrap();
     let output = tmp.join("escaped-pack");
     report::write_review_pack(&pack, &output).unwrap();
     output

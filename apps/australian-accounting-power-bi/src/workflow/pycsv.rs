@@ -48,14 +48,12 @@ fn lines(text: &str) -> Vec<&str> {
 /// The `csv.reader` record iterator.
 pub struct Reader<'a> {
     lines: std::vec::IntoIter<&'a str>,
-    line_num: usize,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Reader<'a> {
         Reader {
             lines: lines(text).into_iter(),
-            line_num: 0,
         }
     }
 }
@@ -118,7 +116,13 @@ impl Record {
                 }
                 Some(ch) => self.add_char(ch),
             },
-            State::QuoteInQuotedField => self.after_quote(c),
+            State::QuoteInQuotedField => match c {
+                Some('"') => {
+                    self.state = State::InQuotedField;
+                    self.add_char('"')
+                }
+                _ => self.unquoted(c),
+            },
             State::EatCrnl => {
                 assert!(matches!(c, None | Some('\n' | '\r')), "a line ends at its line break");
                 if c.is_none() {
@@ -150,29 +154,6 @@ impl Record {
             }
         }
     }
-
-    /// After a quote inside a quoted field; strict off keeps any other character.
-    fn after_quote(&mut self, c: Option<char>) -> Result<(), CsvError> {
-        match c {
-            Some('"') => {
-                self.state = State::InQuotedField;
-                self.add_char('"')
-            }
-            Some(',') => {
-                self.save_field();
-                self.state = State::StartField;
-                Ok(())
-            }
-            None | Some('\n' | '\r') => {
-                self.end_line(c);
-                Ok(())
-            }
-            Some(ch) => {
-                self.state = State::InField;
-                self.add_char(ch)
-            }
-        }
-    }
 }
 
 impl Iterator for Reader<'_> {
@@ -193,7 +174,6 @@ impl Iterator for Reader<'_> {
                 }
                 return None;
             };
-            self.line_num += 1;
             for c in line.chars().map(Some).chain(std::iter::once(None)) {
                 if record.step(c).is_err() {
                     return Some(Err(CsvError));

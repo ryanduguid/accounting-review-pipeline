@@ -149,28 +149,15 @@ fn calls() -> Vec<(i64, String, String)> {
     ]
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "one session through every tool")]
-fn an_assistant_session_reads_packs_and_files_inside_the_allowed_directory() {
-    let temp = TempDir::new();
-    let root = workspace(&temp);
+fn session(root: &std::path::Path, input: &str) -> Vec<Json> {
     let mut child = child_profile::command(BIN)
         .arg("mcp")
-        .arg(&root)
+        .arg(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut input = String::from(
-        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
-    );
-    input += "\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
-    for (id, tool, arguments) in calls() {
-        input += &format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}\n"
-        );
-    }
     child
         .stdin
         .take()
@@ -180,11 +167,28 @@ fn an_assistant_session_reads_packs_and_files_inside_the_allowed_directory() {
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let replies: Vec<Json> = String::from_utf8(output.stdout)
+    String::from_utf8(output.stdout)
         .unwrap()
         .lines()
         .map(|line| pyjson::loads(line).unwrap())
-        .collect();
+        .collect()
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one session through every tool")]
+fn an_assistant_session_reads_packs_and_files_inside_the_allowed_directory() {
+    let temp = TempDir::new();
+    let root = workspace(&temp);
+    let mut input = String::from(
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+    );
+    input += "\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+    for (id, tool, arguments) in calls() {
+        input += &format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}\n"
+        );
+    }
+    let replies = session(&root, &input);
     assert_eq!(replies.len(), 9);
     assert!(
         replies[0]
@@ -331,10 +335,6 @@ fn read_only_calls() -> Vec<(i64, &'static str, String)> {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercises all 10 added read-only tools"
-)]
 fn remaining_read_only_commands_are_served_as_mcp_tools() {
     let temp = TempDir::new();
     let root = workspace(&temp);
@@ -344,28 +344,7 @@ fn remaining_read_only_commands_are_served_as_mcp_tools() {
             "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}\n"
         );
     }
-    let mut child = child_profile::command(BIN)
-        .arg("mcp")
-        .arg(&root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-    let replies: Vec<Json> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| pyjson::loads(line).unwrap())
-        .collect();
+    let replies = session(&root, &input);
     assert_eq!(replies.len(), 11);
     for (index, reply) in replies[..10].iter().enumerate() {
         let result = reply.at("result");

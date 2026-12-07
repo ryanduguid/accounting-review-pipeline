@@ -503,7 +503,7 @@ fn apply_bas(loaded: &Loaded, findings: &mut Vec<Finding>, tolerance: &Decimal) 
         return Ok(());
     };
     let statement = exact_sub(a, b, BAS_PRECISION)?;
-    let gl = gst_movement(gst)?;
+    let gl = control_movement(gst)?;
     let difference = exact_sub(&statement, &gl, BAS_PRECISION)?;
     let whole = a.is_integral() && b.is_integral();
     let abs = difference.abs();
@@ -517,10 +517,10 @@ fn apply_bas(loaded: &Loaded, findings: &mut Vec<Finding>, tolerance: &Decimal) 
     }
     Ok(())
 }
-/// The GST control file's net movement, credits positive.
-fn gst_movement(gst: &[GstControlRow]) -> Result<Decimal> {
+/// A control file's net movement, credits positive.
+fn control_movement(rows: &[GstControlRow]) -> Result<Decimal> {
     exact_sum(
-        gst.iter()
+        rows.iter()
             .map(|r| exact_sub(&r.credit, &r.debit, BAS_PRECISION)),
         BAS_PRECISION,
     )
@@ -560,7 +560,7 @@ fn apply_gst_roll_forward(
         .flatten()
         .find(|r| r.label == GST_OPENING)
         .map(|r| &r.amount);
-    let movement = gst_movement(gst)?;
+    let movement = control_movement(gst)?;
     let carried = match opening {
         Some(opening) => exact_sub(&closing, opening, BAS_PRECISION)?,
         None => closing.clone(),
@@ -652,48 +652,58 @@ fn difference_hint(difference: &Decimal, gst: &[GstControlRow]) -> String {
     }
     String::new()
 }
+/// Control postings dated outside the period the self-review declares:
+/// before `period_start`, where it declares one, and after `period_end`.
+fn apply_control_period(
+    loaded: &Loaded,
+    rows: Option<&[GstControlRow]>,
+    slot: &str,
+    noun: &str,
+    findings: &mut Vec<Finding>,
+) {
+    let (Some(s), Some(control)) = (&loaded.self_review, rows) else {
+        return;
+    };
+    let bounds = [
+        s.period_start
+            .map(|d| (Ordering::Less, d, "before", "period_start")),
+        Some((Ordering::Greater, s.period_end, "after", "period_end")),
+    ];
+    for (side, bound, word, key) in bounds.into_iter().flatten() {
+        let dates: BTreeSet<Date> = control
+            .iter()
+            .map(|r| r.posted_on)
+            .filter(|d| d.cmp(&bound) == side)
+            .collect();
+        if dates.is_empty() {
+            continue;
+        }
+        let dates: Vec<_> = dates.iter().map(Date::iso).collect();
+        findings.push(Finding::new(
+            "PERIOD_ORDER",
+            "NOT_READY",
+            slot,
+            format!(
+                "{noun} postings are dated {word} the declared {key} {}: {}.",
+                bound.iso(),
+                first_three(&dates)
+            ),
+            &format!(
+                "Return the pack. The {noun} export must be for the period the self-review declares."
+            ),
+        ));
+    }
+}
 /// GST control postings dated outside the period the self-review declares:
 /// before `period_start`, where it declares one, and after `period_end`.
 fn apply_gst_period(loaded: &Loaded, findings: &mut Vec<Finding>) {
-    let Some(s) = &loaded.self_review else {
-        return;
-    };
-    if let Some(start) = s.period_start {
-        gst_outside(loaded, findings, Ordering::Less, start);
-    }
-    gst_outside(loaded, findings, Ordering::Greater, s.period_end);
-}
-/// One finding for the GST control postings dated on the `side` of a declared
-/// bound that is outside the period: `Less` than `period_start`, or `Greater`
-/// than `period_end`.
-fn gst_outside(loaded: &Loaded, findings: &mut Vec<Finding>, side: Ordering, bound: Date) {
-    let (word, key) = if side == Ordering::Less {
-        ("before", "period_start")
-    } else {
-        ("after", "period_end")
-    };
-    let dates: BTreeSet<_> = loaded
-        .gst_control_gl
-        .iter()
-        .flatten()
-        .map(|r| r.posted_on)
-        .filter(|posted_on| posted_on.cmp(&bound) == side)
-        .collect();
-    if dates.is_empty() {
-        return;
-    }
-    let dates: Vec<_> = dates.iter().map(Date::iso).collect();
-    findings.push(Finding::new(
-        "PERIOD_ORDER",
-        "NOT_READY",
+    apply_control_period(
+        loaded,
+        loaded.gst_control_gl.as_deref(),
         "gst_control_gl",
-        format!(
-            "GST control postings are dated {word} the declared {key} {}: {}.",
-            bound.iso(),
-            first_three(&dates)
-        ),
-        "Return the pack. The GST control export must be for the period the self-review declares.",
-    ));
+        "GST control",
+        findings,
+    );
 }
 /// Each reconciled account's GL balance against the trial balance's
 /// `YTDDebit - YTDCredit` for the same `AccountID`: debit balances positive,
@@ -953,9 +963,7 @@ mod tests {
         let refusal = Loaded::default().load(&slot, &source, "bas").unwrap_err();
         assert_eq!(refusal, "unknown slot kind 'ledger'.");
     }
-    fn review(profile: &str, dir: &Path) -> Result<ReadinessPack> {
-        review_pack(profile, dir, None, Decimal::parse("0.01").unwrap(), &[])
-    }
+    use crate::test_support::review;
     #[test]
     fn review_refuses_missing_and_regular_file_pack_paths() {
         let temp = TempDir::new();
@@ -1016,17 +1024,7 @@ mod tests {
             ("2026-01-01", "READY"),
         ] {
             let tmp = TempDir::new();
-            let pack_dir = tmp.join("pack");
-            test_support::copy_example("bas-ready", &pack_dir);
-            let source = pack_dir.join("gst_control_gl.csv");
-            let text = fs::read_to_string(&source).unwrap();
-            let mut lines = text.lines();
-            let mut rewritten = format!("{}\n", lines.next().unwrap());
-            for line in lines {
-                let (_, rest) = line.split_once(',').unwrap();
-                rewritten.push_str(&format!("{posted_on},{rest}\n"));
-            }
-            fs::write(&source, rewritten).unwrap();
+            let pack_dir = bas_pack_dated(&tmp, None, &[posted_on]);
             let pack = review("bas", &pack_dir).unwrap();
             assert_eq!(pack.status, status, "{posted_on}");
             assert_eq!(

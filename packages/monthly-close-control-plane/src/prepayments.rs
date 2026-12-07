@@ -197,16 +197,7 @@ fn accounts(
     expected: &BTreeMap<PyStr, Decimal>,
     findings: &mut Vec<Json>,
 ) -> Result<Vec<Json>> {
-    let mut ledger = BTreeMap::new();
-    for row in rows(
-        data.at("ledger_balances"),
-        "account_id balance",
-        "account_id",
-        "ledger_balances",
-    )? {
-        let account = row.at("account_id").as_pystr().unwrap().clone();
-        ledger.insert(account, money(row.at("balance"), "ledger balance")?);
-    }
+    let ledger = crate::rollforward::ledger(data, "ledger_balances", "ledger balance")?;
     let mut result = Vec::new();
     for (account, balance) in &ledger {
         if !expected.contains_key(account) && !balance.is_zero() {

@@ -4,7 +4,6 @@
 
 ## Repository overview
 - **Repository**: https://github.com/ryanduguid/accounting-review-pipeline
-- **Domain**: Local, deterministic month-end close review for Australian public practice, from a Xero trial-balance export through readiness gating, close controls and a ledger-review boundary.
 - **Shape**: Eight independently versioned components joined only by local files and commands. There is no root runtime package, shared library or unified version. The root `pyproject.toml`, `uv.lock` and `justfile` are a development entrypoint: `uv sync` then `just check` verifies a fresh clone from the top, and each component is still checked and released from its own directory.
 
 ## Components

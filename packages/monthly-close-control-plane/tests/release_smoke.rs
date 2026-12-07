@@ -34,11 +34,13 @@ fn producer_commit(pack: &str) -> &str {
     rest.split('"').nth(1).unwrap()
 }
 
+#[path = "support/temp.rs"]
+mod temp;
+use temp::TempDir;
+
 #[test]
 fn every_command_runs_from_an_empty_directory() {
-    let dir = std::env::temp_dir().join(format!("mccp-release-smoke-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new();
     let binary = env!("CARGO_BIN_EXE_close-control");
     let version = Command::new(binary).arg("--version").output().unwrap();
     assert_eq!(
@@ -52,26 +54,25 @@ fn every_command_runs_from_an_empty_directory() {
              --mapping @/account_mapping.csv --subledger @/subledger_balances.csv --absolute-threshold 10000 \
              --percentage-threshold 0.10 --review-note @/review_note.json --output {output}"
         );
-        exits(&dir, 2, &line);
+        exits(&dir.0, 2, &line);
     }
-    exits(&dir, 0, "view --pack-dir pack");
+    exits(&dir.0, 0, "view --pack-dir pack");
     let pack = std::fs::read_to_string(dir.join("pack/close-review-pack.json")).unwrap();
     let expected = std::env::var("ACCOUNTING_REVIEW_SOURCE_COMMIT")
         .unwrap_or_else(|_| SOURCE_COMMIT.to_owned());
     assert_eq!(producer_commit(&pack), expected);
     exits(
-        &dir,
+        &dir.0,
         0,
         "queue --pack-dir pack --pack-dir workbench --status REVIEW",
     );
     exits(
-        &dir,
+        &dir.0,
         0,
         "compare --previous-pack pack --current-pack pack --previous-tb @/current_trial_balance.csv \
          --current-tb @/current_trial_balance.csv",
     );
-    reports_that_hold_for_review(&dir);
-    std::fs::remove_dir_all(&dir).unwrap();
+    reports_that_hold_for_review(&dir.0);
 }
 
 /// The commands that write a report needing review exit 2.

@@ -67,8 +67,7 @@ Python guard. Byte diagnostics and stdout/stderr separation are retained.
 
 The account-transactions converter also uses Rust; see its
 [inspection and conversion guide](docs/account-transactions-import.md).
-The aged verifier, debtor evidence and replay tools also use Rust. The retained
-benchmark measures a frozen Python reference.
+The aged verifier, debtor evidence and replay tools also use Rust.
 
 ## Offline aged receivables review
 

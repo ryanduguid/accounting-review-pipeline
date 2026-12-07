@@ -257,7 +257,6 @@ pub fn excel_safe(value: &str) -> String {
 
 pub fn is_account_code(code: &str) -> bool {
     code.len() <= 10
-        && !code.is_empty()
         && code.bytes().all(|b| b.is_ascii_alphanumeric())
         && code.bytes().any(|b| b.is_ascii_digit())
 }

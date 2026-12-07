@@ -27,7 +27,6 @@ let
             result =
                 if not allowedFormatting
                     or Text.Length(digitsOnly) <> 11
-                    or Text.Select(digitsOnly, {"0".."9"}) <> digitsOnly
                     or Text.StartsWith(digitsOnly, "0") then
                     false
                 else

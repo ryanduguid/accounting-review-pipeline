@@ -160,19 +160,7 @@ impl Record {
                 self.state = State::InQuotedField;
                 self.add_char('"')
             }
-            Some(',') => {
-                self.save_field();
-                self.state = State::StartField;
-                Ok(())
-            }
-            None | Some('\n' | '\r') => {
-                self.end_line(c);
-                Ok(())
-            }
-            Some(ch) => {
-                self.state = State::InField;
-                self.add_char(ch)
-            }
+            ch => self.unquoted(ch),
         }
     }
 }

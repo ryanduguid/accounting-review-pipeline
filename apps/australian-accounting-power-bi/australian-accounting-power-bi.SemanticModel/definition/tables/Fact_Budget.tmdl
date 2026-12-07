@@ -69,8 +69,4 @@ table Fact_Budget
 
 	partition Fact_Budget = m
 		mode: import
-		source =
-			let
-				Source = Source_Fact_Budget
-			in
-				Source
+		source = Source_Fact_Budget

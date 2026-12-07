@@ -4,6 +4,9 @@
 
 #[path = "../../../tests/support/child_profile.rs"]
 mod child_profile;
+#[cfg(unix)]
+#[path = "common/fork_storm.rs"]
+mod fork_storm;
 
 use accounting_excel_toolkit::aged::{
     Json, amount, date, evidence, inspect_export, json, records, replay,
@@ -1264,58 +1267,11 @@ fn replay_refuses_an_incompatible_verifier_output_contract() {
 }
 
 #[cfg(unix)]
-struct ForkStorm {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    workers: Vec<std::thread::JoinHandle<()>>,
-}
-
-#[cfg(unix)]
-impl ForkStorm {
-    fn start(dir: &Path) -> Self {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let workers = (0..4)
-            .map(|_| {
-                let stop = std::sync::Arc::clone(&stop);
-                let dir = dir.to_path_buf();
-                std::thread::spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        let status = std::process::Command::new("/bin/sh")
-                            .args(["-c", ":"])
-                            .current_dir(&dir)
-                            .status()
-                            .unwrap();
-                        assert!(status.success());
-                    }
-                })
-            })
-            .collect();
-        Self { stop, workers }
-    }
-
-    fn finish(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for worker in self.workers.drain(..) {
-            worker.join().unwrap();
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ForkStorm {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for worker in self.workers.drain(..) {
-            let _ = worker.join();
-        }
-    }
-}
-
-#[cfg(unix)]
 #[test]
 fn replay_written_verifier_survives_concurrent_forks() {
     let temp = Temp::new();
     let executable = b"#!/bin/sh\nprintf '%s\\n' '{\"summary_status\":\"PASS\"}'\n";
-    let storm = ForkStorm::start(&temp.root);
+    let storm = fork_storm::ForkStorm::start(&temp.root);
     for index in 0..25 {
         let verifier = temp.root.join(format!("incompatible-verifier-{index}"));
         write_executable(&verifier, executable);

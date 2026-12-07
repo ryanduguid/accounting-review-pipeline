@@ -97,19 +97,7 @@ impl Fixture {
     /// Rewrite one CSV through `csv.DictReader` and `csv.DictWriter`.
     pub fn edit_csv(&self, name: &str, change: impl FnOnce(&mut Vec<Record>)) {
         let path = self.source().join(name);
-        let text = std::fs::read_to_string(&path).unwrap();
-        let mut reader = DictReader::new(&text).unwrap();
-        let fields = reader.fieldnames.clone().unwrap();
-        let mut records: Vec<Record> = reader
-            .by_ref()
-            .map(|row| {
-                fields
-                    .iter()
-                    .cloned()
-                    .zip(row.unwrap().values.into_iter().map(Option::unwrap))
-                    .collect()
-            })
-            .collect();
+        let (fields, mut records) = read_csv_with_fields(&path);
         change(&mut records);
         let mut out = pycsv::write_row(&fields);
         for record in &records {
@@ -196,10 +184,8 @@ pub fn text(value: &Json) -> String {
 
 /// `{(row["code"], row["reference"]) for row in result["findings"]}`, in order.
 pub fn findings(result: &Json) -> Vec<(String, String)> {
-    let Json::Array(rows) = result.at("findings") else {
-        panic!("a list")
-    };
-    rows.iter()
+    rows(result, "findings")
+        .iter()
         .map(|row| (text(row.at("code")), text(row.at("reference"))))
         .collect()
 }
@@ -219,11 +205,11 @@ pub fn refused<T: std::fmt::Debug>(outcome: workpaper::Result<T>) -> String {
     }
 }
 
-pub fn read_csv(path: &Path) -> Vec<Record> {
+fn read_csv_with_fields(path: &Path) -> (Vec<String>, Vec<Record>) {
     let text = std::fs::read_to_string(path).unwrap();
     let mut reader = DictReader::new(&text).unwrap();
     let fields = reader.fieldnames.clone().unwrap();
-    reader
+    let records = reader
         .by_ref()
         .map(|row| {
             fields
@@ -232,7 +218,12 @@ pub fn read_csv(path: &Path) -> Vec<Record> {
                 .zip(row.unwrap().values.into_iter().map(Option::unwrap))
                 .collect()
         })
-        .collect()
+        .collect();
+    (fields, records)
+}
+
+pub fn read_csv(path: &Path) -> Vec<Record> {
+    read_csv_with_fields(path).1
 }
 
 /// A file symlink, or `None` where the host does not permit one (the Python tests skip).

@@ -15,49 +15,15 @@ use std::process::{Command, Stdio};
 
 type Graph = Vec<(String, Vec<String>)>;
 
-/// Python's `str.isspace`: Rust's White_Space plus the 4 information separators.
-fn is_space(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
-}
-
-/// Python's `str.splitlines`, whose line boundaries include more than `\n`.
-fn lines(text: &str) -> Vec<&str> {
-    let boundary = |c: char| {
-        matches!(
-            c,
-            '\n' | '\r' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        )
-    };
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(end) = rest.find(boundary) {
-        out.push(&rest[..end]);
-        let width = if rest[end..].starts_with("\r\n") {
-            2
-        } else {
-            rest[end..].chars().next().map_or(1, char::len_utf8)
-        };
-        rest = &rest[end + width..];
-    }
-    if !rest.is_empty() {
-        out.push(rest);
-    }
-    out
-}
-
 fn parse_components(text: &str) -> Result<Graph, String> {
     let mut graph: Graph = Vec::new();
-    for line in lines(text) {
-        if line.trim_matches(is_space).is_empty() {
+    for line in text.lines() {
+        if line.trim().is_empty() {
             continue;
         }
         let (name, dependents) = line.split_once(':').unwrap_or((line, ""));
-        let name = name.trim_matches(is_space).to_owned();
-        let dependents = dependents
-            .split(is_space)
-            .filter(|d| !d.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let name = name.trim().to_owned();
+        let dependents = dependents.split_whitespace().map(str::to_owned).collect();
         match graph.iter_mut().find(|(known, _)| *known == name) {
             Some(entry) => entry.1 = dependents,
             None => graph.push((name, dependents)),
@@ -199,7 +165,7 @@ pub fn run(env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let base = env("CI_BASE").unwrap_or_default();
     let head = env("CI_HEAD").unwrap_or_else(|| "HEAD".to_owned());
     let components = env("CI_COMPONENTS").unwrap_or_default();
-    if !components.trim_matches(is_space).is_empty() {
+    if !components.trim().is_empty() {
         let graph = parse_components(&components)?;
         let paths = if known_commit(&base)? {
             changed_paths(&base, &head)?
@@ -212,7 +178,7 @@ pub fn run(env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
         ));
     }
     let patterns = env("CI_PATHS").ok_or("CI_PATHS is not set")?;
-    let patterns = lines(&patterns);
+    let patterns: Vec<&str> = patterns.lines().collect();
     if patterns.iter().all(|pattern| pattern.is_empty()) {
         return Err("CI_PATHS must include at least one path pattern".to_owned());
     }
