@@ -313,6 +313,27 @@ struct TxRow {
     amount_cents: i128,
 }
 
+fn checked_tx_amount(debit: i128, credit: i128, row_num: usize) -> Result<i128> {
+    debit
+        .checked_sub(credit)
+        .ok_or_else(|| format!("account transactions CSV row {row_num}: debit - credit overflow"))
+}
+
+fn checked_tb_closing(
+    opening: i128,
+    debit: i128,
+    credit: i128,
+    row_num: usize,
+    code: &str,
+) -> Result<i128> {
+    opening
+        .checked_add(debit)
+        .and_then(|v| v.checked_sub(credit))
+        .ok_or_else(|| {
+            format!("trial balance CSV row {row_num} (account {code}): balance arithmetic overflow")
+        })
+}
+
 fn load_transactions(path: &Path) -> Result<Vec<TxRow>> {
     const REQ: [&str; 8] = [
         "Date",
@@ -331,9 +352,7 @@ fn load_transactions(path: &Path) -> Result<Vec<TxRow>> {
             .ok_or_else(|| format!("account transactions CSV row {row_num}: invalid ISO date"))?;
         let debit = parse_cents_optional(table.cell(row, "Debit"), "transactions Debit")?;
         let credit = parse_cents_optional(table.cell(row, "Credit"), "transactions Credit")?;
-        let amount_cents = debit.checked_sub(credit).ok_or_else(|| {
-            format!("account transactions CSV row {row_num}: debit - credit overflow")
-        })?;
+        let amount_cents = checked_tx_amount(debit, credit, *row_num)?;
         out.push(TxRow {
             row_num: *row_num,
             date,
@@ -513,14 +532,7 @@ fn check_trial_balance(key: &[u8], path: &Path, findings: &mut Vec<HealthFinding
         let debit = parse_cents_strict(table.cell(row, "Debit"), "TB Debit")?;
         let credit = parse_cents_strict(table.cell(row, "Credit"), "TB Credit")?;
         let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
-        let expected = opening
-            .checked_add(debit)
-            .and_then(|v| v.checked_sub(credit))
-            .ok_or_else(|| {
-                format!(
-                    "trial balance CSV row {row_num} (account {code}): balance arithmetic overflow"
-                )
-            })?;
+        let expected = checked_tb_closing(opening, debit, credit, *row_num, code)?;
         if expected != closing {
             return Err(format!(
                 "trial balance CSV row {row_num} (account {code}): Opening + Debit - Credit does not equal ClosingBalance"
@@ -894,26 +906,9 @@ mod tests {
 
     #[test]
     fn health_check_fails_closed_on_i128_overflow() {
-        let dir = TempDir::new();
-        let max_d = format!("{}.{:02}", i128::MAX / 100, i128::MAX % 100);
-        let tx_sub = dir.join("tx_sub.csv");
-        fs::write(&tx_sub, format!("Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,A,D,R,GST,{max_d},-1.00\n")).unwrap();
-        assert!(
-            run(&HealthCheckConfig {
-                transactions: Some(&tx_sub),
-                ..Default::default()
-            })
-            .is_err()
-        );
-        let tb_ovf = dir.join("tb_ovf.csv");
-        fs::write(&tb_ovf, format!("AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Bank,{max_d},1.00,0.00,0.00\n")).unwrap();
-        assert!(
-            run(&HealthCheckConfig {
-                trial_balance: Some(&tb_ovf),
-                ..Default::default()
-            })
-            .is_err()
-        );
+        assert!(checked_tx_amount(i128::MAX, -1, 2).is_err());
+        assert!(checked_tb_closing(i128::MAX, 1, 0, 2, "100").is_err());
+        assert!(checked_tb_closing(i128::MIN, 0, 1, 2, "100").is_err());
         let mk_tx = |row_num, contact: &str, amount_cents| TxRow {
             row_num,
             date: isodate::date_fromisoformat("2026-10-01").unwrap(),
