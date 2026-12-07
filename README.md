@@ -152,7 +152,7 @@ The canonical GitHub repository is
 | Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.1.0 | 1.1.0, native, GitHub release |
 | Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.2.0 | 1.2.0, native, GitHub release |
 | Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | Rust binary `elizabeth-anne-alexander`; the released Python distribution imports `elizabeth_anne_alexander` | 1.0.0 (unreleased) | 0.2.6, Python, PyPI |
-| Accounting Excel Toolkit | `adapters/accounting-excel-toolkit/` | source-archive adapter `accounting-excel-toolkit` (Power Query and VBA) | 1.0.1 | 1.0.1, GitHub release archive |
+| Accounting Excel Toolkit | `adapters/accounting-excel-toolkit/` | source-archive adapter `accounting-excel-toolkit` (Power Query and VBA) | 1.0.2 | 1.0.2, GitHub release archive |
 | Australian Accounting Power BI | `apps/australian-accounting-power-bi/` | PBIP reference application | 1.0.0 | none |
 | Grant Acquittal Workpapers | `apps/grant-acquittal-workpapers/` | Rust command `grant-workpaper`, built with cargo | 0.2.0 | none |
 | evatt | `packages/evatt/` | Rust binary `evatt`; a local pseudonymisation boundary with no network step | 1.0.0 (unreleased) | 0.2.0, GitHub release only |
@@ -184,10 +184,11 @@ namespaced tags in this repository.
 ## Releases
 
 Each active release caller uses its own namespaced annotated tag, `<component>/vMAJOR.MINOR.PATCH`,
-through a root caller pinned to a Release Policy commit, v0.6.0's
-`c804e3f9ddfbb9ca86963680ea52d1f97ce6c4be`. `accounting-excel-toolkit/v*` calls the
-source-archive workflow. `monthly-close-control-plane/v*` and
-`review-ready-gate/v*` call the native binary workflow, which publishes the command for Linux, macOS
+through a root caller pinned to a Release Policy commit. `accounting-excel-toolkit/v*` calls the
+source-archive workflow at v0.10.0's
+`e645c9aec7653b7d01ced6a3745d4ec4452565f2`. `monthly-close-control-plane/v*` and
+`review-ready-gate/v*` call the native binary workflow at v0.6.0's
+`c804e3f9ddfbb9ca86963680ea52d1f97ce6c4be`, which publishes the command for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.
 One tag publishes exactly one component; the
 identity gate refuses a tag whose prefix does not equal the component directory leaf and its
