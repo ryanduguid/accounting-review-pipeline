@@ -1,7 +1,7 @@
 # Workpaper Review Gate
 
 Workpaper Review Gate checks whether an Australian accounting workpaper pack is
-ready for manager review. Version 1.1.0 provides the `review-ready` Rust binary.
+ready for manager review. Version 1.2.0 provides the `review-ready` Rust binary.
 
 From this component directory, install with Rust stable and run the fabricated demo:
 

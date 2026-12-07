@@ -45,7 +45,7 @@ fn every_command_runs_from_an_empty_directory() {
     let version = Command::new(binary).arg("--version").output().unwrap();
     assert_eq!(
         String::from_utf8(version.stdout).unwrap().trim_end(),
-        "close-control 1.2.0"
+        "close-control 1.3.0"
     );
 
     for (command, output) in [("review", "pack"), ("workbench", "workbench")] {
