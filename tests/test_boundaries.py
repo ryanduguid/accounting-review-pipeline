@@ -108,15 +108,18 @@ NETWORK_EXECUTABLES = frozenset(
     }
 )
 
-_RUST_COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 _RUST_NET_API_RE = re.compile(
     r"\b(?:(?:std|core)\s*::\s*net|TcpStream|TcpListener|UdpSocket)\b"
 )
 _RUST_NESTED_USE_NET_RE = re.compile(
     r"\buse\s+(?:std|core)\s*::\s*\{[^}]*\bnet\b", re.DOTALL
 )
-_RUST_CMD_NEW_RE = re.compile(r'\bCommand\s*::\s*new\s*\(\s*(?:r#*)?"([^"]+)"')
+_RUST_CMD_ALIAS_RE = re.compile(
+    r"\buse\s+std\s*::\s*process\s*::\s*(?:Command|\{[^}]*\bCommand)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b",
+    re.DOTALL,
+)
 _SUBPROCESS_CALLS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
+_EXEC_KWARGS = frozenset({"args", "command", "cmd"})
 
 PYTHON_NETWORK_MODULES = frozenset(
     {
@@ -304,16 +307,109 @@ def _normalise_executable(raw: str) -> str:
     return name[:-4] if name.endswith(".exe") else name
 
 
+def _scan_rust_source(source: str) -> tuple[str, list[str]]:
+    """Strip Rust comments and string interiors, returning (code_with_placeholders, literals)."""
+    code: list[str] = []
+    literals: list[str] = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            end = source.find("\n", i + 2)
+            end = n if end == -1 else end + 1
+            code.append("\n" if end <= n and source[end - 1] == "\n" else " ")
+            i = end
+            continue
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if source[i : i + 2] == "/*":
+                    depth += 1
+                    i += 2
+                elif source[i : i + 2] == "*/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            code.append(" ")
+            continue
+        # Char literal such as '"' or '\'' (distinguished from lifetimes like 'a)
+        if ch == "'" and i + 2 < n:
+            if nxt == "\\" and i + 3 < n and source[i + 3] == "'":
+                code.append("''")
+                i += 4
+                continue
+            if nxt != "\\" and source[i + 2] == "'":
+                code.append("''")
+                i += 3
+                continue
+        # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+        raw_start = (
+            i + 1
+            if ch in ("b", "c") and nxt == "r" and (i == 0 or not (source[i - 1].isalnum() or source[i - 1] == "_"))
+            else (i if ch == "r" and (i == 0 or not (source[i - 1].isalnum() or source[i - 1] == "_")) else -1)
+        )
+        if raw_start != -1:
+            j = raw_start + 1
+            while j < n and source[j] == "#":
+                j += 1
+            if j < n and source[j] == '"':
+                hashes = j - (raw_start + 1)
+                close_seq = '"' + ("#" * hashes)
+                end_content = source.find(close_seq, j + 1)
+                if end_content == -1:
+                    literals.append(source[j + 1 :])
+                    code.append(f'"__LIT_{len(literals) - 1}__"')
+                    i = n
+                else:
+                    literals.append(source[j + 1 : end_content])
+                    code.append(f'"__LIT_{len(literals) - 1}__"')
+                    i = end_content + len(close_seq)
+                continue
+        # Normal, byte or C string literal: "...", b"...", c"..."
+        str_start = (
+            i + 1
+            if ch in ("b", "c") and nxt == '"' and (i == 0 or not (source[i - 1].isalnum() or source[i - 1] == "_"))
+            else (i if ch == '"' else -1)
+        )
+        if str_start != -1:
+            j = str_start + 1
+            buf: list[str] = []
+            while j < n:
+                if source[j] == "\\" and j + 1 < n:
+                    buf.append(source[j + 1])
+                    j += 2
+                elif source[j] == '"':
+                    j += 1
+                    break
+                else:
+                    buf.append(source[j])
+                    j += 1
+            literals.append("".join(buf))
+            code.append(f'"__LIT_{len(literals) - 1}__"')
+            i = j
+            continue
+        code.append(ch)
+        i += 1
+    return "".join(code), literals
+
+
 def rust_network_violations(source: str) -> list[str]:
     """Detect Rust std::net/core::net APIs and external network-client commands."""
-    code = _RUST_COMMENT_RE.sub("", source)
+    code_only, literals = _scan_rust_source(source)
     hits: set[str] = set()
-    for match in _RUST_NET_API_RE.finditer(code):
+    for match in _RUST_NET_API_RE.finditer(code_only):
         hits.add(re.sub(r"\s+", "", match.group(0)))
-    if _RUST_NESTED_USE_NET_RE.search(code):
+    if _RUST_NESTED_USE_NET_RE.search(code_only):
         hits.add("std::net")
-    for match in _RUST_CMD_NEW_RE.finditer(code):
-        exe = _normalise_executable(match.group(1))
+    cmd_names = {"Command"} | set(_RUST_CMD_ALIAS_RE.findall(code_only))
+    cmd_pattern = "|".join(re.escape(name) for name in sorted(cmd_names))
+    cmd_re = re.compile(rf'\b(?:{cmd_pattern})\s*::\s*new\s*\(\s*"__LIT_(\d+)__"\s*\)')
+    for match in cmd_re.finditer(code_only):
+        exe = _normalise_executable(literals[int(match.group(1))])
         if exe in NETWORK_EXECUTABLES:
             hits.add(f"exec:{exe}")
     return sorted(hits)
@@ -344,7 +440,7 @@ def python_network_exec_violations(source: str, filename: str = "<memory>") -> l
 
     hits: set[str] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
+        if not isinstance(node, ast.Call):
             continue
         is_exec_call = (
             isinstance(node.func, ast.Name) and node.func.id in direct_exec_aliases
@@ -358,7 +454,14 @@ def python_network_exec_violations(source: str, filename: str = "<memory>") -> l
         )
         if not is_exec_call:
             continue
-        arg0 = node.args[0]
+        arg0: ast.AST | None = node.args[0] if node.args else None
+        if arg0 is None:
+            for kw in node.keywords:
+                if kw.arg in _EXEC_KWARGS:
+                    arg0 = kw.value
+                    break
+        if arg0 is None:
+            continue
         raw_cmd: str | None = None
         if isinstance(arg0, (ast.List, ast.Tuple)) and arg0.elts:
             raw_cmd = _const_str(arg0.elts[0])
@@ -490,16 +593,20 @@ class BoundaryTests(unittest.TestCase):
         bad_rust = (
             "use std::{fs, net::TcpStream};\n"
             "use core::net::SocketAddr;\n"
-            'fn fetch() { let _ = std::process::Command::new("curl.exe"); }\n'
+            "use std::process::Command as Cmd;\n"
+            'fn fetch() { let _ = std::process::Command::new("curl.exe"); let _ = Cmd::new(r#"wget"#); }\n'
         )
         good_rust = (
             "// Offline module: no std::net or TcpStream\n"
-            "/* core::net is intentionally unused */\n"
+            "/* outer /* nested */ core::net is unused */\n"
+            "let quote = '\"';\n"
+            'let msg = "diagnostic: std::net::TcpStream and Command::new(\\"curl\\") // inside string";\n'
+            'let raw = r#"/* still string */ core::net::UdpSocket Command::new("wget")"#;\n'
             'fn ok() { let _ = std::process::Command::new("git"); }\n'
         )
         self.assertEqual(
             rust_network_violations(bad_rust),
-            ["TcpStream", "core::net", "exec:curl", "std::net"],
+            ["TcpStream", "core::net", "exec:curl", "exec:wget", "std::net"],
         )
         self.assertEqual(rust_network_violations(good_rust), [])
 
@@ -533,8 +640,9 @@ class BoundaryTests(unittest.TestCase):
             "m1 = __import__('httpx')\n"
             "m2 = importlib.import_module('socket')\n"
             "sp.run(['curl', 'https://example.invalid'])\n"
-            "sp_run(['/usr/bin/wget', 'https://example.invalid'])\n"
-            "o.system('nc example.invalid 80')\n"
+            "sp_run(args=['/usr/bin/wget', 'https://example.invalid'])\n"
+            "sp.Popen(args='ftp example.invalid')\n"
+            "o.system(command='nc example.invalid 80')\n"
             "popen('ssh host')\n"
         )
         good_py = (
@@ -542,6 +650,7 @@ class BoundaryTests(unittest.TestCase):
             "from urllib.parse import urlsplit\n"
             "import decimal\n"
             "subprocess.run(['git', 'status'])\n"
+            "subprocess.run(args=['git', 'diff'])\n"
         )
         self.assertEqual(
             python_forbidden_imports(bad_py, PYTHON_NETWORK_MODULES),
@@ -550,7 +659,7 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(python_forbidden_imports(good_py, PYTHON_NETWORK_MODULES), [])
         self.assertEqual(
             python_network_exec_violations(bad_py),
-            ["exec:curl", "exec:nc", "exec:ssh", "exec:wget"],
+            ["exec:curl", "exec:ftp", "exec:nc", "exec:ssh", "exec:wget"],
         )
         self.assertEqual(python_network_exec_violations(good_py), [])
 
