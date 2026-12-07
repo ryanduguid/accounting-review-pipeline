@@ -80,7 +80,7 @@ impl Json {
         }
     }
 
-    #[cfg(feature = "probe")]
+    #[cfg(any(test, feature = "probe"))]
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Json> {
         match self {
             Json::Object(pairs) => pairs.iter_mut().find(|(k, _)| k.is(key)).map(|(_, v)| v),
@@ -108,7 +108,7 @@ impl Json {
         }
     }
 
-    #[cfg(feature = "probe")]
+    #[cfg(any(test, feature = "probe"))]
     pub fn as_array_mut(&mut self) -> Option<&mut [Json]> {
         match self {
             Json::Array(items) => Some(items),
@@ -630,6 +630,7 @@ fn write_canonical(out: &mut String, value: &Json) {
 }
 
 /// `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`.
+#[cfg(any(test, feature = "probe"))]
 pub fn canonical(value: &Json) -> String {
     let mut out = String::new();
     write_canonical(&mut out, value);
