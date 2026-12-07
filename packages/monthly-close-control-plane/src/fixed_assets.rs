@@ -98,13 +98,7 @@ fn load(
                 "The register must belong to one tenant; review each tenant separately.".into(),
             );
         }
-        if row.text("Currency", false)? != currency {
-            return Err(format!(
-                "{path}: row {} is not in the declared --currency {}.",
-                row.number,
-                pytext::repr(currency)
-            ));
-        }
+        row.check_currency(currency)?;
         let asset = asset(&row, &path, report_date)?;
         if assets.iter().any(|seen| seen.id == asset.id) {
             return Err(format!(

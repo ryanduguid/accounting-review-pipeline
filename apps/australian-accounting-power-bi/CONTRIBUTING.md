@@ -16,14 +16,7 @@ Thank you for your interest in improving Australian Accounting Power BI.
 Work from `apps/australian-accounting-power-bi/` in [Accounting Review Pipeline](https://github.com/ryanduguid/accounting-review-pipeline). Keep the root [Xero trial-balance contract](../../contracts/xero-trial-balance-v1/) as the data-only authority. Run the native fabricated-data refresh and inspect all 6 report pages in Power BI Desktop before claiming native validation; the commands below check structure only.
 
 1. Clone the repository and inspect or edit TMDL / M files using your preferred code editor (VS Code with TMDL extension, Tabular Editor, or Power BI Desktop with developer mode enabled).
-2. Run automated test suites:
-   ```bash
-   cargo fmt --check
-   cargo clippy --locked --all-targets --all-features -- -D warnings
-   cargo test --locked --all-features
-   npm ci --ignore-scripts
-   npx --no-install powerbi-report-author validate australian-accounting-power-bi.Report
-   ```
+2. Run the checks in the README's [Verification and automated testing](README.md#verification-and-automated-testing) section.
 3. Submit a pull request adhering to Conventional Commits format (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`).
 
 For changes to financial measures, relationships or date filters, also run

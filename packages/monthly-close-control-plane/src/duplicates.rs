@@ -73,13 +73,7 @@ fn load(source: &SourceSnapshot, currency: &str) -> Result<(String, Vec<Document
                 "Documents must belong to one tenant; review each tenant separately.".into(),
             );
         }
-        if text("Currency")? != currency {
-            return Err(format!(
-                "{path}: row {} is not in the declared --currency {}.",
-                row.number,
-                pytext::repr(currency)
-            ));
-        }
+        row.check_currency(currency)?;
         let refuse = |what: String| Err(format!("{path}: row {} {what}", row.number));
         let kind = text("Kind")?;
         if !["BILL", "PAYMENT"].contains(&kind.as_str()) {

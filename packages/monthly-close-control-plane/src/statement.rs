@@ -104,12 +104,7 @@ fn parse(row: &loader::CsvRow, path: &str, source: &SourceSnapshot, currency: &s
         };
         Err(format!("{path}: row {} {field} {rest}", row.number))
     };
-    if text("Currency")? != currency {
-        return refuse(format!(
-            "is not in the declared --currency {}.",
-            pytext::repr(currency)
-        ));
-    }
+    row.check_currency(currency)?;
     let Ok(page) = text("Page")?.parse::<u32>() else {
         return refuse("Page must be a whole number from 1.".into());
     };

@@ -8,11 +8,13 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+pub static NEXT: AtomicUsize = AtomicUsize::new(0);
+
 pub struct Scratch(pub PathBuf);
 impl Scratch {
     pub fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
             let path = std::env::temp_dir().join(format!(
                 "xero-service-contract-{}-{}",
                 std::process::id(),

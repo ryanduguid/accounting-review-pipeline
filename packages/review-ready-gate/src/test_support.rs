@@ -20,13 +20,15 @@ pub fn copy_example(name: &str, destination: &Path) {
         fs::copy(entry.path(), destination.join(entry.file_name())).unwrap();
     }
 }
-pub fn ready_pack() -> crate::models::ReadinessPack {
+pub fn review(profile: &str, dir: &Path) -> crate::Result<crate::models::ReadinessPack> {
     crate::engine::review_pack(
-        "bas",
-        &examples().join("bas-ready"),
+        profile,
+        dir,
         None,
         crate::decimal::Decimal::parse("0.01").unwrap(),
         &[],
     )
-    .unwrap()
+}
+pub fn ready_pack() -> crate::models::ReadinessPack {
+    review("bas", &examples().join("bas-ready")).unwrap()
 }

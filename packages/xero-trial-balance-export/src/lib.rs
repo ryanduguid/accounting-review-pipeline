@@ -55,51 +55,24 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub mod compat_probe;
 
 #[cfg(test)]
+#[path = "../tests/support/scratch.rs"]
+mod scratch;
+
+#[cfg(test)]
 mod testing {
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    pub struct Scratch(pub PathBuf);
-    impl Scratch {
-        pub fn new() -> Self {
-            // Skip names an earlier process left behind; any other failure stops.
-            let mut created = Ok(());
-            let path = std::iter::repeat_with(|| {
-                // nosemgrep: rust.lang.security.temp-dir.temp-dir
-                std::env::temp_dir().join(format!(
-                    "xero-rust-test-{}-{}",
-                    std::process::id(),
-                    NEXT.fetch_add(1, Ordering::Relaxed)
-                ))
-            })
-            .find(|path| {
-                created = fs::create_dir(path);
-                !created
-                    .as_ref()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
-            })
-            .expect("names never run out");
-            created.expect("scratch directory");
-            Self(path)
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).expect("remove owned test directory");
-        }
-    }
+    use super::scratch;
+    pub use scratch::Scratch;
 
     #[test]
     fn scratch_skips_names_an_earlier_process_left_behind() {
-        let next = NEXT.load(Ordering::Relaxed);
+        use std::{fs, path::PathBuf, sync::atomic::Ordering};
+        let next = scratch::NEXT.load(Ordering::Relaxed);
         // Occupy the next names; another test may take some first, so remove only ours.
         let left: Vec<PathBuf> = (next..next + 64)
             .map(|n| {
                 // nosemgrep: rust.lang.security.temp-dir.temp-dir
-                std::env::temp_dir().join(format!("xero-rust-test-{}-{n}", std::process::id()))
+                std::env::temp_dir()
+                    .join(format!("xero-service-contract-{}-{n}", std::process::id()))
             })
             .filter(|path| fs::create_dir(path).is_ok())
             .collect();

@@ -219,20 +219,10 @@ impl Record {
                 self.state = State::InQuotedField;
                 self.add_char('"')
             }
-            Some(',') => {
-                self.save_field();
-                self.state = State::StartField;
-                Ok(())
+            Some(ch) if self.strict && !matches!(ch, ',' | '\n' | '\r') => {
+                Err(CsvError::AfterQuote)
             }
-            None | Some('\n' | '\r') => {
-                self.end_line(c);
-                Ok(())
-            }
-            Some(_) if self.strict => Err(CsvError::AfterQuote),
-            Some(ch) => {
-                self.state = State::InField;
-                self.add_char(ch)
-            }
+            _ => self.unquoted(c),
         }
     }
 }
@@ -430,12 +420,6 @@ impl<R: std::io::BufRead> StreamDictReader<R> {
             }
         }
     }
-
-    pub fn next_row(&mut self) -> Option<Result<Row, CsvStreamError>> {
-        let width = self.fieldnames.as_ref()?.len();
-        self.next_record()
-            .map(|res| res.map(|row| map_row(row, width)))
-    }
 }
 
 /// The excel dialect's minimal quoting and CRLF record terminator.
@@ -580,34 +564,7 @@ mod tests {
         );
     }
 
-    enum Step {
-        Interrupt,
-        Bytes(&'static [u8]),
-        OtherErr,
-    }
-
-    struct FaultReader(std::collections::VecDeque<Step>);
-
-    impl std::io::Read for FaultReader {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            match self.0.pop_front() {
-                Some(Step::Interrupt) => Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "interrupted",
-                )),
-                Some(Step::Bytes(bytes)) => {
-                    let n = buf.len().min(bytes.len());
-                    buf[..n].copy_from_slice(&bytes[..n]);
-                    if n < bytes.len() {
-                        self.0.push_front(Step::Bytes(&bytes[n..]));
-                    }
-                    Ok(n)
-                }
-                Some(Step::OtherErr) => Err(std::io::Error::other("read failed")),
-                None => Ok(0),
-            }
-        }
-    }
+    use crate::test_support::{FaultReader, Step};
 
     #[test]
     fn stream_dict_reader_matches_physical_lines_and_reports_stream_errors() {
@@ -617,17 +574,14 @@ mod tests {
             StreamDictReader::new(BufReader::with_capacity(3, Cursor::new(input.as_bytes())))
                 .unwrap();
         assert_eq!(reader.line_num(), 1);
-        let first = reader.next_row().unwrap().unwrap();
         assert_eq!(
-            first.values,
-            [Some("First\r\nSecond".into()), Some("1".into())]
+            reader.next_record().unwrap().unwrap(),
+            vec!["First\r\nSecond", "1"]
         );
         assert_eq!(reader.line_num(), 4);
-        let short = reader.next_row().unwrap().unwrap();
-        assert_eq!(short.values, [Some("1".into()), None]);
-        assert!(!short.has_extra);
-        assert!(reader.next_row().unwrap().unwrap().has_extra);
-        assert!(reader.next_row().is_none());
+        assert_eq!(reader.next_record().unwrap().unwrap(), vec!["1"]);
+        assert_eq!(reader.next_record().unwrap().unwrap(), vec!["1", "2", "3"]);
+        assert!(reader.next_record().is_none());
 
         let bom_only = StreamDictReader::new(Cursor::new(b"\xef\xbb\xbf")).unwrap();
         assert!(bom_only.fieldnames.is_none());
@@ -636,11 +590,11 @@ mod tests {
             Err(CsvStreamError::Utf8)
         ));
         let mut bad_row = StreamDictReader::new(Cursor::new(b"A,B\n\"\"\"x\",1\n")).unwrap();
-        assert!(bad_row.next_row().unwrap().is_ok());
+        assert!(bad_row.next_record().unwrap().is_ok());
         let newline = format!("A,B\n{}", "x".repeat(FIELD_LIMIT + 1));
         let mut long_row = StreamDictReader::new(Cursor::new(newline.as_bytes())).unwrap();
         assert!(matches!(
-            long_row.next_row(),
+            long_row.next_record(),
             Some(Err(CsvStreamError::Csv(CsvError::FieldLimit)))
         ));
         let mut unclosed_eof = StreamDictReader::new(Cursor::new(b"A,B\n1,\"unclosed")).unwrap();
@@ -671,10 +625,7 @@ mod tests {
             ),
         ))
         .unwrap();
-        assert_eq!(
-            retried.next_row().unwrap().unwrap().values[1].as_deref(),
-            Some("2")
-        );
+        assert_eq!(retried.next_record().unwrap().unwrap()[1], "2");
         assert!(retried.validate_remaining().is_ok());
 
         let cr_err = StreamDictReader::new(BufReader::with_capacity(
@@ -688,7 +639,7 @@ mod tests {
     fn stream_dict_reader_validates_remaining_tail_and_header_limit() {
         use std::io::{BufReader, Cursor};
         let mut tail_utf8 = StreamDictReader::new(Cursor::new(b"A,B\n1,2\n\xff\n")).unwrap();
-        let _ = tail_utf8.next_row().unwrap().unwrap();
+        let _ = tail_utf8.next_record().unwrap().unwrap();
         assert!(matches!(
             tail_utf8.validate_remaining(),
             Err(CsvStreamError::Utf8)

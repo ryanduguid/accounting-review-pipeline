@@ -84,11 +84,7 @@ Public Sub AddReviewerLine(ByVal ws As Worksheet)
     Set c = ws.Cells.Find(What:="*", LookIn:=xlFormulas, LookAt:=xlPart, _
         SearchOrder:=xlByRows, SearchDirection:=xlPrevious, _
         SearchFormat:=False)
-    If c Is Nothing Then
-        lastRow = 0
-    Else
-        lastRow = c.Row
-    End If
+    If Not c Is Nothing Then lastRow = c.Row
 
     ws.Cells(lastRow + 2, 1).Value = "Reviewed by: ______________    Date: ____________"
     ws.Cells(lastRow + 2, 1).Font.Italic = True

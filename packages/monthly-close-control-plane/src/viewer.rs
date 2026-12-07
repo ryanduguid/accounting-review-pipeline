@@ -17,12 +17,7 @@ use std::{
     path::Path,
 };
 
-pub const PACK_NAMES: [&str; 4] = [
-    "close-review-pack.json",
-    "close-summary.md",
-    "exceptions.csv",
-    "client-queries.csv",
-];
+pub const PACK_NAMES: [&str; 4] = report::PACK_FILE_NAMES;
 const J: &str = PACK_NAMES[0];
 const S: &str = PACK_NAMES[1];
 const C: &str = PACK_NAMES[2];
@@ -731,6 +726,12 @@ fn expected_scope(document: &Json, register: bool) -> Result<Vec<String>> {
             document.at("client_queries").as_array().unwrap().len()
         ));
     }
+    lines.extend(scope_tail(document)?);
+    Ok(lines)
+}
+/// The scope lines after the counts: controls, GST tolerances, redactions and the producer.
+fn scope_tail(document: &Json) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
     if document.get("controls_not_run").is_some() {
         let skipped = join_strings(string_list(document, "controls_not_run")?, ", ");
         lines.push(format!(
@@ -743,15 +744,13 @@ fn expected_scope(document: &Json, register: bool) -> Result<Vec<String>> {
             document,
         )));
     }
-    lines.extend(scope_tail(document));
+    lines.extend(
+        gst_tolerance_line(document)
+            .into_iter()
+            .chain(report::redaction_line(document.get("redacted_credentials")))
+            .chain(document.get("producer").map(report::producer_line)),
+    );
     Ok(lines)
-}
-/// The scope lines after the controls: GST tolerances, redactions and the producer.
-fn scope_tail(document: &Json) -> impl Iterator<Item = String> {
-    gst_tolerance_line(document)
-        .into_iter()
-        .chain(report::redaction_line(document.get("redacted_credentials")))
-        .chain(document.get("producer").map(report::producer_line))
 }
 fn gst_tolerance_line(document: &Json) -> Option<String> {
     let thresholds = document.at("thresholds");
@@ -1505,19 +1504,7 @@ pub fn render_verified(pack: &VerifiedPack) -> Result<String> {
             queries.as_array().unwrap().len()
         ));
     }
-    if document.get("controls_not_run").is_some() {
-        let skipped = join_strings(string_list(document, "controls_not_run")?, ", ");
-        lines.push(format!(
-            "- Controls not run: {}.",
-            if skipped.is_empty() { "none" } else { &skipped }
-        ));
-    }
-    if document.get("required_controls").is_some() {
-        lines.push(report::required_controls_line(&required_control_runs(
-            document,
-        )));
-    }
-    lines.extend(scope_tail(document));
+    lines.extend(scope_tail(document)?);
     lines.extend([String::new(), "Source evidence".into(), String::new()]);
     let sources = document.at("source_sha256");
     for key in keys(sources) {

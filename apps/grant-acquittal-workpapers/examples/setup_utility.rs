@@ -125,10 +125,7 @@ fn system_command(command: &[String], env_vars: &[(&str, &str)]) -> Result<Comma
         return Err("empty command".into());
     };
     let mut cmd = Command::new(resolve_program(program, path_override(env_vars)));
-    cmd.args(args).stdin(Stdio::null());
-    for &(k, v) in env_vars {
-        cmd.env(k, v);
-    }
+    cmd.args(args).stdin(Stdio::null()).envs(env_vars.iter().copied());
     Ok(cmd)
 }
 
@@ -606,10 +603,7 @@ fn setup(ops: &dyn Ops, source: &Path, workspace: &Path, replay_manifest: Option
             return Err(format!("Install {tool} and put it on PATH before running setup"));
         }
     }
-    let revisions = match replay_manifest {
-        Some(path) => Some(replay_revisions(path)?),
-        None => None,
-    };
+    let revisions = replay_manifest.map(replay_revisions).transpose()?;
     let workspace = resolve_path(workspace)?;
     let mut pipeline = pipeline_root(source)?;
     if revisions.is_none() && !has_driver(&pipeline) {
@@ -1328,6 +1322,25 @@ mod tests {
         );
     }
 
+    fn run_summary(ops: &dyn Ops, pipe: &Path, ws: &Path, target: &Path) -> (i32, Vec<u8>, Vec<u8>) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = [
+            "--workspace".into(),
+            oserror::path_text(ws),
+            "--summary".into(),
+            oserror::path_text(target),
+        ];
+        let code = run_main(
+            ops,
+            &pipe.join(GRANT_PROJECT),
+            "setup_utility",
+            &args,
+            &mut out,
+            &mut err,
+        );
+        (code, out, err)
+    }
+
     #[test]
     fn summary_appends_and_failed_setup_never_reads_old_results() {
         let temp = TempDir::new("setup-summary");
@@ -1338,21 +1351,7 @@ mod tests {
         fs::write(existing_ws.join("results/summary.md"), "Fixture checks passed.").unwrap();
         let target = temp.join("summary.md");
         fs::write(&target, "Earlier step\n").unwrap();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let args = [
-            "--workspace".into(),
-            oserror::path_text(&existing_ws),
-            "--summary".into(),
-            oserror::path_text(&target),
-        ];
-        let code = run_main(
-            &default_stub(None),
-            &pipe.join(GRANT_PROJECT),
-            "setup_utility",
-            &args,
-            &mut out,
-            &mut err,
-        );
+        let (code, _, _) = run_summary(&default_stub(None), &pipe, &existing_ws, &target);
         assert_eq!(code, 1);
         let text = fs::read_to_string(&target).unwrap();
         assert!(
@@ -1369,21 +1368,7 @@ mod tests {
         fake_pipeline(&pipe, true);
         let ws = temp.join("new ws");
         for bad_target in [pipe.join("summary.md"), ws.join("summary.md")] {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let args = [
-                "--workspace".into(),
-                oserror::path_text(&ws),
-                "--summary".into(),
-                oserror::path_text(&bad_target),
-            ];
-            let code = run_main(
-                &default_stub(None),
-                &pipe.join(GRANT_PROJECT),
-                "setup_utility",
-                &args,
-                &mut out,
-                &mut err,
-            );
+            let (code, _, err) = run_summary(&default_stub(None), &pipe, &ws, &bad_target);
             assert_eq!(code, 2);
             assert!(
                 String::from_utf8(err)
@@ -1399,21 +1384,7 @@ mod tests {
         let pipe = temp.join("pipeline");
         fake_pipeline(&pipe, true);
         let target = temp.join("summary.md");
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let args = [
-            "--workspace".into(),
-            oserror::path_text(&temp.join("ws-ok")),
-            "--summary".into(),
-            oserror::path_text(&target),
-        ];
-        let code = run_main(
-            &default_stub(None),
-            &pipe.join(GRANT_PROJECT),
-            "setup_utility",
-            &args,
-            &mut out,
-            &mut err,
-        );
+        let (code, _, err) = run_summary(&default_stub(None), &pipe, &temp.join("ws-ok"), &target);
         assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
         let text = fs::read_to_string(&target).unwrap();
         assert!(text.contains("Fixture checks passed") && text.contains("Detailed summary unavailable"));
@@ -1441,21 +1412,7 @@ mod tests {
             }),
         };
         let bad_target = temp.join("bad-sum.md");
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let args = [
-            "--workspace".into(),
-            oserror::path_text(&temp.join("ws-bad")),
-            "--summary".into(),
-            oserror::path_text(&bad_target),
-        ];
-        let code = run_main(
-            &bad_stub,
-            &pipe.join(GRANT_PROJECT),
-            "setup_utility",
-            &args,
-            &mut out,
-            &mut err,
-        );
+        let (code, out, err) = run_summary(&bad_stub, &pipe, &temp.join("ws-bad"), &bad_target);
         assert_eq!(code, 1);
         assert!(String::from_utf8(out).unwrap().contains("Accounting examples verified"));
         assert!(
@@ -1488,24 +1445,7 @@ mod tests {
             }),
         };
         let target = temp.join("summary.md");
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let args = [
-            "--workspace".into(),
-            oserror::path_text(&temp.join("partial")),
-            "--summary".into(),
-            oserror::path_text(&target),
-        ];
-        assert_eq!(
-            run_main(
-                &stub,
-                &pipe.join(GRANT_PROJECT),
-                "setup_utility",
-                &args,
-                &mut out,
-                &mut err
-            ),
-            1
-        );
+        assert_eq!(run_summary(&stub, &pipe, &temp.join("partial"), &target).0, 1);
         let text = fs::read_to_string(&target).unwrap();
         assert!(text.contains("Setup failed") && !text.contains("Fixture checks passed"));
     }

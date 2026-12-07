@@ -178,14 +178,7 @@ On non-Windows systems the project retains its existing plaintext JSON cache as 
 
 ## Tests
 
-With the dependencies installed, run the offline regression suite from this
-component directory (`packages/xero-trial-balance-export`):
-
-```bash
-cargo fmt --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-features
-```
+Run the offline regression suite listed in [CONTRIBUTING.md](CONTRIBUTING.md#local-verification) from `packages/xero-trial-balance-export`.
 
 ## Power BI failure modes
 

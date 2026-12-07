@@ -460,9 +460,6 @@ impl<'a> Parser<'a> {
                 Some(',') => idx = self.skip_ws(idx + 1),
                 _ => return Err(self.fail("Expecting ',' delimiter", idx)),
             }
-            if self.at(idx) == Some(']' as u32) {
-                return Err(self.fail("Expecting value", idx));
-            }
         }
     }
 
@@ -493,9 +490,6 @@ impl<'a> Parser<'a> {
                     Some('}') => break,
                     Some(',') => idx = self.skip_ws(idx + 1),
                     _ => return Err(self.fail("Expecting ',' delimiter", idx)),
-                }
-                if self.at(idx) == Some('}' as u32) {
-                    return Err(self.fail("Expecting property name enclosed in double quotes", idx));
                 }
             }
         }
@@ -575,8 +569,7 @@ pub fn float_repr(value: f64) -> String {
         } else {
             format!(".{rest}")
         };
-        let exp_sign = if exponent < 0 { '-' } else { '+' };
-        return format!("{sign}{first}{rest}e{exp_sign}{:02}", exponent.abs());
+        return format!("{sign}{first}{rest}e{exponent:+03}");
     }
     let n = digits.len() as i32;
     if decpt <= 0 {

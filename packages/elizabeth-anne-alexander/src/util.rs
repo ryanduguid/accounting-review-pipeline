@@ -183,11 +183,7 @@ impl Env {
     }
 
     fn absolute(&self, path: &Path) -> PathBuf {
-        if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.cwd.join(path)
-        }
+        self.cwd.join(path)
     }
 
     /// `path_within(path, build_root(), ...)` for a command-line path.

@@ -619,8 +619,7 @@ pub fn float_repr(value: f64) -> String {
         } else {
             format!(".{rest}")
         };
-        let exp_sign = if exponent < 0 { '-' } else { '+' };
-        return format!("{sign}{first}{rest}e{exp_sign}{:02}", exponent.abs());
+        return format!("{sign}{first}{rest}e{exponent:+03}");
     }
     let n = digits.len() as i32;
     if decpt <= 0 {

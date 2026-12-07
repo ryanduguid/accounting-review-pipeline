@@ -265,7 +265,7 @@ fn read_state(control: &Path) -> io::Result<State> {
         || state
             .at("format")
             .as_plain_int()
-            .is_none_or(|v| pyjson::int_cmp(v, 1) != std::cmp::Ordering::Equal)
+            .is_none_or(|v| *v != num_bigint::BigInt::from(1))
     {
         return Err(unsupported());
     }

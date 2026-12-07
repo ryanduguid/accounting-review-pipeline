@@ -117,6 +117,13 @@ impl Corpus {
             ],
         );
     }
+    fn view(&mut self, name: impl AsRef<str>, path: &Path) {
+        self.push(
+            name,
+            "view",
+            vec![("pack", Json::str(&path.to_string_lossy()))],
+        );
+    }
 }
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -580,21 +587,13 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
     );
     let private_files = probe::render_pack(&private_finding)?;
     let private_path = save_pack(scratch, "private-finding", &private_files)?;
-    c.push(
-        "view-private-finding",
-        "view",
-        vec![("pack", Json::str(&private_path.to_string_lossy()))],
-    );
+    c.view("view-private-finding", &private_path);
     let mut changed = private_files.clone();
     changed[2] = String::from_utf8(changed[2].clone())?
         .replace("Reason-\u{10f7ff}\u{10f800}", "edited")
         .into_bytes();
     let path = save_pack(scratch, "private-finding-mismatch", &changed)?;
-    c.push(
-        "view-private-finding-mismatch",
-        "view",
-        vec![("pack", Json::str(&path.to_string_lossy()))],
-    );
+    c.view("view-private-finding-mismatch", &path);
     let mut private_threshold = not_ready.clone();
     set(
         &mut private_threshold,
@@ -604,17 +603,9 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
     let mut changed = base.clone();
     changed[0] = probe::encode(&private_threshold).into_bytes();
     let path = save_pack(scratch, "private-threshold", &changed)?;
-    c.push(
-        "view-private-threshold",
-        "view",
-        vec![("pack", Json::str(&path.to_string_lossy()))],
-    );
+    c.view("view-private-threshold", &path);
     for (name, path) in [("ready", &ready_dir), ("not-ready", &not_dir)] {
-        c.push(
-            format!("view-{name}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("view-{name}"), path);
     }
     let mut saved = vec![
         ("ready".to_owned(), ready_dir),
@@ -677,11 +668,7 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
         let mut files = base.clone();
         files[0] = (probe::encode(&document) + "\n").into_bytes();
         let path = save_pack(scratch, &format!("invalid-{name}"), &files)?;
-        c.push(
-            format!("view-invalid-{name}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("view-invalid-{name}"), &path);
     }
     for (i, replacement) in ["READY", "NOT_READY", "BLOCKED", "WRONG"]
         .iter()
@@ -696,11 +683,7 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
             )
             .into_bytes();
         let path = save_pack(scratch, &format!("summary-status-{i}"), &files)?;
-        c.push(
-            format!("view-summary-status-{i}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("view-summary-status-{i}"), &path);
     }
     let summary = String::from_utf8(base[1].clone())?;
     for (i, text) in [
@@ -727,11 +710,7 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
         let mut files = base.clone();
         files[1] = text.as_bytes().to_vec();
         let path = save_pack(scratch, &format!("summary-edit-{i}"), &files)?;
-        c.push(
-            format!("view-summary-edit-{i}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("view-summary-edit-{i}"), &path);
     }
     let csv = String::from_utf8(base[2][3..].to_vec())?;
     for (i, text) in [
@@ -748,11 +727,7 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
         let mut files = base.clone();
         files[2] = text.as_bytes().to_vec();
         let path = save_pack(scratch, &format!("csv-edit-{i}"), &files)?;
-        c.push(
-            format!("view-csv-edit-{i}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("view-csv-edit-{i}"), &path);
     }
     let mut legacy = ready.clone();
     remove(&mut legacy, "controls_not_run");
@@ -789,11 +764,7 @@ fn saved_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
         ("private-unicode", private_unicode),
     ] {
         let path = save_pack_document(scratch, name, &document)?;
-        c.push(
-            format!("view-{name}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("view-{name}"), &path);
         saved.push((name.into(), path));
     }
     for (before, old) in &saved {
@@ -1012,11 +983,7 @@ fn document_packs(c: &mut Corpus, root: &Path, scratch: &Path) -> Result<()> {
             }
         }
         let path = save_pack_document(scratch, &format!("document-{mutation}"), &document)?;
-        c.push(
-            format!("document-view-{mutation}"),
-            "view",
-            vec![("pack", Json::str(&path.to_string_lossy()))],
-        );
+        c.view(format!("document-view-{mutation}"), &path);
         c.push(
             format!("document-compare-{mutation}"),
             "compare",

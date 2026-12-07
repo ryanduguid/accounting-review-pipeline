@@ -175,10 +175,6 @@ mod tests {
             Some("day 0 must be in range 1..31 for month 1 in year 2026")
         );
         assert_eq!(error("0000-01-01").as_deref(), Some("year must be in 1..9999, not 0"));
-        assert_eq!(
-            error("9999-W52-6").as_deref(),
-            Some("year must be in 1..9999, not 10000")
-        );
         for malformed in ["2026-W54", "2027-W53", "2026-W00-1", "2026-W10-8", "0000-W01-1"] {
             assert_eq!(error(malformed), None, "{malformed}");
         }

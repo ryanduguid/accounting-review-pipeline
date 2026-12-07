@@ -174,8 +174,7 @@ can release one component per namespaced tag. That is why Monthly Close Controls
 `packages/monthly-close-controls/`; see `AGENTS.md` and `IMPORTS.md`.
 
 The root `pyproject.toml`, `uv.lock` and `justfile` are a development
-entrypoint only: `uv sync` then `just test` sets up and verifies a fresh clone from the top
-(see `CONTRIBUTING.md`). Run a component's own checks from its directory with its documented
+entrypoint only (see [Development](#development) and `CONTRIBUTING.md`). Run a component's own checks from its directory with its documented
 commands. Only the root `.github/workflows/` are active. `IMPORTS.md` records source identities, tree digests
 and import records. The source repositories are retired, so their GitHub releases and tags
 are no longer hosted; some of those versions remain on PyPI. Later releases use

@@ -149,12 +149,7 @@ impl Amount {
                 magnitude += 1u8;
             }
         }
-        let digits = magnitude.to_string();
-        let digits = if digits.len() < 3 {
-            format!("{:0>3}", digits)
-        } else {
-            digits
-        };
+        let digits = format!("{magnitude:03}");
         let split = digits.len() - 2;
         let mut grouped = String::new();
         for (index, ch) in digits[..split].chars().enumerate() {

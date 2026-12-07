@@ -23,42 +23,6 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-/// Proleptic Gregorian ordinal with 0001-01-01 as day 1, as `date.toordinal`.
-fn ordinal(year: i32, month: u32, day: u32) -> i64 {
-    let y = (year - 1) as i64;
-    let before_year = y * 365 + y / 4 - y / 100 + y / 400;
-    let before_month: u32 = (1..month).map(|m| days_in_month(year, m)).sum();
-    before_year + before_month as i64 + day as i64
-}
-
-fn from_ordinal(mut n: i64) -> Option<Date> {
-    if n < 1 {
-        return None;
-    }
-    let mut year = 1;
-    // Step by 400-year cycles (146097 days), then single years.
-    year += ((n - 1) / 146_097 * 400) as i32;
-    n = (n - 1) % 146_097 + 1;
-    loop {
-        let len = if is_leap(year) { 366 } else { 365 };
-        if n <= len {
-            break;
-        }
-        n -= len;
-        year += 1;
-    }
-    let mut month = 1;
-    while n > days_in_month(year, month) as i64 {
-        n -= days_in_month(year, month) as i64;
-        month += 1;
-    }
-    (year <= 9999).then_some(Date {
-        year,
-        month,
-        day: n as u32,
-    })
-}
-
 impl Date {
     pub fn new(year: i32, month: u32, day: u32) -> Option<Date> {
         ((1..=9999).contains(&year) && (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month))
@@ -68,10 +32,6 @@ impl Date {
     /// `str(date)`.
     pub fn iso(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
-    }
-
-    fn next_day(&self) -> Option<Date> {
-        from_ordinal(ordinal(self.year, self.month, self.day) + 1)
     }
 }
 
@@ -336,7 +296,7 @@ fn validate(parts: Parts) -> Result<(), TimestampError> {
         return Err(TimestampError::Invalid);
     }
     if hour == 24 {
-        if minute != 0 || second != 0 || micro != 0 || date.next_day().is_none() {
+        if minute != 0 || second != 0 || micro != 0 || (date.year == 9999 && date.month == 12 && date.day == 31) {
             return Err(TimestampError::Invalid);
         }
     } else if hour > 23 {
@@ -355,13 +315,6 @@ fn validate(parts: Parts) -> Result<(), TimestampError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ordinals_before_the_first_day_of_year_one_have_no_date() {
-        assert_eq!(from_ordinal(0), None);
-        assert_eq!(from_ordinal(-1), None);
-        assert_eq!(from_ordinal(1).map(|d| d.iso()).as_deref(), Some("0001-01-01"));
-    }
 
     #[test]
     fn date_grammar_matches_cpython() {

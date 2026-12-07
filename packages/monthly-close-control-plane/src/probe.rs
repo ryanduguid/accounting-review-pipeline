@@ -854,18 +854,7 @@ fn operation(request: &Json) -> Result<Json> {
             if top < &1.into() {
                 return Err("--top must be at least 1.".into());
             }
-            let Json::Object(pairs) = request.at("payloads") else {
-                return Err("invalid probe payloads".into());
-            };
-            let payloads = pairs
-                .iter()
-                .map(|(name, value)| {
-                    Ok((
-                        name.to_utf8().ok_or("invalid probe filename")?,
-                        unhex(&text(value)?)?,
-                    ))
-                })
-                .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+            let payloads = payloads(request.at("payloads"))?;
             let pack = crate::viewer::verify_payloads(&payloads)?;
             let source = snapshot(request.at("transactions"))?;
             let result = crate::drivers::drivers_with(
@@ -901,18 +890,7 @@ fn operation(request: &Json) -> Result<Json> {
                 .collect(),
         )),
         "verify" => {
-            let Json::Object(pairs) = request.at("payloads") else {
-                return Err("invalid probe payloads".into());
-            };
-            let payloads = pairs
-                .iter()
-                .map(|(name, value)| {
-                    Ok((
-                        name.to_utf8().ok_or("invalid probe filename")?,
-                        unhex(&text(value)?)?,
-                    ))
-                })
-                .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+            let payloads = payloads(request.at("payloads"))?;
             let verified = crate::viewer::verify_payloads(&payloads)?;
             let hashes = Json::Object(
                 verified

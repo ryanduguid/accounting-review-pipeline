@@ -70,6 +70,8 @@ fn tool(name: &str, description: &str, properties: Vec<(&str, Json)>, required: 
 fn tools() -> Json {
     let path = string_property;
     let currency = || string_property("three-letter currency, e.g. AUD");
+    let period_start = || string_property("first day of the period, YYYY-MM-DD");
+    let period_end = || string_property("last day of the period, YYYY-MM-DD");
     Json::Array(vec![
         tool(
             "view",
@@ -201,10 +203,7 @@ fn tools() -> Json {
                     ),
                 ),
                 ("currency", currency()),
-                (
-                    "period_end",
-                    string_property("last day of the period, YYYY-MM-DD"),
-                ),
+                ("period_end", period_end()),
             ],
             &["transactions", "currency", "period_end"],
         ),
@@ -217,14 +216,8 @@ fn tools() -> Json {
                     path("path, relative to the server's directory, of the document register CSV"),
                 ),
                 ("currency", currency()),
-                (
-                    "period_start",
-                    string_property("first day of the period, YYYY-MM-DD"),
-                ),
-                (
-                    "period_end",
-                    string_property("last day of the period, YYYY-MM-DD"),
-                ),
+                ("period_start", period_start()),
+                ("period_end", period_end()),
             ],
             &["documents", "currency", "period_start", "period_end"],
         ),
@@ -255,14 +248,8 @@ fn tools() -> Json {
                     path("path, relative to the server's directory, of the transaction lines CSV"),
                 ),
                 ("currency", currency()),
-                (
-                    "period_start",
-                    string_property("first day of the period, YYYY-MM-DD"),
-                ),
-                (
-                    "period_end",
-                    string_property("last day of the period, YYYY-MM-DD"),
-                ),
+                ("period_start", period_start()),
+                ("period_end", period_end()),
             ],
             &["lines", "currency", "period_start", "period_end"],
         ),
@@ -324,14 +311,8 @@ fn tools() -> Json {
                     ),
                 ),
                 ("currency", currency()),
-                (
-                    "period_start",
-                    string_property("first day of the period, YYYY-MM-DD"),
-                ),
-                (
-                    "period_end",
-                    string_property("last day of the period, YYYY-MM-DD"),
-                ),
+                ("period_start", period_start()),
+                ("period_end", period_end()),
                 (
                     "basis",
                     Json::object([
@@ -367,14 +348,8 @@ fn tools() -> Json {
                     ),
                 ),
                 ("currency", currency()),
-                (
-                    "period_start",
-                    string_property("first day of the period, YYYY-MM-DD"),
-                ),
-                (
-                    "period_end",
-                    string_property("last day of the period, YYYY-MM-DD"),
-                ),
+                ("period_start", period_start()),
+                ("period_end", period_end()),
             ],
             &["drafts", "posted", "currency", "period_start", "period_end"],
         ),

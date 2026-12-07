@@ -3,6 +3,7 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 use super::*;
+use std::collections::BTreeSet;
 
 #[test]
 #[allow(clippy::too_many_lines)]

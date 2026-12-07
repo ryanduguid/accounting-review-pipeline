@@ -258,11 +258,7 @@ pub fn rendered(pack: &Json) -> Result<Vec<(String, Vec<u8>)>> {
         .into_iter()
         .chain(["AgeDays", "ReviewNote"])
         .collect();
-    let bom = |value: String| {
-        let mut bytes = b"\xef\xbb\xbf".to_vec();
-        bytes.extend(value.as_bytes());
-        bytes
-    };
+    let bom = |value: String| crate::report::utf8_bom(&value);
     let mut files = vec![
         (
             "reconciliation.json".into(),

@@ -387,15 +387,11 @@ pub fn value_parts(value: &str) -> Result<Vec<String>> {
     Ok(parts)
 }
 
-pub fn literal(value: &str, insensitive: bool) -> String {
+fn literal(value: &str) -> String {
     value
         .chars()
         .map(|ch| {
-            let members = if insensitive {
-                pytext::ignorecase(ch as u32)
-            } else {
-                &[]
-            };
+            let members = pytext::ignorecase(ch as u32);
             if members.is_empty() {
                 format!("\\x{{{:X}}}", ch as u32)
             } else {
@@ -425,12 +421,12 @@ fn compile_value(value: &str) -> Result<Regex> {
     if parts.is_empty() {
         return Err("entity value has no token to match".into());
     }
-    let mut body = literal(&parts[0], true);
+    let mut body = literal(&parts[0]);
     for (i, part) in parts[1..].iter().enumerate() {
         // Atomic join: a token beginning '<br' cannot backtrack into a joiner.
         // Alternatives own different first characters; newline/BR owns its
         // following spaces. Runs are consumed whole, once per token boundary.
-        body.push_str(&format!("(?P<j{i}>(?>{}+)){}", regexes::JOIN_ATOM, literal(part, true)));
+        body.push_str(&format!("(?P<j{i}>(?>{}+)){}", regexes::JOIN_ATOM, literal(part)));
     }
     let word = regexes::WORD;
     fancy_regex::RegexBuilder::new(&format!(

@@ -216,10 +216,6 @@ fn as_at_date(title: &str) -> Option<String> {
     Some(date.to_string())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "validates the response before building rows"
-)]
 pub fn validated_rows(payload: &Json, date: &str) -> Result<Vec<report::Record>> {
     if !matches!(payload, Json::Object(_)) {
         return Err(Failure::message(
@@ -232,19 +228,14 @@ pub fn validated_rows(payload: &Json, date: &str) -> Result<Vec<report::Record>>
             "Empty Reports payload - check the date parameter and API scopes.",
         ));
     }
-    let Json::Array(reports) = reports else {
-        return Err(Failure::message(
-            "error: Xero Trial Balance response has an unexpected Reports shape.",
-        ));
+    let reports = match reports {
+        Json::Array(reports) if matches!(reports.first(), Some(Json::Object(_))) => reports,
+        _ => {
+            return Err(Failure::message(
+                "error: Xero Trial Balance response has an unexpected Reports shape.",
+            ));
+        }
     };
-    if !reports
-        .first()
-        .is_some_and(|r| matches!(r, Json::Object(_)))
-    {
-        return Err(Failure::message(
-            "error: Xero Trial Balance response has an unexpected Reports shape.",
-        ));
-    }
     if reports.len() != 1 {
         return Err(Failure::message(
             "error: Xero Trial Balance response must contain exactly one report.",

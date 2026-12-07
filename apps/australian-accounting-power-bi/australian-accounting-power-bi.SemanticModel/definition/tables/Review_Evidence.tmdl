@@ -135,8 +135,7 @@ table Review_Evidence
 				EvidenceColumns = {"ExceptionKey", "AccountID", "TransactionID", "Date", "Reference", "Description", "ValidationAmount"},
 				Extra = Table.NestedJoin(Actual, EvidenceColumns, Expected, EvidenceColumns, "ExpectedMatch", JoinKind.LeftAnti),
 				Missing = Table.NestedJoin(Expected, EvidenceColumns, Actual, EvidenceColumns, "ActualMatch", JoinKind.LeftAnti),
-				Complete = if not Table.IsEmpty(Table.SelectRowsWithErrors(Actual)) or not Table.IsEmpty(Extra) or not Table.IsEmpty(Missing) then error "Review evidence journal population or detail differs from the source." else Admitted,
-				Typed = Table.TransformColumnTypes(Complete, List.Transform(Table.ColumnNames(Complete), each {_, type text})),
-				Display = List.Accumulate({"Amount"}, Typed, (state, field) => Table.AddColumn(state, field & "Display", each Fx_MoneyDisplay(Record.Field(_, field)), type text))
+				Complete = if not Table.IsEmpty(Table.SelectRowsWithErrors(Actual)) or not Table.IsEmpty(Extra) or not Table.IsEmpty(Missing) then error "Review evidence journal population or detail differs from the source." else CheckedAmounts,
+				Typed = Table.TransformColumnTypes(Complete, List.Transform(Table.ColumnNames(Complete), each {_, type text}))
 			in
-				if not Table.IsEmpty(Table.SelectRowsWithErrors(Display)) then error Error.Record("Review amount", "Invalid decimal display value", "Correct the source CSV before refreshing.") else Display
+				if not Table.IsEmpty(Table.SelectRowsWithErrors(Typed)) then error Error.Record("Review amount", "Invalid decimal display value", "Correct the source CSV before refreshing.") else Typed

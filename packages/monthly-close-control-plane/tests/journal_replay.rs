@@ -101,9 +101,7 @@ fn check_close(journals: &str, cost: &str, payables: &str, failures: &[&str]) {
         Some(if failures.is_empty() { 0 } else { 2 }),
         "{run:?}"
     );
-    viewer::verify_pack(&output).unwrap();
-    let pack =
-        pyjson::loads(&fs::read_to_string(output.join("close-review-pack.json")).unwrap()).unwrap();
+    let pack = viewer::verify_pack(&output).unwrap().document;
     assert_eq!(failed_accounts(&pack), failures);
 }
 

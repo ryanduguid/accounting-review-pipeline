@@ -3,8 +3,6 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 use crate::{
-    decimal::Decimal,
-    engine::review_pack,
     models::ReadinessPack,
     test_support::{self, TempDir},
 };
@@ -38,7 +36,7 @@ fn organisation(currency: &str, basis: &str) -> String {
 }
 
 fn review(dir: &std::path::Path) -> ReadinessPack {
-    review_pack("bas", dir, None, Decimal::parse("0.01").unwrap(), &[]).unwrap()
+    test_support::review("bas", dir).unwrap()
 }
 
 fn codes(pack: &ReadinessPack) -> Vec<&str> {
@@ -115,8 +113,7 @@ fn a_manifest_the_exporter_did_not_write_is_malformed_input() {
         let tmp = TempDir::new();
         let dir = pack(&tmp, "", None);
         fs::write(dir.join(MANIFEST), text).unwrap();
-        let error =
-            review_pack("bas", &dir, None, Decimal::parse("0.01").unwrap(), &[]).unwrap_err();
+        let error = test_support::review("bas", &dir).unwrap_err();
         assert!(
             error.ends_with(
                 "trial balance manifest is not an xero-source-manifest.v1 from xero-trial-balance-export."

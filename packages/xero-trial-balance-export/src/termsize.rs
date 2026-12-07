@@ -29,7 +29,7 @@ pub fn py_int(text: &str) -> Option<i64> {
 
 /// The width of the terminal on stdout, as `os.get_terminal_size(1)` reports it.
 #[cfg(unix)]
-fn stdout_terminal() -> Option<(i64, i64)> {
+fn stdout_terminal() -> Option<i64> {
     let mut size = libc::winsize {
         ws_row: 0,
         ws_col: 0,
@@ -39,11 +39,11 @@ fn stdout_terminal() -> Option<(i64, i64)> {
     // SAFETY: TIOCGWINSZ writes one winsize into the struct passed by pointer.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let ok = unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut size) } == 0;
-    ok.then(|| (i64::from(size.ws_col), i64::from(size.ws_row)))
+    ok.then(|| i64::from(size.ws_col))
 }
 
 #[cfg(windows)]
-fn stdout_terminal() -> Option<(i64, i64)> {
+fn stdout_terminal() -> Option<i64> {
     #[repr(C)]
     #[derive(Default)]
     struct Coord {
@@ -83,41 +83,25 @@ fn stdout_terminal() -> Option<(i64, i64)> {
         !handle.is_null() && GetConsoleScreenBufferInfo(handle, &mut info) != 0
     };
     let window = &info.window;
-    ok.then(|| {
-        (
-            i64::from(window.right) - i64::from(window.left) + 1,
-            i64::from(window.bottom) - i64::from(window.top) + 1,
-        )
-    })
+    ok.then(|| i64::from(window.right) - i64::from(window.left) + 1)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn stdout_terminal() -> Option<(i64, i64)> {
+fn stdout_terminal() -> Option<i64> {
     None
 }
 
 /// `shutil.get_terminal_size((80, 24)).columns`: $COLUMNS when it is a
-/// positive integer; otherwise the terminal on stdout, else 80. The terminal
-/// is asked whenever either $COLUMNS or $LINES is not a positive integer.
+/// positive integer; otherwise the terminal on stdout, else 80.
 pub fn columns() -> i64 {
-    let env_int = |name: &str| {
-        std::env::var(name)
-            .ok()
-            .and_then(|value| py_int(&value))
-            .unwrap_or(0)
-    };
-    let columns = env_int("COLUMNS");
-    if columns > 0 && env_int("LINES") > 0 {
-        return columns;
-    }
-    let terminal = stdout_terminal();
+    let columns = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|value| py_int(&value))
+        .unwrap_or(0);
     if columns > 0 {
         return columns;
     }
-    terminal
-        .map(|(width, _)| width)
-        .filter(|&width| width > 0)
-        .unwrap_or(80)
+    stdout_terminal().filter(|&width| width > 0).unwrap_or(80)
 }
 
 #[cfg(test)]

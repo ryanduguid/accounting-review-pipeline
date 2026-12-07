@@ -65,9 +65,7 @@ pub fn strip(text: &str) -> &str {
 
 /// The digit value of a Unicode decimal digit (category Nd), as `unicodedata.decimal`.
 pub fn decimal_value(cp: u32) -> Option<u32> {
-    let index = crate::transactions::text::DECIMAL_ZEROS.partition_point(|&zero| zero <= cp);
-    let zero = *crate::transactions::text::DECIMAL_ZEROS.get(index.checked_sub(1)?)?;
-    (cp - zero < 10).then_some(cp - zero)
+    char::from_u32(cp).and_then(crate::transactions::text::digit)
 }
 
 /// `repr()` of a Python string given as code points (lone surrogates allowed).

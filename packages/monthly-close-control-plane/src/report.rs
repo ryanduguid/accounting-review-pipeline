@@ -665,6 +665,13 @@ pub fn as_query_csv(pack: &CloseReviewPack) -> Result<String> {
         ],
     ))
 }
+pub(crate) fn utf8_bom(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(3 + text.len());
+    bytes.extend_from_slice(b"\xef\xbb\xbf");
+    bytes.extend_from_slice(text.as_bytes());
+    bytes
+}
+
 pub fn rendered(pack: &CloseReviewPack) -> Result<[Vec<u8>; 4]> {
     let native = |s: String| {
         if cfg!(windows) {
@@ -673,11 +680,7 @@ pub fn rendered(pack: &CloseReviewPack) -> Result<[Vec<u8>; 4]> {
             s.into_bytes()
         }
     };
-    let csv = |s: String| {
-        let mut bytes = b"\xef\xbb\xbf".to_vec();
-        bytes.extend(s.as_bytes());
-        bytes
-    };
+    let csv = |s: String| utf8_bom(&s);
     let markdown = as_markdown(pack)?;
     let markdown = if cfg!(windows) {
         let mut points = Vec::with_capacity(markdown.0.len());

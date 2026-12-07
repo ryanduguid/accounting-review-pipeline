@@ -1,3 +1,0 @@
-usage: close-control duplicates [-h] --documents DOCUMENTS --currency CURRENCY
-                                --period-start PERIOD_START --period-end
-                                PERIOD_END

@@ -150,12 +150,7 @@ fn load(source: &SourceSnapshot, currency: &str, cash: bool) -> Result<(String, 
             return Err("A ledger must belong to one tenant; draft each tenant separately.".into());
         }
         let refuse = |what: String| Err(format!("{path}: row {} {what}", row.number));
-        if text("Currency")? != currency {
-            return refuse(format!(
-                "is not in the declared --currency {}.",
-                pytext::repr(currency)
-            ));
-        }
+        row.check_currency(currency)?;
         let id = text("LineID")?;
         if !seen.insert(id.clone()) {
             return refuse(format!("repeats LineID {}.", pytext::repr(&id)));
@@ -270,15 +265,6 @@ impl Label {
 
 fn decimal_total<'a>(values: impl IntoIterator<Item = &'a Decimal>) -> Result<Decimal> {
     engine::exact_total(values, "Period", "BAS label")
-}
-
-/// Whole dollars, cents dropped, as the BAS takes them; None when negative.
-fn whole_dollars(value: &Decimal) -> Option<String> {
-    if value.cmp_value(&Decimal::zero()).is_lt() {
-        return None;
-    }
-    let text = reconciliation::fixed(value);
-    Some(text.split('.').next().unwrap_or_default().to_owned())
 }
 
 /// Draft the BAS workpaper for the period `start` to `end`.
@@ -440,7 +426,8 @@ fn label_entries(
         let amount = reconciliation::fixed(&entry.amount);
         // G1, 1A and 1B take 0 when nil; the others are left blank.
         let blank = entry.amount.is_zero() && !ZERO_WHEN_NIL.contains(&label);
-        let whole = whole_dollars(&entry.amount).filter(|_| !blank);
+        let whole = (!blank && !entry.amount.cmp_value(&Decimal::zero()).is_lt())
+            .then(|| amount.split('.').next().unwrap_or_default().to_owned());
         if whole.is_none() && !blank {
             findings.push(Json::object([
                 ("code", Json::str("NEGATIVE_LABEL")),

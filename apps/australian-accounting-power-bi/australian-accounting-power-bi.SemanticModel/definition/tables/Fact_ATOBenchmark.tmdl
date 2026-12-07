@@ -310,8 +310,4 @@ table Fact_ATOBenchmark
 
 	partition Fact_ATOBenchmark = m
 		mode: import
-		source =
-			let
-				Source = Source_Fact_ATOBenchmark
-			in
-				Source
+		source = Source_Fact_ATOBenchmark

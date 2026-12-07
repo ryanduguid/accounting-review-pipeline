@@ -1,2 +1,0 @@
-usage: close-control jet [-h] --transactions TRANSACTIONS --currency CURRENCY
-                         --period-end PERIOD_END

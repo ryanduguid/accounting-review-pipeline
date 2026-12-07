@@ -175,16 +175,13 @@ pub fn rows(content: &[u8], fields: &str, key: &str) -> Result<Vec<Record>> {
         .collect();
     let csv_error = |error: pycsv::CsvError| Failure::Error(error.0);
     let reader = DictReader::new(&text).map_err(csv_error)?;
-    let expected: Vec<&str> = fields.split(' ').collect();
-    let headings = reader.fieldnames.clone();
-    if headings
-        .as_ref()
-        .map(|h| h.iter().map(String::as_str).eq(expected.iter().copied()))
-        != Some(true)
-    {
+    let Some(headings) = reader
+        .fieldnames
+        .clone()
+        .filter(|h| h.iter().map(String::as_str).eq(fields.split(' ')))
+    else {
         return fail(format!("Expected exact CSV headings: {fields}"));
-    }
-    let headings = headings.expect("checked above");
+    };
     let mut result = Vec::new();
     let mut seen = HashSet::new();
     for row in reader {
@@ -858,33 +855,27 @@ impl<'a> Workings<'a> {
         if remaining.is_negative() || cash.is_negative() {
             self.findings.push(finding("FUNDING_SHORTFALL", identifier));
         }
-        Ok(Json::Object(vec![
-            (PyStr::from("grant_id"), Json::str(identifier)),
-            (PyStr::from("opening_cash"), agreement.at("opening_cash").clone()),
+        Ok(Json::object([
+            ("grant_id", Json::str(identifier)),
+            ("opening_cash", agreement.at("opening_cash").clone()),
             (
-                PyStr::from("opening_unspent_funding"),
+                "opening_unspent_funding",
                 agreement.at("opening_unspent_funding").clone(),
             ),
-            (PyStr::from("funding_received"), Json::str(&received.to_string())),
+            ("funding_received", Json::str(&received.to_string())),
+            ("funding_received_receipt_rows", row_list(self.funding.rows(&key))),
+            ("expenditure_allocated", Json::str(&spent.to_string())),
             (
-                PyStr::from("funding_received_receipt_rows"),
-                row_list(self.funding.rows(&key)),
-            ),
-            (PyStr::from("expenditure_allocated"), Json::str(&spent.to_string())),
-            (
-                PyStr::from("expenditure_allocated_ledger_rows"),
+                "expenditure_allocated_ledger_rows",
                 row_list(self.grant_totals.rows(&key)),
             ),
-            (PyStr::from("cash_paid_allocated"), Json::str(&paid.to_string())),
+            ("cash_paid_allocated", Json::str(&paid.to_string())),
             (
-                PyStr::from("cash_paid_allocated_ledger_rows"),
+                "cash_paid_allocated_ledger_rows",
                 row_list(self.grant_paid_totals.rows(&key)),
             ),
-            (PyStr::from("closing_cash_allocation"), Json::str(&cash.to_string())),
-            (
-                PyStr::from("unspent_funding_workpaper"),
-                Json::str(&remaining.to_string()),
-            ),
+            ("closing_cash_allocation", Json::str(&cash.to_string())),
+            ("unspent_funding_workpaper", Json::str(&remaining.to_string())),
         ]))
     }
 
@@ -1111,17 +1102,11 @@ fn validated_rows<'a>(name: &str, rows: &'a [Json]) -> Result<Vec<&'a TableRow>>
 
 /// Every table to write, with `ignored_items` when an ignore file was used.
 fn validated_tables(result: &Json) -> Result<Vec<(&'static str, Vec<&TableRow>)>> {
-    let mut tables = Vec::with_capacity(TABLES.len() + 1);
-    for name in TABLES {
-        tables.push((name, validated_rows(name, array(result, name)?)?));
-    }
-    if result.get("ignored_items").is_some() {
-        tables.push((
-            "ignored_items",
-            validated_rows("ignored_items", array(result, "ignored_items")?)?,
-        ));
-    }
-    Ok(tables)
+    TABLES
+        .into_iter()
+        .chain(result.get("ignored_items").is_some().then_some("ignored_items"))
+        .map(|name| Ok((name, validated_rows(name, array(result, name)?)?)))
+        .collect()
 }
 
 /// `write_files(result, output)`.

@@ -24,7 +24,6 @@ fn lines(text: &str) -> Vec<&str> {
 /// The `csv.reader` record iterator.
 pub struct Reader<'a> {
     lines: std::vec::IntoIter<&'a str>,
-    line_num: usize,
     strict: bool,
 }
 
@@ -32,7 +31,6 @@ impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Reader<'a> {
         Reader {
             lines: lines(text).into_iter(),
-            line_num: 0,
             strict: false,
         }
     }
@@ -57,7 +55,6 @@ impl<'a> Reader<'a> {
         }
         Reader {
             lines: lines.into_iter(),
-            line_num: 0,
             strict: true,
         }
     }
@@ -164,20 +161,10 @@ impl Record {
                 self.state = State::InQuotedField;
                 self.add_char('"')
             }
-            Some(',') => {
-                self.save_field();
-                self.state = State::StartField;
-                Ok(())
+            Some(ch) if self.strict && !matches!(ch, ',' | '\n' | '\r') => {
+                Err(CsvError("',' expected after '\"'".into()))
             }
-            None | Some('\n' | '\r') => {
-                self.end_line(c);
-                Ok(())
-            }
-            Some(_) if self.strict => Err(CsvError("',' expected after '\"'".into())),
-            Some(ch) => {
-                self.state = State::InField;
-                self.add_char(ch)
-            }
+            _ => self.unquoted(c),
         }
     }
 }
@@ -204,7 +191,6 @@ impl Iterator for Reader<'_> {
                 }
                 return None;
             };
-            self.line_num += 1;
             for c in line.chars().map(Some).chain(std::iter::once(None)) {
                 if let Err(error) = record.step(c) {
                     return Some(Err(error));

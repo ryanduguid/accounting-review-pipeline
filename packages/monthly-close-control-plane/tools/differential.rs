@@ -928,9 +928,6 @@ fn equity_movement(
 
 #[expect(clippy::too_many_lines, reason = "builds the equity corpus cases")]
 fn equity(c: &mut Corpus, seed: u64) -> Result<()> {
-    fn source(name: &str, bytes: &[u8]) -> Json {
-        Json::object([("path", Json::str(name)), ("hex", Json::str(&hex(bytes)))])
-    }
     fn tb(date: &str, amount: &str, section: &str) -> String {
         format!(
             "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n{date},Synthetic,{section},E,Equity,E,0,0,0,{amount}\n"
@@ -1332,9 +1329,6 @@ fn equity(c: &mut Corpus, seed: u64) -> Result<()> {
 
 #[expect(clippy::too_many_lines, reason = "builds the review corpus cases")]
 fn reviews(c: &mut Corpus, root: &Path, seed: u64) -> Result<()> {
-    fn source(name: &str, bytes: &[u8]) -> Json {
-        Json::object([("path", Json::str(name)), ("hex", Json::str(&hex(bytes)))])
-    }
     fn tb(date: &str, tenant: &str, a: &str, b: &str) -> String {
         format!(
             "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n{date},{tenant},Assets,A,Asset,100,0,0,{a},0\n{date},{tenant},Equity,E,Capital,900,0,0,0,{b}\n"
@@ -1803,9 +1797,6 @@ fn reviews(c: &mut Corpus, root: &Path, seed: u64) -> Result<()> {
 )]
 fn reconciliation(c: &mut Corpus, seed: u64) -> Result<()> {
     use monthly_close_control_plane::{pycsv, reconciliation::COLUMNS};
-    fn source(name: &str, bytes: &[u8]) -> Json {
-        Json::object([("path", Json::str(name)), ("hex", Json::str(&hex(bytes)))])
-    }
     fn csv(rows: &[Vec<String>]) -> String {
         let mut output = pycsv::write_record(&COLUMNS);
         for row in rows {
@@ -2447,9 +2438,6 @@ fn classification_cases(c: &mut Corpus, seed: u64) -> Result<()> {
             .map(|row| pycsv::write_record(&row.iter().map(String::as_str).collect::<Vec<_>>()))
             .collect()
     }
-    fn source(name: &str, bytes: &[u8]) -> Json {
-        Json::object([("path", Json::str(name)), ("hex", Json::str(&hex(bytes)))])
-    }
     fn document(before: &str, after: &str, policies: Vec<Json>) -> Json {
         Json::object([
             ("schema_version", Json::int(1)),
@@ -2869,24 +2857,22 @@ fn driver_cases(corpus: &Corpus, expected: &[Json]) -> Result<Corpus> {
     Ok(result)
 }
 
+fn unhex_bytes(raw: &str) -> Vec<u8> {
+    raw.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| u8::from_str_radix(std::str::from_utf8(s).unwrap(), 16).unwrap())
+        .collect()
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "derives the read utility cases from responses"
 )]
 fn read_utility_cases(corpus: &Corpus, expected: &[Json]) -> Result<Corpus> {
     use monthly_close_control_plane::{sha256, viewer::PACK_NAMES};
-    fn unhex(value: &Json) -> Vec<u8> {
-        let raw = value.as_pystr().unwrap().to_utf8().unwrap();
-        raw.as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|s| u8::from_str_radix(std::str::from_utf8(s).unwrap(), 16).unwrap())
-            .collect()
-    }
-    fn source(name: &str, bytes: &[u8]) -> Json {
-        Json::object([("path", Json::str(name)), ("hex", Json::str(&hex(bytes)))])
-    }
+    let unhex = |value: &Json| unhex_bytes(&value.as_pystr().unwrap().to_utf8().unwrap());
     let mut bases = Vec::new();
     for (request, response) in corpus.0.iter().zip(expected) {
         let name = request.at("name").as_pystr().unwrap().to_utf8().unwrap();
@@ -3166,14 +3152,7 @@ fn read_utility_cases(corpus: &Corpus, expected: &[Json]) -> Result<Corpus> {
 fn verification_cases(corpus: &Corpus, expected: &[Json]) -> Result<Corpus> {
     use monthly_close_control_plane::viewer::PACK_NAMES;
     use std::collections::BTreeMap;
-    fn unhex(raw: &str) -> Vec<u8> {
-        raw.as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|s| u8::from_str_radix(std::str::from_utf8(s).unwrap(), 16).unwrap())
-            .collect()
-    }
+    use unhex_bytes as unhex;
     fn push(c: &mut Corpus, name: &str, payloads: &BTreeMap<String, Vec<u8>>) {
         c.push(
             name,
@@ -4291,32 +4270,21 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<()> {
     schedules(&mut corpus, &root, seed)?;
     reconciliation(&mut corpus, seed)?;
     classification_cases(&mut corpus, seed)?;
-    let renders: Vec<_> = corpus
-        .0
-        .iter()
-        .filter(|r| r.at("op").is_str("review"))
-        .cloned()
-        .map(|mut r| {
-            let name = r.at("name").as_pystr().unwrap().to_utf8().unwrap();
-            r.set("name", Json::str(&format!("render-{name}")));
-            r.set("op", Json::str("render"));
-            r
-        })
-        .collect();
-    corpus.0.extend(renders);
-    let reconciled: Vec<_> = corpus
-        .0
-        .iter()
-        .filter(|r| r.at("op").is_str("reconcile"))
-        .cloned()
-        .map(|mut r| {
-            let name = r.at("name").as_pystr().unwrap().to_utf8().unwrap();
-            r.set("name", Json::str(&format!("render-{name}")));
-            r.set("op", Json::str("reconcile_render"));
-            r
-        })
-        .collect();
-    corpus.0.extend(reconciled);
+    for (source_op, render_op) in [("review", "render"), ("reconcile", "reconcile_render")] {
+        let renders: Vec<_> = corpus
+            .0
+            .iter()
+            .filter(|r| r.at("op").is_str(source_op))
+            .cloned()
+            .map(|mut r| {
+                let name = r.at("name").as_pystr().unwrap().to_utf8().unwrap();
+                r.set("name", Json::str(&format!("render-{name}")));
+                r.set("op", Json::str(render_op));
+                r
+            })
+            .collect();
+        corpus.0.extend(renders);
+    }
     let executable = env::current_exe()?
         .with_file_name(format!("close-control-probe{}", env::consts::EXE_SUFFIX));
     if !executable.is_file() {

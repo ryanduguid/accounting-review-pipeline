@@ -399,14 +399,19 @@ fn native_export_fetches_and_publishes_a_balanced_accrual_report_over_real_tls()
     native_export(false, false);
 }
 
-#[test]
-fn native_export_preserves_an_existing_pack_when_the_report_is_empty() {
-    let scratch = Scratch::new();
-    let cache = scratch.0.join("token.json");
+fn fresh_cache(directory: &Path) -> PathBuf {
+    let cache = directory.join("token.json");
     TokenSession::new(&cache)
         .unwrap()
         .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
         .unwrap();
+    cache
+}
+
+#[test]
+fn native_export_preserves_an_existing_pack_when_the_report_is_empty() {
+    let scratch = Scratch::new();
+    let cache = fresh_cache(&scratch.0);
     let cache_before = fs::read(&cache).unwrap();
     let server_cache = cache.clone();
     let proxy = Proxy::new(2, move |request| {
@@ -448,11 +453,7 @@ fn native_export_preserves_an_existing_pack_when_the_report_is_empty() {
 #[test]
 fn native_export_preserves_an_existing_pack_when_the_organisation_reply_is_unusable() {
     let scratch = Scratch::new();
-    let cache = scratch.0.join("token.json");
-    TokenSession::new(&cache)
-        .unwrap()
-        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
-        .unwrap();
+    let cache = fresh_cache(&scratch.0);
     let server_cache = cache.clone();
     let proxy = Proxy::new(3, move |request| {
         let is_organisation = request.target == "/api.xro/2.0/Organisation";
@@ -487,11 +488,7 @@ fn native_export_preserves_an_existing_pack_when_the_organisation_reply_is_unusa
 #[test]
 fn native_export_without_a_manifest_skips_the_organisation_read() {
     let scratch = Scratch::new();
-    let cache = scratch.0.join("token.json");
-    TokenSession::new(&cache)
-        .unwrap()
-        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
-        .unwrap();
+    let cache = fresh_cache(&scratch.0);
     let server_cache = cache.clone();
     // Two requests: connections and the trial balance, never the Organisation.
     let proxy = Proxy::new(2, move |request| {
@@ -541,11 +538,7 @@ fn dangling_output_links_publish_only_beneath_the_working_directory() {
             return;
         }
         assert!(!target.exists());
-        let cache = scratch.0.join("token.json");
-        let session = TokenSession::new(&cache).unwrap();
-        session
-            .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
-            .unwrap();
+        let cache = fresh_cache(&scratch.0);
         let before = fs::read(&cache).unwrap();
         let server_cache = cache.clone();
         let proxy = Proxy::new(3, move |request| {
@@ -606,11 +599,7 @@ fn native_export_persists_a_refresh_before_fetching_a_cash_report_over_real_tls(
 /// `--out`, so the filename comes from the tenant. Returns the command's output after the
 /// proxy has seen all 3 requests.
 fn default_name_export(directory: &Path, extra: &[&str]) -> Output {
-    let cache = directory.join("token.json");
-    TokenSession::new(&cache)
-        .unwrap()
-        .save(&token_pair("fabricated-access", "fabricated-refresh", 1800))
-        .unwrap();
+    let cache = fresh_cache(directory);
     let server_cache = cache.clone();
     let proxy = Proxy::new(3, move |request| {
         service_reply(request, &server_cache, false, false)

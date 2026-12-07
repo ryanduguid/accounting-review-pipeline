@@ -292,18 +292,11 @@ pub fn loads(text: &str) -> Result<Json, LoadError> {
 
 /// Keep Python's line/column diagnostics where a command exposes JSONDecodeError.
 pub fn loads_detailed(text: &str) -> Result<Json, (LoadError, Option<String>)> {
-    let mut stream: Stream<std::io::Empty> = Stream {
+    let mut stream = Stream {
         reader: None,
         buf: text.chars().map(u32::from).collect(),
-        cursor: 0,
-        base: 0,
-        line: 1,
-        line_start: 0,
         eof: true,
-        utf8_error: false,
-        io_error: None,
-        depth: 0,
-        diagnostic: None,
+        ..from_reader(std::io::empty())
     };
     stream.parse_document()
 }
@@ -547,7 +540,10 @@ impl<R: std::io::Read> Stream<R> {
         }
     }
 
-    fn nested<T>(&mut self, parse: fn(&mut Self) -> Result<T, LoadError>) -> Result<T, LoadError> {
+    fn nested<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, LoadError>,
+    ) -> Result<T, LoadError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(LoadError::Crash(
@@ -824,16 +820,7 @@ impl<R: std::io::Read> Stream<R> {
         const {
             assert!(N < 16);
         }
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            self.depth -= 1;
-            return Err(LoadError::Crash(
-                "maximum recursion depth exceeded while decoding a JSON document".into(),
-            ));
-        }
-        let res = self.read_flat_strings(columns);
-        self.depth -= 1;
-        res
+        self.nested(|stream| stream.read_flat_strings(columns))
     }
 
     fn check_fallback_dups<const N: usize>(
@@ -1189,18 +1176,8 @@ pub fn pretty_ordered(value: &Json) -> String {
 }
 
 fn push_indent(out: &mut String, level: usize) {
-    match level {
-        0 => out.push('\n'),
-        1 => out.push_str("\n  "),
-        2 => out.push_str("\n    "),
-        3 => out.push_str("\n      "),
-        _ => {
-            out.push('\n');
-            for _ in 0..level * 2 {
-                out.push(' ');
-            }
-        }
-    }
+    out.push('\n');
+    out.extend(std::iter::repeat_n(' ', level * 2));
 }
 
 fn pretty_capacity<'a>(values: impl Iterator<Item = &'a Json>) -> usize {
@@ -1859,37 +1836,7 @@ mod tests {
         );
     }
 
-    struct TrailingIoReader<'a>(&'a [u8], usize);
-
-    impl std::io::Read for TrailingIoReader<'_> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.1 == 0 {
-                self.1 = 1;
-                let n = buf.len().min(self.0.len());
-                buf[..n].copy_from_slice(&self.0[..n]);
-                return Ok(n);
-            }
-            Err(std::io::Error::other("trailing io failure"))
-        }
-    }
-
-    struct InterruptOnceReader<'a>(&'a [u8], bool);
-
-    impl std::io::Read for InterruptOnceReader<'_> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if !self.1 {
-                self.1 = true;
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "interrupted",
-                ));
-            }
-            let n = buf.len().min(self.0.len());
-            buf[..n].copy_from_slice(&self.0[..n]);
-            self.0 = &self.0[n..];
-            Ok(n)
-        }
-    }
+    use crate::test_support::{FaultReader, Step};
 
     #[test]
     fn stream_strips_single_bom_and_catches_trailing_utf8_errors() {
@@ -1932,7 +1879,9 @@ mod tests {
 
     #[test]
     fn stream_retries_interrupted_and_catches_trailing_io_errors() {
-        let mut trailing_io = from_reader(TrailingIoReader(b"{\"items\":[]} ", 0));
+        let mut trailing_io = from_reader(FaultReader(
+            [Step::Bytes(b"{\"items\":[]} "), Step::OtherErr].into(),
+        ));
         assert_eq!(
             trailing_io
                 .parse_object_with_array("items", |_, _| Ok(()))
@@ -1945,7 +1894,9 @@ mod tests {
             Some(StreamError::Io(_))
         ));
 
-        let mut interrupted = from_reader(InterruptOnceReader(b"{\"k\":1}", false));
+        let mut interrupted = from_reader(FaultReader(
+            [Step::Interrupt, Step::Bytes(b"{\"k\":1}")].into(),
+        ));
         assert!(py_eq(
             interrupted.parse_document().unwrap().at("k"),
             &Json::int(1),
