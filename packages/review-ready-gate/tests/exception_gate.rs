@@ -30,30 +30,42 @@ impl Drop for TempDir {
     }
 }
 
-fn ledger_json(state: &str, approved_by: &str) -> String {
-    format!(
-        r#"{{"schema_version":1,"ledger_version":2,"entity_id":"ent_demo01","tasks":[{{"task_id":"EX-1","opaque_ref":"acc_1","state":"{state}","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":{approved_by},"version":1}}]}}"#
-    )
+fn write_keyring(tmp: &TempDir) -> PathBuf {
+    let p = tmp.0.join("keyring.json");
+    fs::write(&p, r#"{"hmac_key":"test-hmac-key-material-32-bytes!","principals":{"prep_a":"x","rev_b":"y"}}"#).unwrap();
+    p
 }
 
-#[test]
-fn gate_blocks_on_unsigned_exception_ledger_and_passes_when_signed_off() {
-    let tmp = TempDir::new();
+fn run_gate(out: PathBuf, extra: &[&str]) -> std::process::Output {
     let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/month-end-ready");
-    let unsigned = tmp.0.join("unsigned.json");
-    fs::write(&unsigned, ledger_json("in_review", "null")).unwrap();
-    let audit = tmp.0.join("audit.jsonl");
-    let blocked = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
+    child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
         .args(["gate", "--profile", "month_end", "--pack"])
         .arg(&examples)
         .arg("--output")
-        .arg(tmp.0.join("out_blocked"))
-        .arg("--exception-ledger")
-        .arg(&unsigned)
-        .arg("--audit-log")
-        .arg(&audit)
+        .arg(out)
+        .args(extra)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn gate_blocks_unsigned_or_tampered_ledger_and_writes_audit() {
+    let tmp = TempDir::new();
+    let kr = write_keyring(&tmp);
+    let unsigned = tmp.0.join("unsigned.json");
+    fs::write(&unsigned, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_demo01","tasks":[{"task_id":"ex_1","opaque_ref":"acc_deadbeef1234","state":"in_review","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
+    let audit = tmp.0.join("audit.jsonl");
+    let blocked = run_gate(
+        tmp.0.join("out_blocked"),
+        &[
+            "--exception-ledger",
+            unsigned.to_str().unwrap(),
+            "--keyring",
+            kr.to_str().unwrap(),
+            "--audit-log",
+            audit.to_str().unwrap(),
+        ],
+    );
     assert_eq!(blocked.status.code(), Some(2), "{blocked:?}");
     assert!(
         String::from_utf8(blocked.stdout)
@@ -66,42 +78,61 @@ fn gate_blocks_on_unsigned_exception_ledger_and_passes_when_signed_off() {
             .contains("\"outcome\": \"blocked\"")
     );
 
+    let key = tmp.0.join("audit.key");
+    fs::write(&key, "test-hmac-key-material-32-bytes!").unwrap();
     let signed = tmp.0.join("signed.json");
-    fs::write(&signed, ledger_json("done", "\"rev_b\"")).unwrap();
-    let ready = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
-        .args(["gate", "--profile", "month_end", "--pack"])
-        .arg(&examples)
-        .arg("--output")
-        .arg(tmp.0.join("out_ready"))
-        .arg("--exception-ledger")
-        .arg(&signed)
-        .output()
-        .unwrap();
-    assert_eq!(ready.status.code(), Some(0), "{ready:?}");
+    fs::write(&signed, r#"{"schema_version":1,"ledger_version":3,"entity_id":"ent_demo01","tasks":[{"task_id":"ex_1","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"467e102e9f2f9231f0f698f888685c3726c89d9b7f7e9c7a4e677a9bb5835f8c","version":2}]}"#).unwrap();
+    let bad_mac = run_gate(
+        tmp.0.join("out_bad_mac"),
+        &[
+            "--exception-ledger",
+            signed.to_str().unwrap(),
+            "--keyring",
+            kr.to_str().unwrap(),
+            "--audit-log",
+            tmp.0.join("audit.csv").to_str().unwrap(),
+            "--audit-key-file",
+            key.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(bad_mac.status.code(), Some(2), "{bad_mac:?}");
 }
 
 #[test]
-fn gate_reports_missing_ledger_and_unwritable_audit_log() {
+fn gate_reports_errors_and_passes_clean_ledger() {
     let tmp = TempDir::new();
-    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/month-end-ready");
-    let err = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
-        .args(["gate", "--profile", "month_end", "--pack"])
-        .arg(&examples)
-        .arg("--output")
-        .arg(tmp.0.join("out_err"))
-        .arg("--exception-ledger")
-        .arg(tmp.0.join("nonexistent.json"))
-        .output()
-        .unwrap();
+    let err = run_gate(
+        tmp.0.join("out_err"),
+        &[
+            "--exception-ledger",
+            tmp.0.join("nonexistent.json").to_str().unwrap(),
+        ],
+    );
     assert_eq!(err.status.code(), Some(1), "{err:?}");
-    let audit_err = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
-        .args(["gate", "--profile", "month_end", "--pack"])
-        .arg(&examples)
-        .arg("--output")
-        .arg(tmp.0.join("out_audit_err"))
-        .arg("--audit-log")
-        .arg(&tmp.0)
-        .output()
-        .unwrap();
+    let audit_err = run_gate(
+        tmp.0.join("out_audit_err"),
+        &["--audit-log", tmp.0.join("audit.jsonl").to_str().unwrap()],
+    );
     assert_eq!(audit_err.status.code(), Some(1), "{audit_err:?}");
+    let key_err = run_gate(
+        tmp.0.join("out_key_err"),
+        &[
+            "--audit-log",
+            tmp.0.join("audit.jsonl").to_str().unwrap(),
+            "--audit-key-file",
+            tmp.0.join("missing.key").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(key_err.status.code(), Some(1), "{key_err:?}");
+    let clean = tmp.0.join("clean.json");
+    fs::write(
+        &clean,
+        r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_demo01","tasks":[]}"#,
+    )
+    .unwrap();
+    let ok = run_gate(
+        tmp.0.join("out_ok"),
+        &["--exception-ledger", clean.to_str().unwrap()],
+    );
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
 }

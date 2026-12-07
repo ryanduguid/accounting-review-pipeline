@@ -16,7 +16,7 @@ use std::{
 fn usage(command: &str) -> String {
     let options = match command {
         "gate" => {
-            "gate [-h] --profile {bas,ias,month_end,year_end} --pack PACK --output OUTPUT [--review-note REVIEW_NOTE] [--document DOCUMENT] [--require-control NAME] [--tieout-tolerance TIEOUT_TOLERANCE] [--exception-ledger LEDGER] [--audit-log AUDIT_LOG]"
+            "gate [-h] --profile {bas,ias,month_end,year_end} --pack PACK --output OUTPUT [--review-note REVIEW_NOTE] [--document DOCUMENT] [--require-control NAME] [--tieout-tolerance TIEOUT_TOLERANCE] [--exception-ledger LEDGER] [--keyring KEYRING] [--audit-log AUDIT_LOG] [--audit-key-file FILE]"
         }
         "view" => "view [-h] --pack-dir PACK_DIR [--document DOCUMENT]",
         "queue" => {
@@ -83,7 +83,9 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--require-control",
                 "--tieout-tolerance",
                 "--exception-ledger",
+                "--keyring",
                 "--audit-log",
+                "--audit-key-file",
             ],
             &["--profile", "--pack", "--output"],
         ),
@@ -358,9 +360,29 @@ fn gate(args: &Arguments) -> i32 {
         .values
         .get("--review-note")
         .map(|_| args.path("--review-note"));
+    let exc_ledger = args
+        .values
+        .contains_key("--exception-ledger")
+        .then(|| args.path("--exception-ledger"));
+    let keyring_path = args
+        .values
+        .contains_key("--keyring")
+        .then(|| args.path("--keyring"));
+    let audit_log_path = args
+        .values
+        .contains_key("--audit-log")
+        .then(|| args.path("--audit-log"));
+    let audit_key_path = args
+        .values
+        .contains_key("--audit-key-file")
+        .then(|| args.path("--audit-key-file"));
     for (flag, path) in std::iter::once(("--pack", &pack_dir))
         .chain(note.iter().map(|p| ("--review-note", p)))
         .chain(args.documents.iter().map(|p| ("--document", p)))
+        .chain(exc_ledger.iter().map(|p| ("--exception-ledger", p)))
+        .chain(keyring_path.iter().map(|p| ("--keyring", p)))
+        .chain(audit_log_path.iter().map(|p| ("--audit-log", p)))
+        .chain(audit_key_path.iter().map(|p| ("--audit-key-file", p)))
     {
         if let Err(e) = source_safe(flag, path, &output, &destinations) {
             crate::errln!("{e}");
@@ -385,9 +407,8 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     };
-    if args.values.contains_key("--exception-ledger") {
-        let ledger_path = args.path("--exception-ledger");
-        match exceptions::validate_exception_ledger(&ledger_path) {
+    if let Some(ledger_path) = &exc_ledger {
+        match exceptions::validate_exception_ledger(ledger_path, keyring_path.as_deref()) {
             Ok(extra) if !extra.is_empty() => {
                 pack.findings.extend(extra);
                 pack.status = engine::overall(&pack.findings).into();
@@ -397,15 +418,6 @@ fn gate(args: &Arguments) -> i32 {
                 crate::errln!("review-ready: input error: {e}");
                 return 1;
             }
-        }
-    }
-    if args.values.contains_key("--audit-log") {
-        let log_path = args.path("--audit-log");
-        if let Err(e) =
-            exceptions::append_audit_log(&log_path, "ent_gate", "cli_operator", &pack.status)
-        {
-            crate::errln!("review-ready: output error: {e}");
-            return 1;
         }
     }
     #[cfg(feature = "probe")]
@@ -426,6 +438,23 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     };
+    if let Some(log_path) = &audit_log_path {
+        let key_res: Result<Vec<u8>, String> = if let Some(kp) = &audit_key_path {
+            fs::read_to_string(kp)
+                .map(|s| s.trim_end_matches(['\r', '\n']).as_bytes().to_vec())
+                .map_err(|e| format!("cannot read --audit-key-file: {e}"))
+        } else if let Some(kp) = &keyring_path {
+            exceptions::VerifierKeyring::load(kp).map(|kr| kr.hmac_key)
+        } else {
+            Err("--audit-log requires --audit-key-file or --keyring".into())
+        };
+        if let Err(e) = key_res.and_then(|key| {
+            exceptions::append_audit_log(log_path, &key, "ent_gate", "gate_runner", &pack.status)
+        }) {
+            crate::errln!("review-ready: output error: {e}");
+            return 1;
+        }
+    }
     crate::outln!(
         "review-ready: {}; {} finding(s)",
         pack.status,
