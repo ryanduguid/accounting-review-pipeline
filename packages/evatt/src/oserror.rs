@@ -169,7 +169,9 @@ mod windows_tests {
 
     #[test]
     fn unpaired_surrogates_round_trip() {
+        use std::ffi::OsString;
         use std::os::windows::ffi::OsStringExt;
+        use std::path::Path;
         let raw = OsString::from_wide(&[0x69, 0x6E, 0xD800]);
         let text = decode_os(&raw);
         assert_eq!(pytext::repr_os(&text), r"'in\ud800'");
