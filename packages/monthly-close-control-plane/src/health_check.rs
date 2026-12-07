@@ -86,7 +86,7 @@ impl Default for HealthCheckConfig<'_> {
 
 pub struct CsvTable {
     index: BTreeMap<String, usize>,
-    rows: Vec<Vec<String>>,
+    rows: Vec<(usize, Vec<String>)>,
 }
 
 impl CsvTable {
@@ -98,13 +98,13 @@ impl CsvTable {
             .next()
             .ok_or_else(|| format!("{label}: CSV file is empty"))?
             .map_err(|e| format!("{label}: CSV parse error: {e}"))?;
+        let width = header.len();
         let mut index = BTreeMap::new();
         for (col, name) in header.iter().enumerate() {
             let trimmed = name.trim().to_string();
             if trimmed.is_empty() || index.insert(trimmed.clone(), col).is_some() {
                 return Err(format!(
-                    "{label}: ambiguous or blank header column '{}'",
-                    trimmed
+                    "{label}: ambiguous or blank header column '{trimmed}'"
                 ));
             }
         }
@@ -114,16 +114,24 @@ impl CsvTable {
             }
         }
         let mut rows = Vec::new();
-        for rec in records {
-            let fields = rec.map_err(|e| format!("{label}: CSV parse error: {e}"))?;
-            if !fields.iter().all(|f| f.trim().is_empty()) {
-                rows.push(fields);
+        for (idx, rec) in records.enumerate() {
+            let row_num = idx + 2;
+            let fields = rec.map_err(|e| format!("{label} row {row_num}: CSV parse error: {e}"))?;
+            if fields.iter().all(|f| f.trim().is_empty()) {
+                continue;
             }
+            if fields.len() != width {
+                return Err(format!(
+                    "{label} row {row_num}: ragged row has {} columns, expected {width}",
+                    fields.len()
+                ));
+            }
+            rows.push((row_num, fields));
         }
         Ok(Self { index, rows })
     }
 
-    pub fn rows(&self) -> &[Vec<String>] {
+    pub fn rows(&self) -> &[(usize, Vec<String>)] {
         &self.rows
     }
 
@@ -135,14 +143,50 @@ impl CsvTable {
     }
 }
 
-pub fn parse_cents(raw: &str, label: &str) -> Result<i128> {
-    let cleaned = raw.trim().replace(',', "");
-    if cleaned.is_empty() {
-        return Ok(0);
+fn valid_decimal_syntax(raw: &str) -> bool {
+    let body = raw.strip_prefix('-').unwrap_or(raw);
+    if body.is_empty() || body.contains('_') || body.contains('e') || body.contains('E') {
+        return false;
     }
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (body, None),
+    };
+    if let Some(f) = frac_part
+        && (f.is_empty() || f.len() > 2 || !f.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    if int_part.contains(',') {
+        let mut parts = int_part.split(',');
+        let first = parts.next().unwrap_or("");
+        if !(1..=3).contains(&first.len()) || !first.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        parts.all(|p| p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()))
+    } else {
+        !int_part.is_empty() && int_part.bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+/// Strict monetary parser: rejects blank, scientific notation, underscores and malformed commas.
+pub fn parse_cents_strict(raw: &str, label: &str) -> Result<i128> {
+    let trimmed = raw.trim();
+    if !valid_decimal_syntax(trimmed) {
+        return Err(format!("{label}: invalid decimal amount"));
+    }
+    let cleaned = trimmed.replace(',', "");
     let dec = Decimal::parse(&cleaned).map_err(|_| format!("{label}: invalid decimal amount"))?;
     dec.exact_cents()
         .ok_or_else(|| format!("{label}: amount must have at most 2 decimal places"))
+}
+
+/// Optional monetary parser used only for empty Debit/Credit cells in transaction exports.
+pub fn parse_cents_optional(raw: &str, label: &str) -> Result<i128> {
+    if raw.trim().is_empty() {
+        return Ok(0);
+    }
+    parse_cents_strict(raw, label)
 }
 
 pub fn is_valid_abn(raw: &str) -> bool {
@@ -201,7 +245,7 @@ fn emit_contact_group_findings(
                 finding_code: "ABN_DUPLICATE",
                 risk: Risk::Medium,
                 opaque_ref: audit_log::hash_ref("abn", &abn),
-                where_to_fix: format!("Contacts export rows {:?}", rows),
+                where_to_fix: format!("Contacts export rows {rows:?}"),
                 evidence_summary: format!(
                     "{} contact records share the same valid ABN checksum. Checksum check only; does not verify ABR registration or entity identity.",
                     rows.len()
@@ -215,7 +259,7 @@ fn emit_contact_group_findings(
                 finding_code: "CONTACT_DUPLICATE",
                 risk: Risk::Medium,
                 opaque_ref: audit_log::hash_ref("cnt", &norm),
-                where_to_fix: format!("Contacts export rows {:?}", rows),
+                where_to_fix: format!("Contacts export rows {rows:?}"),
                 evidence_summary: format!(
                     "{} contact records normalise to the same name after stripping punctuation and legal suffixes.",
                     rows.len()
@@ -229,8 +273,7 @@ fn check_contacts(path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> 
     let table = CsvTable::load(path, &["ContactName", "TaxNumber"], "contacts CSV")?;
     let mut by_abn: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut by_norm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (idx, row) in table.rows.iter().enumerate() {
-        let row_num = idx + 2;
+    for (row_num, row) in table.rows() {
         let name = table.cell(row, "ContactName");
         let abn = table.cell(row, "TaxNumber");
         if !abn.is_empty() {
@@ -244,12 +287,12 @@ fn check_contacts(path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> 
                     evidence_summary: "Contact tax number fails the ATO 11-digit mod-89 checksum. Checksum check only; does not verify ABR registration or entity identity.".into(),
                 });
             } else {
-                by_abn.entry(compact).or_default().push(row_num);
+                by_abn.entry(compact).or_default().push(*row_num);
             }
         }
         let norm = normalise_contact_name(name);
         if !norm.is_empty() {
-            by_norm.entry(norm).or_default().push(row_num);
+            by_norm.entry(norm).or_default().push(*row_num);
         }
     }
     emit_contact_group_findings(by_abn, by_norm, findings);
@@ -278,15 +321,14 @@ fn load_transactions(path: &Path) -> Result<Vec<TxRow>> {
         "Credit",
     ];
     let table = CsvTable::load(path, &REQ, "account transactions CSV")?;
-    let mut out = Vec::with_capacity(table.rows.len());
-    for (idx, row) in table.rows.iter().enumerate() {
-        let row_num = idx + 2;
+    let mut out = Vec::with_capacity(table.rows().len());
+    for (row_num, row) in table.rows() {
         let date = isodate::date_fromisoformat(table.cell(row, "Date"))
             .ok_or_else(|| format!("account transactions CSV row {row_num}: invalid ISO date"))?;
-        let debit = parse_cents(table.cell(row, "Debit"), "transactions Debit")?;
-        let credit = parse_cents(table.cell(row, "Credit"), "transactions Credit")?;
+        let debit = parse_cents_optional(table.cell(row, "Debit"), "transactions Debit")?;
+        let credit = parse_cents_optional(table.cell(row, "Credit"), "transactions Credit")?;
         out.push(TxRow {
-            row_num,
+            row_num: *row_num,
             date,
             account: table.cell(row, "AccountCode").to_string(),
             contact_norm: normalise_contact_name(table.cell(row, "Contact")),
@@ -353,8 +395,8 @@ fn check_gst_codes(txs: &[TxRow], findings: &mut Vec<HealthFinding>) {
                 opaque_ref: audit_log::hash_ref("txn", &format!("row:{}", tx.row_num)),
                 where_to_fix: format!("Account transactions row {} (TaxType)", tx.row_num),
                 evidence_summary: format!(
-                    "Line tax code '{}' differs from historical majority '{}'.",
-                    tx.tax_type, expected
+                    "Line tax code '{}' differs from historical majority '{expected}'.",
+                    tx.tax_type
                 ),
             });
         }
@@ -365,7 +407,7 @@ fn check_duplicate_expenses(txs: &[TxRow], window_days: i32, findings: &mut Vec<
     let mut seen_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
     for i in 0..txs.len() {
         let a = &txs[i];
-        if a.contact_norm.is_empty() || a.amount_cents == 0 {
+        if a.contact_norm.is_empty() || a.amount_cents <= 0 {
             continue;
         }
         for b in &txs[i + 1..] {
@@ -373,18 +415,18 @@ fn check_duplicate_expenses(txs: &[TxRow], window_days: i32, findings: &mut Vec<
                 continue;
             }
             let same_ref = !a.reference.is_empty() && a.reference == b.reference;
-            let day_diff = (isodate::ordinal(a.date) - isodate::ordinal(b.date)).abs();
-            if (same_ref || day_diff <= window_days) && seen_pairs.insert((a.row_num, b.row_num)) {
+            let day_diff =
+                (i64::from(isodate::ordinal(a.date)) - i64::from(isodate::ordinal(b.date))).abs();
+            if (same_ref || day_diff <= i64::from(window_days))
+                && seen_pairs.insert((a.row_num, b.row_num))
+            {
                 findings.push(HealthFinding {
                     finding_code: "POSSIBLE_DUPLICATE_EXPENSE",
                     risk: Risk::High,
-                    opaque_ref: audit_log::hash_ref(
-                        "dup",
-                        &format!("{}:{}:{}", a.row_num, b.row_num, a.contact_norm),
-                    ),
+                    opaque_ref: audit_log::hash_ref("dup", &format!("{}:{}:{}", a.row_num, b.row_num, a.contact_norm)),
                     where_to_fix: format!("Account transactions rows {} and {}", a.row_num, b.row_num),
                     evidence_summary: format!(
-                        "Same contact and exact amount within {day_diff} day(s) (matching reference: {same_ref})."
+                        "Same contact and exact debit expense within {day_diff} day(s) (matching reference: {same_ref})."
                     ),
                 });
             }
@@ -414,9 +456,7 @@ fn check_concentration(txs: &[TxRow], threshold_pct: i128, findings: &mut Vec<He
                 risk: Risk::Medium,
                 opaque_ref: audit_log::hash_ref("cnt", contact),
                 where_to_fix: "Account transactions contact concentration review".into(),
-                evidence_summary: format!(
-                    "Single contact accounts for {pct}% of transaction volume (threshold {threshold_pct}%)."
-                ),
+                evidence_summary: format!("Single contact accounts for {pct}% of transaction volume (threshold {threshold_pct}%)."),
             });
         }
     }
@@ -432,12 +472,17 @@ fn check_trial_balance(path: &Path, findings: &mut Vec<HealthFinding>) -> Result
         "ClosingBalance",
     ];
     let table = CsvTable::load(path, &REQ, "trial balance CSV")?;
-    for (idx, row) in table.rows.iter().enumerate() {
-        let row_num = idx + 2;
+    for (row_num, row) in table.rows() {
         let code = table.cell(row, "AccountCode");
-        let opening = parse_cents(table.cell(row, "OpeningBalance"), "TB OpeningBalance")?;
-        let debit = parse_cents(table.cell(row, "Debit"), "TB Debit")?;
-        let credit = parse_cents(table.cell(row, "Credit"), "TB Credit")?;
+        let opening = parse_cents_strict(table.cell(row, "OpeningBalance"), "TB OpeningBalance")?;
+        let debit = parse_cents_strict(table.cell(row, "Debit"), "TB Debit")?;
+        let credit = parse_cents_strict(table.cell(row, "Credit"), "TB Credit")?;
+        let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
+        if opening + debit - credit != closing {
+            return Err(format!(
+                "trial balance CSV row {row_num} (account {code}): Opening + Debit - Credit does not equal ClosingBalance"
+            ));
+        }
         if opening != 0 && debit == 0 && credit == 0 {
             findings.push(HealthFinding {
                 finding_code: "DORMANT_ACCOUNT_BALANCE",
@@ -467,18 +512,19 @@ fn check_bank_summary(
         "Reconciled",
     ];
     let table = CsvTable::load(path, &REQ, "bank summary CSV")?;
-    let as_of_ord = isodate::ordinal(as_of);
-    for (idx, row) in table.rows.iter().enumerate() {
-        let row_num = idx + 2;
+    let as_of_ord = i64::from(isodate::ordinal(as_of));
+    let stale_limit = i64::from(stale_days);
+    for (row_num, row) in table.rows() {
         let tx_date = isodate::date_fromisoformat(table.cell(row, "Date"))
             .ok_or_else(|| format!("bank summary CSV row {row_num}: invalid ISO date"))?;
+        let _amount = parse_cents_strict(table.cell(row, "Amount"), "bank summary Amount")?;
         let rec = table.cell(row, "Reconciled").to_ascii_lowercase();
         if matches!(rec.as_str(), "yes" | "true" | "reconciled") {
             continue;
         }
-        let age = as_of_ord - isodate::ordinal(tx_date);
-        if age > stale_days {
-            let risk = if age >= stale_days * 2 {
+        let age = as_of_ord - i64::from(isodate::ordinal(tx_date));
+        if age > stale_limit {
+            let risk = if age >= stale_limit.saturating_mul(2) {
                 Risk::High
             } else {
                 Risk::Medium
@@ -531,15 +577,18 @@ fn summarise_findings(mut findings: Vec<HealthFinding>) -> Json {
 }
 
 pub fn run(config: &HealthCheckConfig<'_>) -> Result<Json> {
+    if config.stale_days < 0
+        || config.duplicate_window_days < 0
+        || !(1..=100).contains(&config.concentration_pct)
+    {
+        return Err("health-check thresholds out of range (stale-days >= 0, duplicate-window-days >= 0, concentration-pct in 1..=100)".into());
+    }
     if config.contacts.is_none()
         && config.transactions.is_none()
         && config.trial_balance.is_none()
         && config.bank_summary.is_none()
     {
-        return Err(
-            "health-check requires at least 1 input (--contacts, --transactions, --trial-balance or --bank-summary)"
-                .into(),
-        );
+        return Err("health-check requires at least 1 input (--contacts, --transactions, --trial-balance or --bank-summary)".into());
     }
     let mut findings = Vec::new();
     if let Some(p) = config.contacts {
@@ -559,9 +608,7 @@ pub fn run(config: &HealthCheckConfig<'_>) -> Result<Json> {
         check_trial_balance(p, &mut findings)?;
     }
     if let Some(p) = config.bank_summary {
-        let as_of = inferred_as_of.ok_or(
-            "bank summary stale check requires --as-of YYYY-MM-DD when no transactions are supplied",
-        )?;
+        let as_of = inferred_as_of.ok_or("bank summary stale check requires --as-of YYYY-MM-DD when no transactions are supplied")?;
         check_bank_summary(p, as_of, config.stale_days, &mut findings)?;
     }
     Ok(summarise_findings(findings))
@@ -578,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn abn_checksum_and_contact_normalisation() {
+    fn abn_checksum_contact_normalisation_and_strict_cents() {
         assert!(is_valid_abn(&synth_abn("51", "824", "753", "556")));
         assert!(!is_valid_abn(&synth_abn("51", "824", "753", "557")));
         assert!(!is_valid_abn(&synth_abn("01", "824", "753", "556")));
@@ -587,6 +634,11 @@ mod tests {
             "harbour side trading"
         );
         assert_eq!(normalise_contact_name("Bayside Trust"), "bayside");
+        assert_eq!(parse_cents_strict("1,234.50", "x").unwrap(), 123_450);
+        assert_eq!(parse_cents_optional("", "x").unwrap(), 0);
+        for bad in ["", "1e2", "1_000", ",,,", "1,2,3", "1.234", "1234,567"] {
+            assert!(parse_cents_strict(bad, "x").is_err(), "should reject {bad}");
+        }
     }
 
     fn write_sample_exports(
@@ -603,7 +655,7 @@ mod tests {
         let contacts = dir.join("contacts.csv");
         fs::write(&contacts, format!("ContactName,TaxNumber\nHarbour Plumbing Pty Ltd,{abn1}\nHarbour Plumbing Ltd,{abn1}\nBad Tax Co,{bad_abn}\nUnique Co,{abn2}\nNo Abn Co,\n---,\n")).unwrap();
         let txs = dir.join("transactions.csv");
-        fs::write(&txs, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,Harbour Plumbing Pty Ltd,Pipe repair,INV-1,GST on Expenses,100.00,0.00\n2026-10-02,400,Harbour Plumbing Pty Ltd,Pipe repair,INV-1,GST on Expenses,100.00,0.00\n2026-10-20,400,Harbour Plumbing Pty Ltd,Later pipe,INV-9,GST on Expenses,100.00,0.00\n2026-10-05,400,Harbour Plumbing Pty Ltd,Parts,INV-2,GST Free Expenses,50.00,0.00\n2026-10-06,400,Bayside Electric,Wire,INV-3,,20.00,0.00\n").unwrap();
+        fs::write(&txs, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,Harbour Plumbing Pty Ltd,Pipe repair,INV-1,GST on Expenses,100.00,\n2026-10-02,400,Harbour Plumbing Pty Ltd,Pipe repair,INV-1,GST on Expenses,100.00,0.00\n2026-10-20,400,Harbour Plumbing Pty Ltd,Later pipe,INV-9,GST on Expenses,100.00,0.00\n2026-10-05,400,Harbour Plumbing Pty Ltd,Parts,INV-2,GST Free Expenses,50.00,0.00\n2026-10-06,400,Bayside Electric,Wire,INV-3,,20.00,0.00\n2026-10-06,200,Customer Co,Credit note,CN-1,GST on Income,0.00,80.00\n2026-10-07,200,Customer Co,Credit note,CN-1,GST on Income,0.00,80.00\n").unwrap();
         let tb = dir.join("tb.csv");
         fs::write(&tb, "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n190,Old Deposit,500.00,0.00,0.00,500.00\n200,Sales,0.00,0.00,270.00,-270.00\n").unwrap();
         let bank = dir.join("bank.csv");
@@ -620,7 +672,6 @@ mod tests {
             transactions: Some(&txs),
             trial_balance: Some(&tb),
             bank_summary: Some(&bank),
-            as_of: None,
             ..Default::default()
         })
         .unwrap();
@@ -646,43 +697,52 @@ mod tests {
     }
 
     #[test]
-    fn health_check_fails_closed_on_missing_inputs_and_bad_headers() {
+    fn health_check_fails_closed_on_ragged_csv_and_bounds() {
         assert!(run(&HealthCheckConfig::default()).is_err());
+        assert!(
+            run(&HealthCheckConfig {
+                concentration_pct: 0,
+                ..Default::default()
+            })
+            .is_err()
+        );
         let dir = TempDir::new();
-        let bad = dir.join("bad.csv");
-        fs::write(&bad, "WrongCol,TaxNumber\nA,123\n").unwrap();
+        for (name, body) in [
+            ("ragged.csv", "ContactName,TaxNumber\nOnlyOneCell\n"),
+            ("bad_hdr.csv", "Wrong,TaxNumber\nA,1\n"),
+            ("dup.csv", "ContactName,ContactName\nA,B\n"),
+            ("empty.csv", ""),
+            ("bad_q.csv", "ContactName,TaxNumber\n\"unterminated,1\n"),
+            ("bad_qh.csv", "\"unterminated\n"),
+        ] {
+            let f = dir.join(name);
+            fs::write(&f, body).unwrap();
+            assert!(
+                run(&HealthCheckConfig {
+                    contacts: Some(&f),
+                    ..Default::default()
+                })
+                .is_err(),
+                "{name}"
+            );
+        }
+        let bad_tb = dir.join("bad_tb.csv");
+        fs::write(&bad_tb, "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Bank,100.00,50.00,0.00,999.00\n").unwrap();
         assert!(
             run(&HealthCheckConfig {
-                contacts: Some(&bad),
+                trial_balance: Some(&bad_tb),
                 ..Default::default()
             })
             .is_err()
         );
-        let dup_hdr = dir.join("dup.csv");
-        fs::write(&dup_hdr, "ContactName,ContactName\nA,B\n").unwrap();
-        assert!(
-            run(&HealthCheckConfig {
-                contacts: Some(&dup_hdr),
-                ..Default::default()
-            })
-            .is_err()
-        );
-        let empty = dir.join("empty.csv");
-        fs::write(&empty, "").unwrap();
-        assert!(
-            run(&HealthCheckConfig {
-                contacts: Some(&empty),
-                ..Default::default()
-            })
-            .is_err()
-        );
+    }
+
+    #[test]
+    fn health_check_handles_bank_edge_cases() {
+        let dir = TempDir::new();
+        let as_of = isodate::date_fromisoformat("2026-10-10");
         let bank = dir.join("bank.csv");
-        fs::write(
-            &bank,
-            "BankAccount,Date,Description,Reference,Amount,Reconciled\n\
-             Op,2026-10-01,Item,R1,10.00,Yes\n",
-        )
-        .unwrap();
+        fs::write(&bank, "BankAccount,Date,Description,Reference,Amount,Reconciled\nOp,2026-10-01,Item,R1,10.00,Yes\n").unwrap();
         assert!(
             run(&HealthCheckConfig {
                 bank_summary: Some(&bank),
@@ -692,33 +752,11 @@ mod tests {
         );
         let pass = run(&HealthCheckConfig {
             bank_summary: Some(&bank),
-            as_of: isodate::date_fromisoformat("2026-10-05"),
+            as_of,
             ..Default::default()
         })
         .unwrap();
         assert!(pass.at("status").is_str("PASS"));
-    }
-
-    #[test]
-    fn health_check_rejects_malformed_csv_and_dates() {
-        let dir = TempDir::new();
-        assert_eq!(parse_cents("", "x").unwrap(), 0);
-        assert!(parse_cents("1.234", "x").is_err());
-        let bad_csv = dir.join("bad_q.csv");
-        fs::write(&bad_csv, "ContactName,TaxNumber\n\"unterminated,123\n").unwrap();
-        assert!(CsvTable::load(&bad_csv, &["ContactName"], "bad").is_err());
-        let bad_hdr = dir.join("bad_hdr.csv");
-        fs::write(&bad_hdr, "\"unterminated\n").unwrap();
-        assert!(CsvTable::load(&bad_hdr, &["ContactName"], "bad").is_err());
-        let tx_bad = dir.join("tx_bad.csv");
-        fs::write(&tx_bad, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\nbad,400,A,D,R,GST,1.00,0\n").unwrap();
-        assert!(
-            run(&HealthCheckConfig {
-                transactions: Some(&tx_bad),
-                ..Default::default()
-            })
-            .is_err()
-        );
         let bnk_bad = dir.join("bnk_bad.csv");
         fs::write(
             &bnk_bad,
@@ -728,7 +766,7 @@ mod tests {
         assert!(
             run(&HealthCheckConfig {
                 bank_summary: Some(&bnk_bad),
-                as_of: isodate::date_fromisoformat("2026-10-10"),
+                as_of,
                 ..Default::default()
             })
             .is_err()
@@ -736,21 +774,32 @@ mod tests {
     }
 
     #[test]
-    fn health_check_account_gst_fallback_and_single_contact_pass() {
+    fn health_check_handles_gst_fallback_and_single_tx() {
         let dir = TempDir::new();
+        let as_of = isodate::date_fromisoformat("2026-10-10");
+        let tx_bad = dir.join("tx_bad.csv");
+        fs::write(&tx_bad, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\nbad,400,A,D,R,GST,1.00,0\n").unwrap();
+        assert!(
+            run(&HealthCheckConfig {
+                transactions: Some(&tx_bad),
+                ..Default::default()
+            })
+            .is_err()
+        );
         let tx_edge = dir.join("tx_edge.csv");
-        fs::write(&tx_edge, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,,Blank contact,R1,GST,0.00,0.00\n2026-10-02,400,Solo Co,Item,R2,GST,10.00,0.00\n2026-10-03,400,Solo Co,Item2,R3,GST,20.00,0.00\n2026-10-04,400,One Off,Item3,R4,FREE,30.00,0.00\n\n").unwrap();
+        fs::write(&tx_edge, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,,Blank,R1,GST,0.00,0.00\n2026-10-02,400,Solo Co,I1,R2,GST,10.00,0.00\n2026-10-03,400,Solo Co,I2,R3,GST,20.00,0.00\n2026-10-04,400,One Off,I3,R4,FREE,30.00,0.00\n\n").unwrap();
         let res = run(&HealthCheckConfig {
             transactions: Some(&tx_edge),
+            as_of,
             ..Default::default()
         })
         .unwrap();
         assert!(pyjson::dumps(&res, false).contains("GST_TAX_CODE_INCONSISTENT"));
-        let single_tx = dir.join("single.csv");
-        fs::write(&single_tx, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,Solo,D,R,GST,10.00,0.00\n").unwrap();
+        let single = dir.join("single.csv");
+        fs::write(&single, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,Solo,D,R,GST,10.00,0.00\n").unwrap();
         let pass = run(&HealthCheckConfig {
-            transactions: Some(&single_tx),
-            as_of: isodate::date_fromisoformat("2026-10-10"),
+            transactions: Some(&single),
+            as_of,
             ..Default::default()
         })
         .unwrap();

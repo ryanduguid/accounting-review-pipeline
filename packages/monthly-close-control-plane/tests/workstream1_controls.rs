@@ -10,147 +10,174 @@ mod temp;
 use monthly_close_control_plane::{pyjson::Json, sha256};
 use std::fs;
 
-fn run_code(args: &[&str]) -> Option<i32> {
+fn run_line(line: &str) -> std::process::Output {
+    let args: Vec<&str> = line.split_whitespace().collect();
     child_profile::command(env!("CARGO_BIN_EXE_close-control"))
         .args(args)
         .output()
         .unwrap()
-        .status
-        .code()
+}
+
+fn code(line: &str) -> Option<i32> {
+    run_line(line).status.code()
+}
+
+fn write_audit_key(dir: &temp::TempDir) -> std::path::PathBuf {
+    let p = dir.join("audit.key");
+    fs::write(&p, "test-audit-hmac-key-32-bytes-ok!").unwrap();
+    p
+}
+
+fn write_keyring(dir: &temp::TempDir) -> std::path::PathBuf {
+    let kr = dir.join("keyring.json");
+    let doc = Json::object([
+        ("hmac_key", Json::str("test-hmac-key-material-32-bytes!")),
+        (
+            "principals",
+            Json::object([
+                ("prep_a1", Json::str(&sha256(b"s-a1"))),
+                ("rev_b1", Json::str(&sha256(b"s-b1"))),
+            ]),
+        ),
+    ]);
+    fs::write(&kr, monthly_close_control_plane::pyjson::dumps(&doc, true)).unwrap();
+    kr
 }
 
 #[test]
 fn cli_health_check_and_help() {
     let dir = temp::TempDir::new();
     for cmd in ["health-check", "exceptions", "schedule-tieout", "bank-prep"] {
-        assert_eq!(run_code(&[cmd, "--help"]), Some(0));
+        assert_eq!(code(&format!("{cmd} --help")), Some(0));
     }
     let contacts = dir.join("contacts.csv");
     fs::write(&contacts, "ContactName,TaxNumber\nHarbour Co,99999\n").unwrap();
     let audit = dir.join("audit.jsonl");
-    let c = contacts.to_str().unwrap();
-    let a = audit.to_str().unwrap();
-    let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
-        .args([
-            "health-check",
-            "--contacts",
-            c,
-            "--as-of",
-            "2026-10-31",
-            "--stale-days",
-            "30",
-            "--audit-log",
-            a,
-            "--entity-id",
-            "ent_demo01",
-            "--actor-id",
-            "prep_alice",
-        ])
-        .output()
-        .unwrap();
+    let key = write_audit_key(&dir);
+    let (c, a, k) = (contacts.display(), audit.display(), key.display());
+    let out = run_line(&format!(
+        "health-check --contacts {c} --as-of 2026-10-31 --stale-days 30 --audit-log {a} --audit-key-file {k} --timestamp 2026-12-07T01:02:03Z --entity-id ent_demo01 --actor-id prep_a1"
+    ));
     assert_eq!(out.status.code(), Some(2));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("ABN_INVALID") && !stdout.contains("Harbour Co"));
-    assert_eq!(run_code(&["health-check"]), Some(1));
+    assert_eq!(code("health-check"), Some(1));
     assert_eq!(
-        run_code(&["health-check", "--contacts", c, "--as-of", "bad"]),
+        code(&format!("health-check --contacts {c} --as-of bad")),
         Some(1)
     );
     assert_eq!(
-        run_code(&["health-check", "--contacts", c, "--stale-days", "abc"]),
+        code(&format!("health-check --contacts {c} --stale-days abc")),
         Some(1)
     );
     let clean = dir.join("clean.csv");
     fs::write(&clean, "ContactName,TaxNumber\nClean Co,\n").unwrap();
     assert_eq!(
-        run_code(&["health-check", "--contacts", clean.to_str().unwrap()]),
+        code(&format!("health-check --contacts {}", clean.display())),
         Some(0)
     );
 }
 
+fn must_exc(l: &std::path::Path, rest: &str, expected: i32) {
+    assert_eq!(
+        code(&format!("exceptions --ledger {} {rest}", l.display())),
+        Some(expected),
+        "{rest}"
+    );
+}
+
 #[test]
-fn cli_exceptions_lifecycle() {
+fn cli_exceptions_lifecycle_and_tamper_detection() {
     let dir = temp::TempDir::new();
-    let kr = dir.join("keyring.json");
-    let doc = Json::object([(
-        "principals",
-        Json::object([
-            ("prep_alice", Json::str(&sha256(b"s-alice"))),
-            ("rev_bob", Json::str(&sha256(b"s-bob"))),
-        ]),
-    )]);
-    fs::write(&kr, monthly_close_control_plane::pyjson::dumps(&doc, true)).unwrap();
+    let kr = write_keyring(&dir);
+    let (tp, tr) = (dir.join("prep.tok"), dir.join("rev.tok"));
+    fs::write(&tp, "prep_a1:s-a1\n").unwrap();
+    fs::write(&tr, "rev_b1:s-b1\n").unwrap();
+    let (l, a) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
+    let (k, ad, p1, p2) = (kr.display(), a.display(), tp.display(), tr.display());
+    must_exc(&l, "--action init --entity-id ent_demo01", 0);
+    must_exc(
+        &l,
+        &format!("--action create --keyring {k} --actor-token prep_a1:s-a1"),
+        1,
+    );
+    must_exc(
+        &l,
+        &format!(
+            "--action create --keyring {k} --actor-token-file {p1} --expected-version 1 --task-id ex_1 --opaque-ref acc_deadbeef1234 --assignee prep_a1 --reviewer rev_b1 --source-ref tb:400 --treatment Accrue --rationale Cut-off --decision-owner rev_b1 --requires-review"
+        ),
+        0,
+    );
+    must_exc(&l, &format!("--action verify --keyring {k}"), 2);
+    must_exc(
+        &l,
+        &format!(
+            "--action transition --keyring {k} --actor-token-file {p1} --expected-version 2 --task-id ex_1 --state in_review"
+        ),
+        0,
+    );
+    must_exc(
+        &l,
+        &format!(
+            "--action approve --keyring {k} --actor-token-file {p2} --expected-version 3 --task-id ex_1 --audit-log {ad}"
+        ),
+        0,
+    );
+    must_exc(
+        &l,
+        &format!("--action verify --keyring {k} --audit-log {ad}"),
+        0,
+    );
+    let raw = fs::read_to_string(&l)
+        .unwrap()
+        .replace("acc_deadbeef1234", "acc_cafebabe9999");
+    fs::write(&l, raw).unwrap();
+    must_exc(&l, &format!("--action verify --keyring {k}"), 2);
+}
+
+#[test]
+fn cli_exceptions_errors_and_refusal_audit() {
+    let dir = temp::TempDir::new();
+    let kr = write_keyring(&dir);
+    let t_rev = dir.join("rev.tok");
+    fs::write(&t_rev, "rev_b1:wrong\n").unwrap();
     let ledger = dir.join("exceptions.json");
     let audit = dir.join("audit.jsonl");
-    let (l, k, a) = (
-        ledger.to_str().unwrap(),
-        kr.to_str().unwrap(),
-        audit.to_str().unwrap(),
+    let (l, k, t, a) = (
+        ledger.display(),
+        kr.display(),
+        t_rev.display(),
+        audit.display(),
     );
-    let run = |extra: &[&str]| {
-        let mut v = vec!["exceptions", "--ledger", l];
-        v.extend_from_slice(extra);
-        run_code(&v)
-    };
     assert_eq!(
-        run(&["--action", "init", "--entity-id", "ent_demo01"]),
+        code(&format!(
+            "exceptions --ledger {l} --action init --entity-id ent_demo01"
+        )),
         Some(0)
     );
-    let create_args = format!(
-        "--action create --keyring {k} --actor-token prep_alice:s-alice --expected-version 1 --task-id EX-1 --opaque-ref acc_deadbeef1234 --assignee prep_alice --reviewer rev_bob --source-ref tb:400 --treatment Accrue --rationale Cut-off --decision-owner rev_bob --requires-review"
-    );
-    let parts: Vec<&str> = create_args.split_whitespace().collect();
-    assert_eq!(run(&parts), Some(0));
-    assert_eq!(run(&["--action", "verify"]), Some(2));
-    let tr_s = format!(
-        "--action transition --keyring {k} --actor-token prep_alice:s-alice --expected-version 2 --task-id EX-1 --state in_review"
-    );
-    let tr: Vec<&str> = tr_s.split_whitespace().collect();
-    assert_eq!(run(&tr), Some(0));
-    let ap_s = format!(
-        "--action approve --keyring {k} --actor-token rev_bob:s-bob --expected-version 3 --task-id EX-1 --audit-log {a}"
-    );
-    let ap: Vec<&str> = ap_s.split_whitespace().collect();
-    assert_eq!(run(&ap), Some(0));
-    assert_eq!(run(&["--action", "verify"]), Some(0));
-    assert_eq!(run(&["--action", "bogus"]), Some(1));
-}
-
-#[test]
-fn cli_exceptions_errors() {
-    let dir = temp::TempDir::new();
-    let kr = dir.join("keyring.json");
-    let doc = Json::object([(
-        "principals",
-        Json::object([("rev_bob", Json::str(&sha256(b"s-bob")))]),
-    )]);
-    fs::write(&kr, monthly_close_control_plane::pyjson::dumps(&doc, true)).unwrap();
-    let ledger = dir.join("exceptions.json");
-    let (l, k) = (ledger.to_str().unwrap(), kr.to_str().unwrap());
     assert_eq!(
-        run_code(&["exceptions", "--ledger", l, "--action", "init"]),
+        code(&format!("exceptions --ledger {l} --action init")),
         Some(1)
     );
     assert_eq!(
-        run_code(&[
-            "exceptions",
-            "--ledger",
-            l,
-            "--action",
-            "approve",
-            "--keyring",
-            k,
-            "--actor-token",
-            "rev_bob:s-bob",
-            "--expected-version",
-            "abc",
-        ]),
+        code(&format!("exceptions --ledger {l} --action bogus")),
         Some(1)
+    );
+    assert_eq!(
+        code(&format!(
+            "exceptions --ledger {l} --action approve --keyring {k} --actor-token-file {t} --expected-version abc --audit-log {a}"
+        )),
+        Some(1)
+    );
+    assert!(
+        fs::read_to_string(&audit)
+            .unwrap()
+            .contains("\"outcome\": \"refused\"")
     );
 }
 
 #[test]
-fn cli_schedule_tieout() {
+fn cli_schedule_tieout_and_audit_key_env() {
     let dir = temp::TempDir::new();
     let audit = dir.join("audit.jsonl");
     let tb = dir.join("tb.csv");
@@ -159,20 +186,13 @@ fn cli_schedule_tieout() {
     fs::write(&sch_ok, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nprepaid_expenses,130,1000.00,200.00,300.00,900.00\n").unwrap();
     let sch_bad = dir.join("sch_bad.csv");
     fs::write(&sch_bad, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nprepaid_expenses,130,1000.00,200.00,300.00,905.00\n").unwrap();
-    let (t, a) = (tb.to_str().unwrap(), audit.to_str().unwrap());
     for (sch, expected) in [(&sch_ok, 0), (&sch_bad, 2)] {
-        assert_eq!(
-            run_code(&[
-                "schedule-tieout",
-                "--schedule",
-                sch.to_str().unwrap(),
-                "--trial-balance",
-                t,
-                "--audit-log",
-                a
-            ]),
-            Some(expected)
-        );
+        let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
+            .env("ARP_TEST_AUDIT_KEY", "test-audit-hmac-key-env-32-bytes")
+            .args(format!("schedule-tieout --schedule {} --trial-balance {} --audit-log {} --audit-key-env ARP_TEST_AUDIT_KEY --entity-id ent_demo01 --actor-id prep_a1", sch.display(), tb.display(), audit.display()).split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(expected));
     }
 }
 
@@ -180,6 +200,7 @@ fn cli_schedule_tieout() {
 fn cli_bank_prep() {
     let dir = temp::TempDir::new();
     let audit = dir.join("audit.jsonl");
+    let key = write_audit_key(&dir);
     let stmt = dir.join("stmt.csv");
     fs::write(&stmt, "Date,Reference,Amount\n2026-10-01,DEP1,100.00\n").unwrap();
     let stmt_fee = dir.join("stmt_fee.csv");
@@ -190,23 +211,84 @@ fn cli_bank_prep() {
     .unwrap();
     let led = dir.join("led.csv");
     fs::write(&led, "Date,Reference,Amount\n2026-10-01,DEP1,100.00\n").unwrap();
-    let (l, a) = (led.to_str().unwrap(), audit.to_str().unwrap());
+    let (l, a, k) = (led.display(), audit.display(), key.display());
     for (s, close_s, expected) in [
         (&stmt, "600.00", 0),
         (&stmt_fee, "590.00", 2),
         (&stmt, "601.00", 2),
     ] {
-        let args_str = format!(
-            "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement {close_s} --opening-ledger 500.00 --closing-ledger 600.00 --audit-log {a}",
-            s.display()
+        assert_eq!(
+            code(&format!(
+                "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement {close_s} --opening-ledger 500.00 --closing-ledger 600.00 --audit-log {a} --audit-key-file {k} --entity-id ent_demo01 --actor-id prep_a1",
+                s.display()
+            )),
+            Some(expected)
         );
-        let parts: Vec<&str> = args_str.split_whitespace().collect();
-        assert_eq!(run_code(&parts), Some(expected));
     }
-    let bad = format!(
-        "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement 600.00 --opening-ledger 500.00 --closing-ledger 600.00",
-        dir.join("missing.csv").display()
+    assert_eq!(
+        code(&format!(
+            "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement 600.00 --opening-ledger 500.00 --closing-ledger 600.00",
+            dir.join("missing.csv").display()
+        )),
+        Some(1)
     );
-    let bad_parts: Vec<&str> = bad.split_whitespace().collect();
-    assert_eq!(run_code(&bad_parts), Some(1));
+}
+
+#[test]
+fn cli_audit_key_validation_errors() {
+    let dir = temp::TempDir::new();
+    let contacts = dir.join("c.csv");
+    fs::write(&contacts, "ContactName,TaxNumber\nClean Co,\n").unwrap();
+    let audit = dir.join("a.jsonl");
+    let short_key = dir.join("short.key");
+    fs::write(&short_key, "short").unwrap();
+    let (c, a, sk) = (contacts.display(), audit.display(), short_key.display());
+    for args in [
+        format!(
+            "health-check --contacts {c} --audit-log {a} --entity-id ent_demo01 --actor-id prep_a1"
+        ),
+        format!(
+            "health-check --contacts {c} --audit-log {a} --audit-key-file {} --entity-id ent_demo01 --actor-id prep_a1",
+            dir.join("no.key").display()
+        ),
+        format!(
+            "health-check --contacts {c} --audit-log {a} --audit-key-file {sk} --entity-id ent_demo01 --actor-id prep_a1"
+        ),
+    ] {
+        assert_eq!(code(&args), Some(1));
+    }
+    let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
+        .env("ARP_SHORT_KEY", "short")
+        .args(format!("health-check --contacts {c} --audit-log {a} --audit-key-env ARP_SHORT_KEY --entity-id ent_demo01 --actor-id prep_a1").split_whitespace())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn cli_mutate_version_mismatch_errors() {
+    let dir = temp::TempDir::new();
+    let kr = write_keyring(&dir);
+    let tp = dir.join("p.tok");
+    fs::write(&tp, "prep_a1:s-a1\n").unwrap();
+    let l = dir.join("e.json");
+    must_exc(&l, "--action init --entity-id ent_demo01", 0);
+    must_exc(
+        &l,
+        &format!(
+            "--action create --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_1 --opaque-ref acc_deadbeef1234 --assignee prep_a1 --source-ref tb:1 --decision-owner rev_b1",
+            kr.display(),
+            tp.display()
+        ),
+        1,
+    );
+    must_exc(
+        &l,
+        &format!(
+            "--action transition --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_1 --state in_review",
+            kr.display(),
+            tp.display()
+        ),
+        1,
+    );
 }

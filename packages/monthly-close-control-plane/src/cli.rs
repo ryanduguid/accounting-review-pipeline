@@ -291,6 +291,9 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--duplicate-window-days",
                 "--concentration-pct",
                 "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
                 "--entity-id",
                 "--actor-id",
             ],
@@ -301,7 +304,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--ledger",
                 "--action",
                 "--keyring",
-                "--actor-token",
+                "--actor-token-env",
+                "--actor-token-file",
                 "--expected-version",
                 "--entity-id",
                 "--task-id",
@@ -315,6 +319,9 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--decision-owner",
                 "--requires-review",
                 "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
             ],
             &["--ledger", "--action"],
         ),
@@ -323,6 +330,9 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--schedule",
                 "--trial-balance",
                 "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
                 "--entity-id",
                 "--actor-id",
             ],
@@ -337,6 +347,9 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--opening-ledger",
                 "--closing-ledger",
                 "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
                 "--entity-id",
                 "--actor-id",
             ],
@@ -897,29 +910,80 @@ fn run_with_result(command: &str, f: impl FnOnce() -> Result<i32>) -> i32 {
     }
 }
 
-fn maybe_audit(args: &Arguments, action: &str, record_ids: &[String], outcome: &str) -> Result<()> {
+fn load_audit_key(args: &Arguments, fallback: Option<&[u8]>) -> Result<Vec<u8>> {
+    if let Some(p) = args.optional_path("--audit-key-file") {
+        let raw = std::fs::read_to_string(&p)
+            .map_err(|e| format!("cannot read --audit-key-file: {e}"))?;
+        let trimmed = raw.trim_end_matches(['\r', '\n']);
+        if trimmed.len() < 16 {
+            return Err("audit HMAC key must be at least 16 bytes".into());
+        }
+        return Ok(trimmed.as_bytes().to_vec());
+    }
+    if let Some(var) = args.0.get("--audit-key-env").and_then(|v| v.last()) {
+        let val = std::env::var(var).map_err(|_| format!("--audit-key-env '{var}' is not set"))?;
+        if val.len() < 16 {
+            return Err("audit HMAC key must be at least 16 bytes".into());
+        }
+        return Ok(val.into_bytes());
+    }
+    fallback
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| "--audit-log requires --audit-key-file, --audit-key-env or --keyring".into())
+}
+
+fn resolve_timestamp(args: &Arguments) -> Result<String> {
+    if let Some(ts) = args.0.get("--timestamp").and_then(|v| v.last()) {
+        audit_log::validate_timestamp(ts)?;
+        Ok(ts.clone())
+    } else {
+        Ok(audit_log::utc_now())
+    }
+}
+
+fn maybe_audit_bound(
+    args: &Arguments,
+    key_fallback: Option<&[u8]>,
+    entity_override: Option<&str>,
+    actor_override: Option<&str>,
+    action: &str,
+    record_ids: &[String],
+    outcome: &str,
+) -> Result<()> {
     let Some(path) = args.optional_path("--audit-log") else {
         return Ok(());
     };
-    let entity = args
-        .0
-        .get("--entity-id")
-        .and_then(|v| v.last())
-        .map_or("ent_unspecified", String::as_str);
-    let actor = args
-        .0
-        .get("--actor-id")
-        .and_then(|v| v.last())
-        .map_or("cli_operator", String::as_str);
+    let key = load_audit_key(args, key_fallback)?;
+    let ts = resolve_timestamp(args)?;
+    let entity = entity_override
+        .or_else(|| {
+            args.0
+                .get("--entity-id")
+                .and_then(|v| v.last())
+                .map(String::as_str)
+        })
+        .ok_or("--audit-log requires --entity-id")?;
+    let actor = actor_override
+        .or_else(|| {
+            args.0
+                .get("--actor-id")
+                .and_then(|v| v.last())
+                .map(String::as_str)
+        })
+        .ok_or("--audit-log requires --actor-id or an authenticated principal")?;
     let event = audit_log::AuditEvent {
-        timestamp: "2026-12-07T00:00:00Z",
-        actor_hash: &audit_log::hash_principal(actor),
+        timestamp: &ts,
+        actor_hash: &audit_log::pseudonymise_principal(&key, actor),
         opaque_entity_id: entity,
         action,
         opaque_record_ids: record_ids,
         outcome,
     };
     audit_log::append_event(&path, &event)
+}
+
+fn maybe_audit(args: &Arguments, action: &str, record_ids: &[String], outcome: &str) -> Result<()> {
+    maybe_audit_bound(args, None, None, None, action, record_ids, outcome)
 }
 
 fn opt_i32(args: &Arguments, flag: &str, default: i32) -> Result<i32> {
@@ -982,21 +1046,26 @@ fn run_exceptions_mutate(
     ledger_path: &Path,
     action: &str,
     args: &Arguments,
-) -> Result<exceptions::ExceptionLedger> {
-    let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
-    let token = req_opt(args, "--actor-token")?;
+    keyring: &exceptions::PrincipalKeyring,
+) -> Result<(exceptions::ExceptionLedger, String, Vec<String>)> {
+    let opt = |f: &str| args.0.get(f).and_then(|v| v.last()).map(String::as_str);
+    let token = exceptions::load_actor_token(
+        opt("--actor-token-env"),
+        args.optional_path("--actor-token-file").as_deref(),
+    )?;
     let expected: u64 = req_opt(args, "--expected-version")?
         .parse()
         .map_err(|_| "invalid --expected-version")?;
-    let opt = |f: &str| args.0.get(f).and_then(|v| v.last()).map(String::as_str);
-    match action {
+    let actor = keyring.authenticate(&token)?;
+    let task_id = req_opt(args, "--task-id")?.to_string();
+    let ledger = match action {
         "create" => exceptions::create_task(
             ledger_path,
-            &keyring,
-            token,
+            keyring,
+            &token,
             expected,
             &exceptions::NewTask {
-                task_id: req_opt(args, "--task-id")?,
+                task_id: &task_id,
                 opaque_ref: req_opt(args, "--opaque-ref")?,
                 assignee_principal: req_opt(args, "--assignee")?,
                 reviewer_principal: opt("--reviewer"),
@@ -1006,70 +1075,135 @@ fn run_exceptions_mutate(
                 decision_owner: req_opt(args, "--decision-owner")?,
                 requires_review: args.0.contains_key("--requires-review"),
             },
-        ),
+        )?,
         "transition" => exceptions::transition_task(
             ledger_path,
-            &keyring,
-            token,
+            keyring,
+            &token,
             expected,
-            req_opt(args, "--task-id")?,
+            &task_id,
             exceptions::TaskState::parse(req_opt(args, "--state")?)?,
+        )?,
+        _ => {
+            let ts = resolve_timestamp(args)?;
+            exceptions::approve_task(ledger_path, keyring, &token, expected, &task_id, &ts)?
+        }
+    };
+    let opaque = ledger
+        .tasks
+        .iter()
+        .find(|t| t.task_id == task_id)
+        .unwrap()
+        .opaque_ref
+        .clone();
+    Ok((ledger, actor, vec![task_id, opaque]))
+}
+
+fn verify_exceptions_doc(
+    ledger: &exceptions::ExceptionLedger,
+    keyring: &exceptions::PrincipalKeyring,
+) -> (Json, i32) {
+    let violations = exceptions::verify_signoff(ledger, keyring);
+    let code = if violations.is_empty() { 0 } else { 2 };
+    let doc = Json::object([
+        (
+            "status",
+            Json::str(if code == 0 { "READY" } else { "BLOCKED" }),
         ),
-        _ => exceptions::approve_task(
-            ledger_path,
-            &keyring,
-            token,
-            expected,
-            req_opt(args, "--task-id")?,
+        ("violations_count", Json::int(violations.len() as i64)),
+        (
+            "violations",
+            Json::Array(
+                violations
+                    .iter()
+                    .map(|v| {
+                        Json::object([
+                            ("code", Json::str(v.code)),
+                            ("task_id", Json::str(&v.task_id)),
+                            ("message", Json::str(&v.message)),
+                        ])
+                    })
+                    .collect(),
+            ),
         ),
+    ]);
+    (doc, code)
+}
+
+fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> Result<i32> {
+    let audit_action = format!("exceptions_{action}");
+    let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
+    match run_exceptions_mutate(ledger_path, action, args, &keyring) {
+        Ok((ledger, actor, rec_ids)) => {
+            maybe_audit_bound(
+                args,
+                Some(keyring.hmac_key()),
+                Some(&ledger.entity_id),
+                Some(&actor),
+                &audit_action,
+                &rec_ids,
+                "ok",
+            )?;
+            crate::outln!("{}", pyjson::dumps(&ledger.to_json(), true));
+            Ok(0)
+        }
+        Err(err) => {
+            let ent = exceptions::ExceptionLedger::load(ledger_path)
+                .ok()
+                .map(|l| l.entity_id);
+            let _ = maybe_audit_bound(
+                args,
+                Some(keyring.hmac_key()),
+                ent.as_deref(),
+                Some("unauthenticated"),
+                &audit_action,
+                &[],
+                "refused",
+            );
+            Err(err)
+        }
     }
 }
 
 fn run_exceptions(args: &Arguments) -> Result<i32> {
     let ledger_path = args.path("--ledger");
     let action = req_opt(args, "--action")?;
-    let (value, code, outcome) = match action {
+    let audit_action = format!("exceptions_{action}");
+    match action {
         "init" => {
             let ledger = exceptions::init_ledger(&ledger_path, req_opt(args, "--entity-id")?)?;
-            (ledger.to_json(), 0, "ok")
+            maybe_audit_bound(
+                args,
+                None,
+                Some(&ledger.entity_id),
+                None,
+                &audit_action,
+                &[],
+                "ok",
+            )?;
+            crate::outln!("{}", pyjson::dumps(&ledger.to_json(), true));
+            Ok(0)
         }
         "verify" => {
+            let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
             let ledger = exceptions::ExceptionLedger::load(&ledger_path)?;
-            let violations = exceptions::verify_signoff(&ledger);
-            let code = if violations.is_empty() { 0 } else { 2 };
-            let doc = Json::object([
-                (
-                    "status",
-                    Json::str(if code == 0 { "READY" } else { "BLOCKED" }),
-                ),
-                ("violations_count", Json::int(violations.len() as i64)),
-                (
-                    "violations",
-                    Json::Array(
-                        violations
-                            .iter()
-                            .map(|v| {
-                                Json::object([
-                                    ("code", Json::str(v.code)),
-                                    ("task_id", Json::str(&v.task_id)),
-                                    ("message", Json::str(&v.message)),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-            ]);
-            (doc, code, if code == 0 { "ready" } else { "blocked" })
+            let (doc, code) = verify_exceptions_doc(&ledger, &keyring);
+            let outcome = if code == 0 { "ready" } else { "blocked" };
+            maybe_audit_bound(
+                args,
+                Some(keyring.hmac_key()),
+                Some(&ledger.entity_id),
+                Some("verifier"),
+                &audit_action,
+                &[],
+                outcome,
+            )?;
+            crate::outln!("{}", pyjson::dumps(&doc, true));
+            Ok(code)
         }
-        "create" | "transition" | "approve" => {
-            let ledger = run_exceptions_mutate(&ledger_path, action, args)?;
-            (ledger.to_json(), 0, "ok")
-        }
-        _ => return Err(format!("unsupported exceptions action '{action}'")),
-    };
-    maybe_audit(args, &format!("exceptions_{action}"), &[], outcome)?;
-    crate::outln!("{}", pyjson::dumps(&value, true));
-    Ok(code)
+        "create" | "transition" | "approve" => run_exceptions_write(&ledger_path, action, args),
+        _ => Err(format!("unsupported exceptions action '{action}'")),
+    }
 }
 
 fn run_schedule_tieout(args: &Arguments) -> Result<i32> {
@@ -1086,7 +1220,7 @@ fn run_schedule_tieout(args: &Arguments) -> Result<i32> {
 }
 
 fn run_bank_prep(args: &Arguments) -> Result<i32> {
-    let cents = |flag: &str| health_check::parse_cents(req_opt(args, flag)?, flag);
+    let cents = |flag: &str| health_check::parse_cents_strict(req_opt(args, flag)?, flag);
     let value = close_schedules::bank_prep(&close_schedules::BankPrepInput {
         statement_path: &args.path("--statement"),
         ledger_path: &args.path("--ledger"),
