@@ -39,7 +39,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
-jsonschema = { version = "0.64", default-features = false, features = ["arbitrary-precision"] }
+jsonschema = { version = "0.64", default-features = false }
 regex = "1"
 
 [target.'cfg(windows)'.dev-dependencies]
