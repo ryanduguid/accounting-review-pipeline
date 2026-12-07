@@ -601,7 +601,7 @@ mod tests {
         let abn2 = synth_abn("53", "004", "085", "616");
         let bad_abn = synth_abn("12", "345", "678", "901");
         let contacts = dir.join("contacts.csv");
-        fs::write(&contacts, format!("ContactName,TaxNumber\nHarbour Plumbing Pty Ltd,{abn1}\nHarbour Plumbing Ltd,{abn1}\nBad Tax Co,{bad_abn}\nUnique Co,{abn2}\nNo Abn Co,\n,\n")).unwrap();
+        fs::write(&contacts, format!("ContactName,TaxNumber\nHarbour Plumbing Pty Ltd,{abn1}\nHarbour Plumbing Ltd,{abn1}\nBad Tax Co,{bad_abn}\nUnique Co,{abn2}\nNo Abn Co,\n---,{abn2}\n")).unwrap();
         let txs = dir.join("transactions.csv");
         fs::write(&txs, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-01,400,Harbour Plumbing Pty Ltd,Pipe repair,INV-1,GST on Expenses,100.00,0.00\n2026-10-02,400,Harbour Plumbing Pty Ltd,Pipe repair,INV-1,GST on Expenses,100.00,0.00\n2026-10-20,400,Harbour Plumbing Pty Ltd,Later pipe,INV-9,GST on Expenses,100.00,0.00\n2026-10-05,400,Harbour Plumbing Pty Ltd,Parts,INV-2,GST Free Expenses,50.00,0.00\n2026-10-06,400,Bayside Electric,Wire,INV-3,,20.00,0.00\n").unwrap();
         let tb = dir.join("tb.csv");

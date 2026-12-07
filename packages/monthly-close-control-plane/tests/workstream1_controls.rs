@@ -60,6 +60,12 @@ fn cli_health_check_and_help() {
         run_code(&["health-check", "--contacts", c, "--stale-days", "abc"]),
         Some(1)
     );
+    let clean = dir.join("clean.csv");
+    fs::write(&clean, "ContactName,TaxNumber\nClean Co,\n").unwrap();
+    assert_eq!(
+        run_code(&["health-check", "--contacts", clean.to_str().unwrap()]),
+        Some(0)
+    );
 }
 
 #[test]
@@ -108,6 +114,39 @@ fn cli_exceptions_lifecycle() {
     assert_eq!(run(&ap), Some(0));
     assert_eq!(run(&["--action", "verify"]), Some(0));
     assert_eq!(run(&["--action", "bogus"]), Some(1));
+}
+
+#[test]
+fn cli_exceptions_errors() {
+    let dir = temp::TempDir::new();
+    let kr = dir.join("keyring.json");
+    let doc = Json::object([(
+        "principals",
+        Json::object([("rev_bob", Json::str(&sha256(b"s-bob")))]),
+    )]);
+    fs::write(&kr, monthly_close_control_plane::pyjson::dumps(&doc, true)).unwrap();
+    let ledger = dir.join("exceptions.json");
+    let (l, k) = (ledger.to_str().unwrap(), kr.to_str().unwrap());
+    assert_eq!(
+        run_code(&["exceptions", "--ledger", l, "--action", "init"]),
+        Some(1)
+    );
+    assert_eq!(
+        run_code(&[
+            "exceptions",
+            "--ledger",
+            l,
+            "--action",
+            "approve",
+            "--keyring",
+            k,
+            "--actor-token",
+            "rev_bob:s-bob",
+            "--expected-version",
+            "abc",
+        ]),
+        Some(1)
+    );
 }
 
 #[test]
@@ -164,4 +203,10 @@ fn cli_bank_prep() {
         let parts: Vec<&str> = args_str.split_whitespace().collect();
         assert_eq!(run_code(&parts), Some(expected));
     }
+    let bad = format!(
+        "bank-prep --statement {} --ledger {l} --opening-statement 500.00 --closing-statement 600.00 --opening-ledger 500.00 --closing-ledger 600.00",
+        dir.join("missing.csv").display()
+    );
+    let bad_parts: Vec<&str> = bad.split_whitespace().collect();
+    assert_eq!(run_code(&bad_parts), Some(1));
 }

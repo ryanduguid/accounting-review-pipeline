@@ -78,7 +78,12 @@ fn gate_blocks_on_unsigned_exception_ledger_and_passes_when_signed_off() {
         .output()
         .unwrap();
     assert_eq!(ready.status.code(), Some(0), "{ready:?}");
+}
 
+#[test]
+fn gate_reports_missing_ledger_and_unwritable_audit_log() {
+    let tmp = TempDir::new();
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/month-end-ready");
     let err = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
         .args(["gate", "--profile", "month_end", "--pack"])
         .arg(&examples)
@@ -89,4 +94,14 @@ fn gate_blocks_on_unsigned_exception_ledger_and_passes_when_signed_off() {
         .output()
         .unwrap();
     assert_eq!(err.status.code(), Some(1), "{err:?}");
+    let audit_err = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
+        .args(["gate", "--profile", "month_end", "--pack"])
+        .arg(&examples)
+        .arg("--output")
+        .arg(tmp.0.join("out_audit_err"))
+        .arg("--audit-log")
+        .arg(&tmp.0)
+        .output()
+        .unwrap();
+    assert_eq!(audit_err.status.code(), Some(1), "{audit_err:?}");
 }
