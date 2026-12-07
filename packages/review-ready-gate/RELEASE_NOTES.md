@@ -1,3 +1,23 @@
+# v1.2.0
+
+## Added
+
+- `review-ready gate --exception-ledger` and `--keyring`: validates principal-bound
+  exception ledgers with domain-separated HMAC-SHA256 `approval_mac` verification,
+  segregation-of-duties checks, strict 16..64 hex opaque identifiers and fail-closed
+  blocking on unresolved, unsigned or tampered tasks (#810).
+- `review-ready gate --audit-log` (`.jsonl` or `.csv`) with `--audit-key-file` /
+  `--audit-key-env`: emits strictly PII-free keyed HMAC-SHA256 audit log entries
+  after pack publication (#810).
+- Added contradiction, bank-account coverage (`bank_accounts`), pack hygiene and
+  PAYG instalment `5A = T1 * rate` tie-out checks across `bas` and `month_end`
+  profiles, and refused non-AUD or non-accrual Xero trial balance exports.
+
+## Changed
+
+- Updated the pinned Rust toolchain to 1.100.1, ported release-binary smoke tests
+  to Rust (#777) and trimmed redundant internal code (#805).
+
 # v1.1.0
 
 ## Added

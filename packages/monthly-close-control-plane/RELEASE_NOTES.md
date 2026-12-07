@@ -1,3 +1,36 @@
+# v1.3.0
+
+## Added
+
+- `close-control health-check`: deterministic read-only Xero CSV health check
+  across Contacts, Account Transactions, Trial Balance and Bank Summary exports,
+  emitting risk-ranked findings (High / Medium / Low, no composite score) with
+  keyed HMAC-SHA256 opaque references and checked `i128` arithmetic (#810).
+- `close-control exceptions`: principal-bound exception ledger with non-CLI
+  token loading (`--actor-token-env` / `--actor-token-file`), domain-separated
+  HMAC-SHA256 `approval_mac` sign-off, OS-kernel exclusive file locking, atomic
+  CAS persistence, role-authorised transitions, segregation of duties and keyed
+  PII-free audit logging (`.jsonl` or `.csv`) enforcing an ASCII lowercase and
+  uppercase-acronym policy (#810).
+- `close-control schedule-tieout` and `close-control bank-prep`: distinct
+  roll-forward tie-outs for `fixed_assets`, `lease_rollforward`,
+  `prepaid_expenses`, `accruals` and `deferred_revenue` with exact integer cents
+  and arbitrary-precision JSON integers, plus deterministic 2-pass bank-to-ledger
+  reconciliation preparation (#810).
+- Added BAS workpaper drafting, draft journal review (#717), customer overdue
+  invoice alerts, stated-balance checks and Xero CSV output in `statement`,
+  credential-shaped input redaction, MCP coverage for all read-only commands and
+  schedule kinds (#729, #733), `variance_explanation` sentences in `drivers`
+  (#792) and internal or client-copy rendering of verified packs.
+
+## Changed and fixed
+
+- Streamed reconciliation inputs, refused variance differences outside the
+  decimal range, exempted only `producer.commit` in render checks, replayed the
+  committed fuzz corpus from Rust (#768), ported release-binary smoke tests to
+  Rust (#777), updated the pinned Rust toolchain to 1.100.1 and trimmed redundant
+  internal code (#805).
+
 # v1.2.0
 
 ## Added
