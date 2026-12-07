@@ -3,9 +3,10 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 use crate::{
-    Result, bas, classification, coding, comparison,
+    Result, audit_log, bas, classification, close_schedules, coding, comparison,
     decimal::Decimal,
-    drivers, duplicates, engine, fixed_assets, journal_entries, loader, mcp,
+    drivers, duplicates, engine, exceptions, fixed_assets, health_check, isodate, journal_entries,
+    loader, mcp,
     models::Status,
     overdue, payroll, prepost, publication,
     pyjson::{self, Json, PyStr},
@@ -19,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 23] = [
+const COMMANDS: [&str; 27] = [
     "review",
     "workbench",
     "view",
@@ -43,6 +44,10 @@ const COMMANDS: [&str; 23] = [
     "overdue",
     "rules",
     "render",
+    "health-check",
+    "exceptions",
+    "schedule-tieout",
+    "bank-prep",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -83,6 +88,10 @@ fn text(command: &str, usage: bool) -> &'static str {
         "overdue" => saved!("overdue"),
         "rules" => saved!("rules"),
         "render" => saved!("render"),
+        "health-check" => saved!("health-check"),
+        "exceptions" => saved!("exceptions"),
+        "schedule-tieout" => saved!("schedule-tieout"),
+        "bank-prep" => saved!("bank-prep"),
         _ => saved!("root"),
     }
 }
@@ -271,6 +280,94 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--basis",
             ],
         ),
+        "health-check" => (
+            &[
+                "--contacts",
+                "--transactions",
+                "--trial-balance",
+                "--bank-summary",
+                "--as-of",
+                "--stale-days",
+                "--duplicate-window-days",
+                "--concentration-pct",
+                "--hash-key-file",
+                "--hash-key-env",
+                "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
+                "--entity-id",
+                "--actor-id",
+            ],
+            &[],
+        ),
+        "exceptions" => (
+            &[
+                "--ledger",
+                "--action",
+                "--keyring",
+                "--actor-token-env",
+                "--actor-token-file",
+                "--expected-version",
+                "--entity-id",
+                "--task-id",
+                "--opaque-ref",
+                "--state",
+                "--assignee",
+                "--reviewer",
+                "--source-ref",
+                "--treatment",
+                "--rationale",
+                "--decision-owner",
+                "--requires-review",
+                "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
+            ],
+            &["--ledger", "--action"],
+        ),
+        "schedule-tieout" => (
+            &[
+                "--schedule",
+                "--trial-balance",
+                "--hash-key-file",
+                "--hash-key-env",
+                "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
+                "--entity-id",
+                "--actor-id",
+            ],
+            &["--schedule", "--trial-balance"],
+        ),
+        "bank-prep" => (
+            &[
+                "--statement",
+                "--ledger",
+                "--opening-statement",
+                "--closing-statement",
+                "--opening-ledger",
+                "--closing-ledger",
+                "--hash-key-file",
+                "--hash-key-env",
+                "--audit-log",
+                "--audit-key-file",
+                "--audit-key-env",
+                "--timestamp",
+                "--entity-id",
+                "--actor-id",
+            ],
+            &[
+                "--statement",
+                "--ledger",
+                "--opening-statement",
+                "--closing-statement",
+                "--opening-ledger",
+                "--closing-ledger",
+            ],
+        ),
         _ => return None,
     })
 }
@@ -449,7 +546,14 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
                 continue;
             }
         };
-        if ["--help", "--decisions-escaped", "--summary"].contains(&flag) {
+        if [
+            "--help",
+            "--decisions-escaped",
+            "--summary",
+            "--requires-review",
+        ]
+        .contains(&flag)
+        {
             if let Some(value) = assigned {
                 return Err(format!(
                     "argument {}: ignored explicit argument {}",
@@ -802,6 +906,366 @@ fn serve_mcp(args: &Arguments) -> i32 {
         }
     }
 }
+fn run_with_result(command: &str, f: impl FnOnce() -> Result<i32>) -> i32 {
+    match f() {
+        Ok(code) => code,
+        Err(error) => {
+            crate::errln!("close-control {command}: {error}");
+            1
+        }
+    }
+}
+
+fn load_optional_hmac_key(
+    args: &Arguments,
+    file_flag: &str,
+    env_flag: &str,
+) -> Result<Option<Vec<u8>>> {
+    if let Some(p) = args.optional_path(file_flag) {
+        let raw =
+            std::fs::read_to_string(&p).map_err(|e| format!("cannot read {file_flag}: {e}"))?;
+        let trimmed = raw.trim_end_matches(['\r', '\n']);
+        if trimmed.len() < 16 {
+            return Err(format!("{file_flag} key must be at least 16 bytes"));
+        }
+        return Ok(Some(trimmed.as_bytes().to_vec()));
+    }
+    if let Some(var) = args.0.get(env_flag).and_then(|v| v.last()) {
+        let val = std::env::var(var).map_err(|_| format!("{env_flag} '{var}' is not set"))?;
+        if val.len() < 16 {
+            return Err(format!("{env_flag} key must be at least 16 bytes"));
+        }
+        return Ok(Some(val.into_bytes()));
+    }
+    Ok(None)
+}
+
+fn load_audit_key(args: &Arguments, fallback: Option<&[u8]>) -> Result<Vec<u8>> {
+    if let Some(k) = load_optional_hmac_key(args, "--audit-key-file", "--audit-key-env")? {
+        return Ok(k);
+    }
+    fallback
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| "--audit-log requires --audit-key-file, --audit-key-env or --keyring".into())
+}
+
+fn resolve_timestamp(args: &Arguments) -> Result<String> {
+    if let Some(ts) = args.0.get("--timestamp").and_then(|v| v.last()) {
+        audit_log::validate_timestamp(ts)?;
+        Ok(ts.clone())
+    } else {
+        Ok(audit_log::utc_now())
+    }
+}
+
+fn maybe_audit_bound(
+    args: &Arguments,
+    key_fallback: Option<&[u8]>,
+    entity_override: Option<&str>,
+    actor_override: Option<&str>,
+    action: &str,
+    record_ids: &[String],
+    outcome: &str,
+) -> Result<()> {
+    let Some(path) = args.optional_path("--audit-log") else {
+        return Ok(());
+    };
+    let key = load_audit_key(args, key_fallback)?;
+    let ts = resolve_timestamp(args)?;
+    let entity = entity_override
+        .or_else(|| {
+            args.0
+                .get("--entity-id")
+                .and_then(|v| v.last())
+                .map(String::as_str)
+        })
+        .ok_or("--audit-log requires --entity-id")?;
+    let actor = actor_override
+        .or_else(|| {
+            args.0
+                .get("--actor-id")
+                .and_then(|v| v.last())
+                .map(String::as_str)
+        })
+        .ok_or("--audit-log requires --actor-id or an authenticated principal")?;
+    let event = audit_log::AuditEvent {
+        timestamp: &ts,
+        actor_hash: &audit_log::pseudonymise_principal(&key, actor),
+        opaque_entity_id: entity,
+        action,
+        opaque_record_ids: record_ids,
+        outcome,
+    };
+    audit_log::append_event(&path, &event)
+}
+
+fn maybe_audit(args: &Arguments, action: &str, record_ids: &[String], outcome: &str) -> Result<()> {
+    maybe_audit_bound(args, None, None, None, action, record_ids, outcome)
+}
+
+fn opt_i32(args: &Arguments, flag: &str, default: i32) -> Result<i32> {
+    match args.0.get(flag).and_then(|v| v.last()) {
+        Some(raw) => raw
+            .parse::<i32>()
+            .map_err(|_| format!("invalid integer for {flag}")),
+        None => Ok(default),
+    }
+}
+
+fn run_health_check(args: &Arguments) -> Result<i32> {
+    let contacts = args.optional_path("--contacts");
+    let transactions = args.optional_path("--transactions");
+    let trial_balance = args.optional_path("--trial-balance");
+    let bank_summary = args.optional_path("--bank-summary");
+    let as_of = match args.0.get("--as-of").and_then(|v| v.last()) {
+        Some(raw) => Some(
+            isodate::date_fromisoformat(raw).ok_or("invalid --as-of date; expected YYYY-MM-DD")?,
+        ),
+        None => None,
+    };
+    let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
+    let config = health_check::HealthCheckConfig {
+        contacts: contacts.as_deref(),
+        transactions: transactions.as_deref(),
+        trial_balance: trial_balance.as_deref(),
+        bank_summary: bank_summary.as_deref(),
+        as_of,
+        stale_days: opt_i32(args, "--stale-days", 30)?,
+        duplicate_window_days: opt_i32(args, "--duplicate-window-days", 7)?,
+        concentration_pct: i128::from(opt_i32(args, "--concentration-pct", 30)?),
+        hash_key: hash_key.as_deref(),
+    };
+    let value = health_check::run(&config)?;
+    let refs: Vec<String> = value
+        .at("findings")
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f.at("opaque_ref").as_pystr().and_then(|s| s.to_utf8()))
+        .collect();
+    let outcome = if value.at("status").is_str("PASS") {
+        "pass"
+    } else {
+        "review"
+    };
+    maybe_audit(args, "health_check", &refs, outcome)?;
+    crate::outln!("{}", pyjson::dumps(&value, true));
+    Ok(status_exit(&value))
+}
+
+fn req_opt<'a>(args: &'a Arguments, flag: &str) -> Result<&'a str> {
+    args.0
+        .get(flag)
+        .and_then(|v| v.last())
+        .map(String::as_str)
+        .ok_or_else(|| format!("missing required option {flag}"))
+}
+
+fn run_exceptions_mutate(
+    ledger_path: &Path,
+    action: &str,
+    args: &Arguments,
+    keyring: &exceptions::PrincipalKeyring,
+) -> Result<(exceptions::ExceptionLedger, String, Vec<String>)> {
+    let opt = |f: &str| args.0.get(f).and_then(|v| v.last()).map(String::as_str);
+    let token = exceptions::load_actor_token(
+        opt("--actor-token-env"),
+        args.optional_path("--actor-token-file").as_deref(),
+    )?;
+    let expected: u64 = req_opt(args, "--expected-version")?
+        .parse()
+        .map_err(|_| "invalid --expected-version")?;
+    let actor = keyring.authenticate(&token)?;
+    let task_id = req_opt(args, "--task-id")?.to_string();
+    let ledger = match action {
+        "create" => exceptions::create_task(
+            ledger_path,
+            keyring,
+            &token,
+            expected,
+            &exceptions::NewTask {
+                task_id: &task_id,
+                opaque_ref: req_opt(args, "--opaque-ref")?,
+                assignee_principal: req_opt(args, "--assignee")?,
+                reviewer_principal: opt("--reviewer"),
+                source_ref: req_opt(args, "--source-ref")?,
+                proposed_treatment: opt("--treatment").unwrap_or(""),
+                rationale: opt("--rationale").unwrap_or(""),
+                decision_owner: req_opt(args, "--decision-owner")?,
+                requires_review: args.0.contains_key("--requires-review"),
+            },
+        )?,
+        "transition" => exceptions::transition_task(
+            ledger_path,
+            keyring,
+            &token,
+            expected,
+            &task_id,
+            exceptions::TaskState::parse(req_opt(args, "--state")?)?,
+        )?,
+        _ => {
+            let ts = resolve_timestamp(args)?;
+            exceptions::approve_task(ledger_path, keyring, &token, expected, &task_id, &ts)?
+        }
+    };
+    let opaque = ledger
+        .tasks
+        .iter()
+        .find(|t| t.task_id == task_id)
+        .unwrap()
+        .opaque_ref
+        .clone();
+    Ok((ledger, actor, vec![task_id, opaque]))
+}
+
+fn verify_exceptions_doc(
+    ledger: &exceptions::ExceptionLedger,
+    keyring: &exceptions::PrincipalKeyring,
+) -> (Json, i32) {
+    let violations = exceptions::verify_signoff(ledger, keyring);
+    let code = if violations.is_empty() { 0 } else { 2 };
+    let doc = Json::object([
+        (
+            "status",
+            Json::str(if code == 0 { "READY" } else { "BLOCKED" }),
+        ),
+        ("violations_count", Json::int(violations.len() as i64)),
+        (
+            "violations",
+            Json::Array(
+                violations
+                    .iter()
+                    .map(|v| {
+                        Json::object([
+                            ("code", Json::str(v.code)),
+                            ("task_id", Json::str(&v.task_id)),
+                            ("message", Json::str(&v.message)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ]);
+    (doc, code)
+}
+
+fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> Result<i32> {
+    let audit_action = format!("exceptions_{action}");
+    let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
+    match run_exceptions_mutate(ledger_path, action, args, &keyring) {
+        Ok((ledger, actor, rec_ids)) => {
+            maybe_audit_bound(
+                args,
+                Some(keyring.hmac_key()),
+                Some(&ledger.entity_id),
+                Some(&actor),
+                &audit_action,
+                &rec_ids,
+                "ok",
+            )?;
+            crate::outln!("{}", pyjson::dumps(&ledger.to_json(), true));
+            Ok(0)
+        }
+        Err(err) => {
+            let ent = exceptions::ExceptionLedger::load(ledger_path)
+                .ok()
+                .map(|l| l.entity_id);
+            let _ = maybe_audit_bound(
+                args,
+                Some(keyring.hmac_key()),
+                ent.as_deref(),
+                Some("unauthenticated"),
+                &audit_action,
+                &[],
+                "refused",
+            );
+            Err(err)
+        }
+    }
+}
+
+fn run_exceptions(args: &Arguments) -> Result<i32> {
+    let ledger_path = args.path("--ledger");
+    let action = req_opt(args, "--action")?;
+    let audit_action = format!("exceptions_{action}");
+    match action {
+        "init" => {
+            let ledger = exceptions::init_ledger(&ledger_path, req_opt(args, "--entity-id")?)?;
+            maybe_audit_bound(
+                args,
+                None,
+                Some(&ledger.entity_id),
+                None,
+                &audit_action,
+                &[],
+                "ok",
+            )?;
+            crate::outln!("{}", pyjson::dumps(&ledger.to_json(), true));
+            Ok(0)
+        }
+        "verify" => {
+            let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
+            let ledger = exceptions::ExceptionLedger::load(&ledger_path)?;
+            let (doc, code) = verify_exceptions_doc(&ledger, &keyring);
+            let outcome = if code == 0 { "ready" } else { "blocked" };
+            maybe_audit_bound(
+                args,
+                Some(keyring.hmac_key()),
+                Some(&ledger.entity_id),
+                Some("verifier"),
+                &audit_action,
+                &[],
+                outcome,
+            )?;
+            crate::outln!("{}", pyjson::dumps(&doc, true));
+            Ok(code)
+        }
+        "create" | "transition" | "approve" => run_exceptions_write(&ledger_path, action, args),
+        _ => Err(format!("unsupported exceptions action '{action}'")),
+    }
+}
+
+fn run_schedule_tieout(args: &Arguments) -> Result<i32> {
+    let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
+    let value = close_schedules::schedule_tieout(
+        &args.path("--schedule"),
+        &args.path("--trial-balance"),
+        hash_key.as_deref(),
+    )?;
+    let outcome = if value.at("status").is_str("PASS") {
+        "pass"
+    } else {
+        "review"
+    };
+    maybe_audit(args, "schedule_tieout", &[], outcome)?;
+    crate::outln!("{}", pyjson::dumps(&value, true));
+    Ok(status_exit(&value))
+}
+
+fn run_bank_prep(args: &Arguments) -> Result<i32> {
+    let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
+    let cents = |flag: &str| health_check::parse_cents_strict(req_opt(args, flag)?, flag);
+    let value = close_schedules::bank_prep(&close_schedules::BankPrepInput {
+        statement_path: &args.path("--statement"),
+        ledger_path: &args.path("--ledger"),
+        opening_statement_cents: cents("--opening-statement")?,
+        closing_statement_cents: cents("--closing-statement")?,
+        opening_ledger_cents: cents("--opening-ledger")?,
+        closing_ledger_cents: cents("--closing-ledger")?,
+        hash_key: hash_key.as_deref(),
+    })?;
+    let outcome = if value.at("status").is_str("PASS") {
+        "pass"
+    } else if value.at("status").is_str("REVIEW") {
+        "review"
+    } else {
+        "blocked"
+    };
+    maybe_audit(args, "bank_prep", &[], outcome)?;
+    crate::outln!("{}", pyjson::dumps(&value, true));
+    Ok(status_exit(&value))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -812,6 +1276,18 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "mcp" {
         return serve_mcp(args);
+    }
+    if command == "health-check" {
+        return run_with_result(command, || run_health_check(args));
+    }
+    if command == "exceptions" {
+        return run_with_result(command, || run_exceptions(args));
+    }
+    if command == "schedule-tieout" {
+        return run_with_result(command, || run_schedule_tieout(args));
+    }
+    if command == "bank-prep" {
+        return run_with_result(command, || run_bank_prep(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());
