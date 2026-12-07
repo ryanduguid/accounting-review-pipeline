@@ -93,8 +93,8 @@ impl NativeHttp {
     pub fn new(environment: &crate::config::Environment) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .build()
-            .map_err(|e| Failure::message(e.to_string()))?;
+            .build();
+        let runtime = runtime.map_err(|e| Failure::message(e.to_string()))?;
         let client = {
             let _entered = runtime.enter();
             let configured_roots = environment
