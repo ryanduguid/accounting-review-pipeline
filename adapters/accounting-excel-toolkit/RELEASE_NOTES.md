@@ -1,3 +1,20 @@
+# v1.0.2
+
+Released 7 December 2026.
+
+The Power Query and VBA files keep their behaviour.
+
+## Changed
+
+- Relicensed under `AGPL-3.0-or-later` with GNU AGPL-3.0 section 7(b) author attribution terms (`NOTICE`); earlier released versions keep their original licences (#653).
+- Repinned the root `release-accounting-excel-toolkit.yml` archive release caller to `release-policy` `v0.10.0` (`e645c9a`).
+- Simplified internal JSON formatting (`aged::json`), CSV record dispatch (`transactions::csv`) and the `aged`/`debtor`/`replay` binary mains (`aged::cli::exit`), enabled release binary symbol stripping (`#688`), and bumped `rust-toolchain.toml` to `1.100.1` and `regex` to `1.13.2` (#630, #654, #688, #696, #742, #749).
+- Eliminated a Linux `ETXTBSY` test race and expanded Rust coverage across path, parser, decimal-tie and CLI error branches (#624, #667, #677, #689, #705, #759), with `RELEASING.md` and `PORTING.md` documentation updates (#690, #716).
+
+## Known issues
+
+- `CompareFormulaRanges` in `vba/modFormulaCompare.bas` still has no recorded native VBA acceptance.
+
 # v1.0.1
 
 The Power Query and VBA files keep their behaviour; 2 VBA comments now name the
