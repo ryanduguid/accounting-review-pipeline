@@ -50,6 +50,8 @@ test: setup
         echo "==> ${directory}"
         (cd "${directory}" && cargo test --locked --all-features)
     done
+    echo "==> repository boundaries"
+    uv run --no-sync python -B -m unittest tests.test_boundaries -v
 
 # Lint retained Python tooling and native components.
 lint: setup
