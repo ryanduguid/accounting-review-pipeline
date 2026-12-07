@@ -22,6 +22,26 @@ fn bigint(v: i128) -> Json {
     Json::Int(BigInt::from(v))
 }
 
+fn add_i128(a: i128, b: i128, ctx: &str) -> Result<i128> {
+    a.checked_add(b)
+        .ok_or_else(|| format!("{ctx}: integer overflow"))
+}
+
+fn sub_i128(a: i128, b: i128, ctx: &str) -> Result<i128> {
+    a.checked_sub(b)
+        .ok_or_else(|| format!("{ctx}: integer overflow"))
+}
+
+fn neg_i128(a: i128, ctx: &str) -> Result<i128> {
+    a.checked_neg()
+        .ok_or_else(|| format!("{ctx}: integer overflow"))
+}
+
+fn sum_i128(iter: impl IntoIterator<Item = i128>, ctx: &str) -> Result<i128> {
+    iter.into_iter()
+        .try_fold(0i128, |acc, v| add_i128(acc, v, ctx))
+}
+
 fn is_credit_normal(stype: &str) -> bool {
     matches!(stype, "accruals" | "deferred_revenue" | "lease_rollforward")
 }
@@ -37,14 +57,15 @@ fn expected_closing_cents(
         "prepaid_expenses" | "accruals" | "deferred_revenue" => {
             let additions = parse_cents_strict(table.cell(row, "Additions"), "schedule Additions")?;
             let release = parse_cents_strict(table.cell(row, "Release"), "schedule Release")?;
-            Ok(opening + additions - release)
+            sub_i128(add_i128(opening, additions, stype)?, release, stype)
         }
         "fixed_assets" => {
             let additions = parse_cents_strict(table.cell(row, "Additions"), "schedule Additions")?;
             let disposals = parse_cents_strict(table.cell(row, "Disposals"), "schedule Disposals")?;
             let depreciation =
                 parse_cents_strict(table.cell(row, "Depreciation"), "schedule Depreciation")?;
-            Ok(opening + additions - disposals - depreciation)
+            let after_add = add_i128(opening, additions, stype)?;
+            sub_i128(sub_i128(after_add, disposals, stype)?, depreciation, stype)
         }
         "lease_rollforward" => {
             let interest = parse_cents_strict(
@@ -55,7 +76,8 @@ fn expected_closing_cents(
                 parse_cents_strict(table.cell(row, "Modifications"), "schedule Modifications")?;
             let payments =
                 parse_cents_strict(table.cell(row, "LeasePayments"), "schedule LeasePayments")?;
-            Ok(opening + interest + mods - payments)
+            let after_int = add_i128(opening, interest, stype)?;
+            sub_i128(add_i128(after_int, mods, stype)?, payments, stype)
         }
         _ => Err(format!(
             "schedule CSV row {row_num}: unsupported ScheduleType '{stype}'"
@@ -64,6 +86,7 @@ fn expected_closing_cents(
 }
 
 fn build_tieout_item(
+    key: &[u8],
     row_num: usize,
     table: &CsvTable,
     row: &[String],
@@ -74,13 +97,17 @@ fn build_tieout_item(
     let opening = parse_cents_strict(table.cell(row, "OpeningBalance"), "schedule OpeningBalance")?;
     let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "schedule ClosingBalance")?;
     let expected = expected_closing_cents(stype, row_num, table, row)?;
-    let rf_var = closing - expected;
+    let rf_var = sub_i128(closing, expected, "rollforward variance")?;
     let tb_closing = *tb_map.get(code).ok_or_else(|| {
         format!("schedule CSV row {row_num}: account '{code}' missing from trial balance")
     })?;
     let credit_normal = is_credit_normal(stype);
-    let expected_tb = if credit_normal { -closing } else { closing };
-    let tb_var = expected_tb - tb_closing;
+    let expected_tb = if credit_normal {
+        neg_i128(closing, "expected TB closing")?
+    } else {
+        closing
+    };
+    let tb_var = sub_i128(expected_tb, tb_closing, "TB variance")?;
     let has_var = rf_var != 0 || tb_var != 0;
     let item = Json::object([
         ("schedule_type", Json::str(stype)),
@@ -91,7 +118,7 @@ fn build_tieout_item(
         ),
         (
             "opaque_ref",
-            Json::str(&audit_log::hash_ref("sch", &format!("{stype}:{code}"))),
+            Json::str(&audit_log::hash_ref(key, "sch", &format!("{stype}:{code}"))),
         ),
         ("opening_cents", bigint(opening)),
         ("expected_closing_cents", bigint(expected)),
@@ -107,13 +134,13 @@ fn build_tieout_item(
     Ok((item, has_var))
 }
 
-pub fn schedule_tieout(schedule_path: &Path, tb_path: &Path) -> Result<Json> {
+fn load_tb_map(tb_path: &Path) -> Result<BTreeMap<String, i128>> {
     let tb = CsvTable::load(
         tb_path,
         &["AccountCode", "ClosingBalance"],
         "trial balance CSV",
     )?;
-    let mut tb_map: BTreeMap<String, i128> = BTreeMap::new();
+    let mut tb_map = BTreeMap::new();
     for (_, row) in tb.rows() {
         let code = tb.cell(row, "AccountCode").to_string();
         let bal = parse_cents_strict(tb.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
@@ -121,6 +148,23 @@ pub fn schedule_tieout(schedule_path: &Path, tb_path: &Path) -> Result<Json> {
             return Err(format!("duplicate trial balance account code '{code}'"));
         }
     }
+    Ok(tb_map)
+}
+
+pub fn schedule_tieout(
+    schedule_path: &Path,
+    tb_path: &Path,
+    hash_key: Option<&[u8]>,
+) -> Result<Json> {
+    let owned_key;
+    let key: &[u8] = match hash_key {
+        Some(k) => k,
+        None => {
+            owned_key = audit_log::ephemeral_hash_key()?;
+            &owned_key
+        }
+    };
+    let tb_map = load_tb_map(tb_path)?;
     const BASE_REQ: [&str; 4] = [
         "ScheduleType",
         "AccountCode",
@@ -141,7 +185,7 @@ pub fn schedule_tieout(schedule_path: &Path, tb_path: &Path) -> Result<Json> {
                 "schedule CSV row {row_num}: duplicate AccountCode '{code}'"
             ));
         }
-        let (item, has_var) = build_tieout_item(*row_num, &table, row, &tb_map)?;
+        let (item, has_var) = build_tieout_item(key, *row_num, &table, row, &tb_map)?;
         if has_var {
             variances += 1;
         }
@@ -182,11 +226,12 @@ fn load_bank_lines(path: &Path, label: &str) -> Result<Vec<BankLine>> {
     Ok(out)
 }
 
-fn line_to_json(prefix: &str, line: &BankLine) -> Json {
+fn line_to_json(key: &[u8], prefix: &str, line: &BankLine) -> Json {
     Json::object([
         (
             "opaque_ref",
             Json::str(&audit_log::hash_ref(
+                key,
                 prefix,
                 &format!("{}:{}:{}", line.row_num, line.date.iso(), line.amount_cents),
             )),
@@ -203,6 +248,7 @@ pub struct BankPrepInput<'a> {
     pub closing_statement_cents: i128,
     pub opening_ledger_cents: i128,
     pub closing_ledger_cents: i128,
+    pub hash_key: Option<&'a [u8]>,
 }
 
 fn match_lines(stmt: &[BankLine], led: &[BankLine]) -> (Vec<bool>, Vec<bool>, Vec<(usize, usize)>) {
@@ -250,24 +296,66 @@ fn unmatched<'a>(lines: &'a [BankLine], used: &[bool]) -> Vec<&'a BankLine> {
         .collect()
 }
 
+struct BankMetrics {
+    opening_diff: i128,
+    stmt_eq_var: i128,
+    led_eq_var: i128,
+    timing_sum: i128,
+    stmt_only_sum: i128,
+    unexplained: i128,
+}
+
+fn compute_bank_metrics(
+    input: &BankPrepInput<'_>,
+    stmt: &[BankLine],
+    led: &[BankLine],
+    timing: &[&BankLine],
+    stmt_only: &[&BankLine],
+) -> Result<BankMetrics> {
+    let stmt_sum = sum_i128(stmt.iter().map(|l| l.amount_cents), "statement sum")?;
+    let led_sum = sum_i128(led.iter().map(|l| l.amount_cents), "ledger sum")?;
+    let stmt_exp = add_i128(input.opening_statement_cents, stmt_sum, "statement eq")?;
+    let stmt_eq_var = sub_i128(stmt_exp, input.closing_statement_cents, "statement eq")?;
+    let led_exp = add_i128(input.opening_ledger_cents, led_sum, "ledger eq")?;
+    let led_eq_var = sub_i128(led_exp, input.closing_ledger_cents, "ledger eq")?;
+    let opening_diff = sub_i128(
+        input.opening_statement_cents,
+        input.opening_ledger_cents,
+        "opening diff",
+    )?;
+    let timing_sum = sum_i128(timing.iter().map(|l| l.amount_cents), "timing sum")?;
+    let stmt_only_sum = sum_i128(stmt_only.iter().map(|s| s.amount_cents), "stmt_only sum")?;
+    let lhs = add_i128(input.closing_statement_cents, timing_sum, "unexplained lhs")?;
+    let rhs_base = add_i128(input.closing_ledger_cents, stmt_only_sum, "unexplained rhs")?;
+    let rhs = add_i128(rhs_base, opening_diff, "unexplained rhs")?;
+    let unexplained = sub_i128(lhs, rhs, "unexplained diff")?;
+    Ok(BankMetrics {
+        opening_diff,
+        stmt_eq_var,
+        led_eq_var,
+        timing_sum,
+        stmt_only_sum,
+        unexplained,
+    })
+}
+
 pub fn bank_prep(input: &BankPrepInput<'_>) -> Result<Json> {
+    let owned_key;
+    let key: &[u8] = match input.hash_key {
+        Some(k) => k,
+        None => {
+            owned_key = audit_log::ephemeral_hash_key()?;
+            &owned_key
+        }
+    };
     let stmt = load_bank_lines(input.statement_path, "bank statement CSV")?;
     let led = load_bank_lines(input.ledger_path, "bank ledger CSV")?;
-    let stmt_eq_var = (input.opening_statement_cents
-        + stmt.iter().map(|l| l.amount_cents).sum::<i128>())
-        - input.closing_statement_cents;
-    let led_eq_var = (input.opening_ledger_cents
-        + led.iter().map(|l| l.amount_cents).sum::<i128>())
-        - input.closing_ledger_cents;
-    let opening_diff = input.opening_statement_cents - input.opening_ledger_cents;
     let (stmt_used, led_used, matched) = match_lines(&stmt, &led);
     let timing = unmatched(&led, &led_used);
     let stmt_only = unmatched(&stmt, &stmt_used);
-    let timing_sum: i128 = timing.iter().map(|l| l.amount_cents).sum();
-    let stmt_only_sum: i128 = stmt_only.iter().map(|s| s.amount_cents).sum();
-    let unexplained = (input.closing_statement_cents + timing_sum)
-        - (input.closing_ledger_cents + stmt_only_sum + opening_diff);
-    let (status, signoff_allowed) = if stmt_eq_var != 0 || led_eq_var != 0 || unexplained != 0 {
+    let m = compute_bank_metrics(input, &stmt, &led, &timing, &stmt_only)?;
+    let (status, signoff_allowed) = if m.stmt_eq_var != 0 || m.led_eq_var != 0 || m.unexplained != 0
+    {
         ("BLOCKED", false)
     } else if !stmt_only.is_empty() {
         ("REVIEW", false)
@@ -277,20 +365,28 @@ pub fn bank_prep(input: &BankPrepInput<'_>) -> Result<Json> {
     Ok(Json::object([
         ("status", Json::str(status)),
         ("signoff_allowed", Json::Bool(signoff_allowed)),
-        ("opening_reconciling_difference_cents", bigint(opening_diff)),
-        ("statement_equation_variance_cents", bigint(stmt_eq_var)),
-        ("ledger_equation_variance_cents", bigint(led_eq_var)),
+        (
+            "opening_reconciling_difference_cents",
+            bigint(m.opening_diff),
+        ),
+        ("statement_equation_variance_cents", bigint(m.stmt_eq_var)),
+        ("ledger_equation_variance_cents", bigint(m.led_eq_var)),
         ("matched_count", Json::int(matched.len() as i64)),
-        ("timing_differences_cents", bigint(timing_sum)),
-        ("statement_only_cents", bigint(stmt_only_sum)),
-        ("unexplained_difference_cents", bigint(unexplained)),
+        ("timing_differences_cents", bigint(m.timing_sum)),
+        ("statement_only_cents", bigint(m.stmt_only_sum)),
+        ("unexplained_difference_cents", bigint(m.unexplained)),
         (
             "timing_differences",
-            Json::Array(timing.iter().map(|l| line_to_json("tim", l)).collect()),
+            Json::Array(timing.iter().map(|l| line_to_json(key, "tim", l)).collect()),
         ),
         (
             "statement_only",
-            Json::Array(stmt_only.iter().map(|l| line_to_json("stm", l)).collect()),
+            Json::Array(
+                stmt_only
+                    .iter()
+                    .map(|l| line_to_json(key, "stm", l))
+                    .collect(),
+            ),
         ),
     ]))
 }
@@ -318,7 +414,7 @@ mod tests {
              lease_rollforward,260,10000.00,0.00,0.00,0.00,0.00,300.00,200.00,1000.00,9500.00\n",
         )
         .unwrap();
-        let ok = schedule_tieout(&sch, &tb).unwrap();
+        let ok = schedule_tieout(&sch, &tb, Some(b"test-hash-key-material-32-bytes!")).unwrap();
         assert!(ok.at("status").is_str("PASS"));
         assert_eq!(ok.at("variances_count").as_plain_int(), Some(&0.into()));
 
@@ -332,7 +428,7 @@ mod tests {
         let big_sch = dir.join("big_sch.csv");
         fs::write(&big_sch, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nprepaid_expenses,130,999999999999999.99,0.00,0.00,999999999999999.99\n").unwrap();
         assert!(
-            schedule_tieout(&big_sch, &big_tb)
+            schedule_tieout(&big_sch, &big_tb, None)
                 .unwrap()
                 .at("status")
                 .is_str("PASS")
@@ -343,7 +439,7 @@ mod tests {
             "AccountCode,ClosingBalance\n130,1000000000000000.00\n",
         )
         .unwrap();
-        assert!(schedule_tieout(&big_sch, &ov_tb).is_err());
+        assert!(schedule_tieout(&big_sch, &ov_tb, None).is_err());
     }
 
     #[test]
@@ -354,7 +450,7 @@ mod tests {
         let bad_sch = dir.join("bad.csv");
         fs::write(&bad_sch, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nprepaid_expenses,130,1000.00,200.00,300.00,950.00\n").unwrap();
         assert!(
-            schedule_tieout(&bad_sch, &tb)
+            schedule_tieout(&bad_sch, &tb, None)
                 .unwrap()
                 .at("status")
                 .is_str("REVIEW")
@@ -365,19 +461,19 @@ mod tests {
             "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\n",
         )
         .unwrap();
-        assert!(schedule_tieout(&empty, &tb).is_err());
+        assert!(schedule_tieout(&empty, &tb, None).is_err());
         let dup_acc = dir.join("dup.csv");
         fs::write(&dup_acc, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nprepaid_expenses,130,900.00,0.00,0.00,900.00\nprepaid_expenses,130,900.00,0.00,0.00,900.00\n").unwrap();
-        assert!(schedule_tieout(&dup_acc, &tb).is_err());
+        assert!(schedule_tieout(&dup_acc, &tb, None).is_err());
         let unk = dir.join("unk.csv");
         fs::write(&unk, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nbogus,130,0.00,0.00,0.00,0.00\n").unwrap();
-        assert!(schedule_tieout(&unk, &tb).is_err());
+        assert!(schedule_tieout(&unk, &tb, None).is_err());
         let miss = dir.join("miss.csv");
         fs::write(&miss, "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\nprepaid_expenses,999,0.00,0.00,0.00,0.00\n").unwrap();
-        assert!(schedule_tieout(&miss, &tb).is_err());
+        assert!(schedule_tieout(&miss, &tb, None).is_err());
         let dup_tb = dir.join("dup_tb.csv");
         fs::write(&dup_tb, "AccountCode,ClosingBalance\n130,1.00\n130,2.00\n").unwrap();
-        assert!(schedule_tieout(&bad_sch, &dup_tb).is_err());
+        assert!(schedule_tieout(&bad_sch, &dup_tb, None).is_err());
     }
 
     #[test]
@@ -397,6 +493,7 @@ mod tests {
             closing_statement_cents: 142_000,
             opening_ledger_cents: 100_000,
             closing_ledger_cents: 135_000,
+            hash_key: Some(b"test-hash-key-material-32-bytes!"),
         })
         .unwrap();
         assert!(
@@ -418,6 +515,7 @@ mod tests {
             closing_statement_cents: 140_100,
             opening_ledger_cents: 100_000,
             closing_ledger_cents: 135_000,
+            hash_key: None,
         })
         .unwrap();
         assert!(
@@ -427,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn bank_prep_refuses_ref_mismatch_and_bad_date() {
+    fn bank_prep_refuses_ref_mismatch_bad_date_and_i128_overflow() {
         let dir = TempDir::new();
         let (stmt_ref, led_ref) = (dir.join("stmt_ref.csv"), dir.join("led_ref.csv"));
         fs::write(
@@ -443,6 +541,7 @@ mod tests {
             closing_statement_cents: 10_000,
             opening_ledger_cents: 0,
             closing_ledger_cents: 10_000,
+            hash_key: None,
         })
         .unwrap();
         assert!(
@@ -452,5 +551,21 @@ mod tests {
         let bad_date = dir.join("bad_date.csv");
         fs::write(&bad_date, "Date,Reference,Amount\nbad,R1,1.00\n").unwrap();
         assert!(load_bank_lines(&bad_date, "bad").is_err());
+        // Checked i128 overflow fails closed
+        assert!(add_i128(i128::MAX, 1, "test").is_err());
+        assert!(sub_i128(i128::MIN, 1, "test").is_err());
+        assert!(neg_i128(i128::MIN, "test").is_err());
+        assert!(
+            bank_prep(&BankPrepInput {
+                statement_path: &stmt_ref,
+                ledger_path: &led_ref,
+                opening_statement_cents: i128::MAX,
+                closing_statement_cents: 0,
+                opening_ledger_cents: 0,
+                closing_ledger_cents: 0,
+                hash_key: None,
+            })
+            .is_err()
+        );
     }
 }

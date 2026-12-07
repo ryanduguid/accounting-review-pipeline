@@ -385,46 +385,27 @@ pub fn validate_exception_ledger(path: &Path, keyring_path: Option<&Path>) -> Re
 }
 
 const HEX_PREFIXES: &[&str] = &[
-    "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent",
+    "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent", "ex",
+    "tsk", "org", "ref", "run",
 ];
 
+/// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<12..64 hex>` with >= 1 hex letter).
 pub fn is_opaque_id(value: &str) -> bool {
-    let valid_chars = !value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'));
-    if !valid_chars {
+    let Some((prefix, hex)) = value.split_once('_') else {
         return false;
-    }
-    if let Some((prefix, hex)) = value.split_once('_')
-        && HEX_PREFIXES.contains(&prefix)
-        && (12..=16).contains(&hex.len())
+    };
+    HEX_PREFIXES.contains(&prefix)
+        && (12..=64).contains(&hex.len())
         && hex
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         && hex.bytes().any(|b| (b'a'..=b'f').contains(&b))
-    {
-        return true;
-    }
-    let hyphen_digits: usize = value
-        .split('-')
-        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        .map(str::len)
-        .sum();
-    let max_run = value
-        .split(|c: char| !c.is_ascii_digit())
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let all_num_sep = value
-        .bytes()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'_'));
-    let digits = value.bytes().filter(u8::is_ascii_digit).count();
-    let num_suffix = value
-        .split_once('_')
-        .is_some_and(|(_, s)| s.len() >= 6 && s.bytes().all(|b| b.is_ascii_digit()));
-    hyphen_digits < 6 && max_run < 8 && !(digits >= 6 && (num_suffix || all_num_sep))
+}
+
+fn is_audit_label(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
 fn io_err(e: std::io::Error) -> String {
@@ -439,8 +420,8 @@ pub fn append_audit_log(
     status: &str,
 ) -> Result<()> {
     let outcome = status.to_ascii_lowercase();
-    if !entity_id.starts_with("ent_") || !is_opaque_id(entity_id) || !is_opaque_id(&outcome) {
-        return Err("audit log entity_id and outcome must be opaque lowercase identifiers".into());
+    if !entity_id.starts_with("ent_") || !is_opaque_id(entity_id) || !is_audit_label(&outcome) {
+        return Err("audit log entity_id must be opaque hex and outcome a lowercase label".into());
     }
     let ts = utc_now();
     let actor_hash = format!(
@@ -497,10 +478,10 @@ mod tests {
         let key = b"test-hmac-key-material-32-bytes!";
         let mac = hmac_sha256(
             key,
-            b"arp:exception-approval:v1\x001\x00ent_demo01\x00ex_1\x00acc_deadbeef1234\x00prep_a\x00prep_a\x00rev_b\x00rev_b\x00done\x002\x002026-12-07T01:02:03Z",
+            b"arp:exception-approval:v1\x001\x00ent_0123456789ab\x00ex_0123456789ab\x00acc_deadbeef1234\x00prep_a\x00prep_a\x00rev_b\x00rev_b\x00done\x002\x002026-12-07T01:02:03Z",
         );
         let clean = dir.join("clean.json");
-        fs::write(&clean, format!(r#"{{"schema_version":1,"ledger_version":3,"entity_id":"ent_demo01","tasks":[{{"task_id":"ex_1","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"{mac}","version":2}},{{"task_id":"ex_skip","opaque_ref":"acc_deadbeef1234","state":"skipped","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"N/A","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#)).unwrap();
+        fs::write(&clean, format!(r#"{{"schema_version":1,"ledger_version":3,"entity_id":"ent_0123456789ab","tasks":[{{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"rev_b","requires_review":true,"approved_by_principal":"rev_b","approved_at":"2026-12-07T01:02:03Z","approval_mac":"{mac}","version":2}},{{"task_id":"ex_0123456789ac","opaque_ref":"acc_deadbeef1234","state":"skipped","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"N/A","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#)).unwrap();
         assert!(
             validate_exception_ledger(&clean, Some(&kr))
                 .unwrap()
@@ -511,13 +492,13 @@ mod tests {
             "KEYRING_REQUIRED"
         );
         let null_mac = dir.join("null_mac.json");
-        fs::write(&null_mac, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_demo01","tasks":[{"task_id":"ex_1","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":"rev_b","approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
+        fs::write(&null_mac, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_0123456789ab","tasks":[{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":"rev_b","approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
         assert_eq!(
             validate_exception_ledger(&null_mac, Some(&kr)).unwrap()[0].code,
             "INVALID_APPROVAL_MAC"
         );
         let bad = dir.join("bad.json");
-        fs::write(&bad, r#"{"schema_version":2,"ledger_version":0,"entity_id":"alice","tasks":[{"task_id":"ex_1","opaque_ref":"acc_123456789012","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"prep_a","requires_review":true,"approved_by_principal":"rev_c","approved_at":"2026-12-07T01:02:03Z","approval_mac":"bad","version":5},{"task_id":"ex_1","opaque_ref":"acc_deadbeef1234","state":"bogus","preparer_principal":"","assignee_principal":"ghost","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
+        fs::write(&bad, r#"{"schema_version":2,"ledger_version":0,"entity_id":"alice","tasks":[{"task_id":"ex_0123456789ab","opaque_ref":"acc_123456789012","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"prep_a","requires_review":true,"approved_by_principal":"rev_c","approved_at":"2026-12-07T01:02:03Z","approval_mac":"bad","version":5},{"task_id":"ex_0123456789ab","opaque_ref":"acc_deadbeef1234","state":"bogus","preparer_principal":"","assignee_principal":"ghost","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
         let codes: Vec<String> = validate_exception_ledger(&bad, Some(&kr))
             .unwrap()
             .into_iter()
@@ -548,6 +529,8 @@ mod tests {
         let tfn_id = format!("{}-{}-{}", "tfn-123", "456", "789");
         let bsb_id = format!("{}-{}-{}", "bsb", "062", "000");
         for bad in [
+            "alice",
+            "alice_smith",
             "acc_123456789012",
             "bnk_062000123456",
             abn_id.as_str(),
@@ -561,18 +544,18 @@ mod tests {
             assert!(!is_opaque_id(bad), "should reject {bad}");
         }
         let log = dir.join("audit.jsonl");
-        append_audit_log(&log, key, "ent_demo01", "rev_b", "BLOCKED").unwrap();
+        append_audit_log(&log, key, "ent_0123456789ab", "rev_b", "BLOCKED").unwrap();
         assert!(
             fs::read_to_string(&log)
                 .unwrap()
                 .contains("\"outcome\": \"blocked\"")
         );
         let csv = dir.join("audit.csv");
-        append_audit_log(&csv, key, "ent_demo01", "rev_b", "READY").unwrap();
-        append_audit_log(&csv, key, "ent_demo01", "rev_b", "READY").unwrap();
+        append_audit_log(&csv, key, "ent_0123456789ab", "rev_b", "READY").unwrap();
+        append_audit_log(&csv, key, "ent_0123456789ab", "rev_b", "READY").unwrap();
         assert_eq!(fs::read_to_string(&csv).unwrap().lines().count(), 3);
         assert!(append_audit_log(&log, key, "alice", "rev_b", "READY").is_err());
-        assert!(append_audit_log(&dir.0, key, "ent_demo01", "rev_b", "READY").is_err());
+        assert!(append_audit_log(&dir.0, key, "ent_0123456789ab", "rev_b", "READY").is_err());
         assert!(req_str(&Json::object([]), "k").is_err());
         assert!(opt_str(&Json::object([("k", Json::int(1))]), "k").is_err());
         assert!(req_u64(&Json::object([]), "k").is_err());
