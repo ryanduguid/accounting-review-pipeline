@@ -1,0 +1,40 @@
+usage: close-control exceptions [-h] --ledger LEDGER --action ACTION
+                                [--keyring KEYRING]
+                                [--actor-token-env VAR | --actor-token-file FILE]
+                                [--expected-version VERSION] [--entity-id ID]
+                                [--task-id ID] [--opaque-ref REF]
+                                [--state STATE] [--assignee ID]
+                                [--reviewer ID] [--source-ref REF]
+                                [--treatment TEXT] [--rationale TEXT]
+                                [--decision-owner ID] [--requires-review]
+                                [--audit-log AUDIT_LOG]
+                                [--audit-key-file FILE] [--audit-key-env VAR]
+                                [--timestamp UTC]
+
+Manage a line-pinned exception task ledger with principal-bound segregation of duties, HMAC-SHA256 approval MACs and crash-safe CAS locking.
+
+options:
+  -h, --help            show this help message and exit
+  --ledger LEDGER       exception task ledger JSON path
+  --action ACTION       one of init, create, transition, approve, verify
+  --keyring KEYRING     principal keyring JSON path (with hmac_key and principals)
+  --actor-token-env VAR environment variable holding '<principal_id>:<secret>'
+  --actor-token-file FILE
+                        file holding '<principal_id>:<secret>'
+  --expected-version VERSION
+                        expected ledger version for CAS mutations
+  --entity-id ID        opaque entity identifier starting with 'ent_'
+  --task-id ID          opaque exception task identifier
+  --opaque-ref REF      opaque account or line reference
+  --state STATE         next task state (to_do, in_progress, waiting_on_client, in_review, skipped)
+  --assignee ID         registered assignee principal identifier
+  --reviewer ID         registered reviewer principal identifier
+  --source-ref REF      source evidence reference (no raw PII)
+  --treatment TEXT      proposed accounting treatment (no raw PII)
+  --rationale TEXT      rationale for the exception or treatment (no raw PII)
+  --decision-owner ID   registered decision owner principal identifier
+  --requires-review     require independent reviewer sign-off
+  --audit-log AUDIT_LOG optional PII-free JSONL or CSV audit log path
+  --audit-key-file FILE HMAC-SHA256 key file for audit log pseudonymisation
+  --audit-key-env VAR   environment variable holding HMAC-SHA256 audit key
+  --timestamp UTC       optional explicit UTC timestamp YYYY-MM-DDTHH:MM:SSZ

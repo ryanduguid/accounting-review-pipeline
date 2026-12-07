@@ -1,0 +1,16 @@
+usage: close-control schedule-tieout [-h] --schedule SCHEDULE
+                                     --trial-balance TRIAL_BALANCE
+                                     [--audit-log AUDIT_LOG]
+                                     [--entity-id ID] [--actor-id ID]
+
+Validate close schedule roll-forwards and tie closing balances to the trial balance in exact integer cents.
+
+options:
+  -h, --help            show this help message and exit
+  --schedule SCHEDULE   close schedule CSV path
+  --trial-balance TRIAL_BALANCE
+                        trial balance CSV path
+  --audit-log AUDIT_LOG
+                        optional PII-free JSONL or CSV audit log path
+  --entity-id ID        opaque entity identifier for audit logging
+  --actor-id ID         actor identifier (hashed before audit logging)

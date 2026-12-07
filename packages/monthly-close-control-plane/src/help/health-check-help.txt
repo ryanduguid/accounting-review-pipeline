@@ -1,0 +1,34 @@
+usage: close-control health-check [-h] [--contacts CONTACTS]
+                                  [--transactions TRANSACTIONS]
+                                  [--trial-balance TRIAL_BALANCE]
+                                  [--bank-summary BANK_SUMMARY]
+                                  [--as-of AS_OF] [--stale-days STALE_DAYS]
+                                  [--duplicate-window-days DAYS]
+                                  [--concentration-pct PCT]
+                                  [--audit-log AUDIT_LOG]
+                                  [--entity-id ENTITY_ID]
+                                  [--actor-id ACTOR_ID]
+
+Run a deterministic read-only Xero CSV health check and emit risk-ranked findings with opaque references only.
+
+options:
+  -h, --help            show this help message and exit
+  --contacts CONTACTS   Xero Contacts CSV export
+  --transactions TRANSACTIONS
+                        Xero Account Transactions CSV export
+  --trial-balance TRIAL_BALANCE
+                        Xero Trial Balance CSV export
+  --bank-summary BANK_SUMMARY
+                        Xero Bank Summary CSV export
+  --as-of AS_OF         as-of date YYYY-MM-DD for stale bank checks
+  --stale-days STALE_DAYS
+                        stale unreconciled bank threshold in days (default: 30)
+  --duplicate-window-days DAYS
+                        duplicate expense window in days (default: 7)
+  --concentration-pct PCT
+                        contact concentration threshold percentage (default: 30)
+  --audit-log AUDIT_LOG
+                        optional PII-free JSONL or CSV audit log path
+  --entity-id ENTITY_ID
+                        opaque entity identifier for audit logging
+  --actor-id ACTOR_ID   actor identifier (hashed before audit logging)
