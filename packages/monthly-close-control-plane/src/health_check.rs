@@ -67,6 +67,7 @@ pub struct HealthCheckConfig<'a> {
     pub stale_days: i32,
     pub duplicate_window_days: i32,
     pub concentration_pct: i128,
+    pub hash_key: Option<&'a [u8]>,
 }
 
 impl Default for HealthCheckConfig<'_> {
@@ -80,6 +81,7 @@ impl Default for HealthCheckConfig<'_> {
             stale_days: 30,
             duplicate_window_days: 7,
             concentration_pct: 30,
+            hash_key: None,
         }
     }
 }
@@ -235,6 +237,7 @@ pub fn normalise_contact_name(raw: &str) -> String {
 }
 
 fn emit_contact_group_findings(
+    key: &[u8],
     by_abn: BTreeMap<String, Vec<usize>>,
     by_norm: BTreeMap<String, Vec<usize>>,
     findings: &mut Vec<HealthFinding>,
@@ -244,7 +247,7 @@ fn emit_contact_group_findings(
             findings.push(HealthFinding {
                 finding_code: "ABN_DUPLICATE",
                 risk: Risk::Medium,
-                opaque_ref: audit_log::hash_ref("abn", &abn),
+                opaque_ref: audit_log::hash_ref(key, "abn", &abn),
                 where_to_fix: format!("Contacts export rows {rows:?}"),
                 evidence_summary: format!(
                     "{} contact records share the same valid ABN checksum. Checksum check only; does not verify ABR registration or entity identity.",
@@ -258,7 +261,7 @@ fn emit_contact_group_findings(
             findings.push(HealthFinding {
                 finding_code: "CONTACT_DUPLICATE",
                 risk: Risk::Medium,
-                opaque_ref: audit_log::hash_ref("cnt", &norm),
+                opaque_ref: audit_log::hash_ref(key, "cnt", &norm),
                 where_to_fix: format!("Contacts export rows {rows:?}"),
                 evidence_summary: format!(
                     "{} contact records normalise to the same name after stripping punctuation and legal suffixes.",
@@ -269,7 +272,7 @@ fn emit_contact_group_findings(
     }
 }
 
-fn check_contacts(path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> {
+fn check_contacts(key: &[u8], path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> {
     let table = CsvTable::load(path, &["ContactName", "TaxNumber"], "contacts CSV")?;
     let mut by_abn: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut by_norm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -282,7 +285,7 @@ fn check_contacts(path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> 
                 findings.push(HealthFinding {
                     finding_code: "ABN_INVALID",
                     risk: Risk::High,
-                    opaque_ref: audit_log::hash_ref("cnt", &format!("row:{row_num}:{name}")),
+                    opaque_ref: audit_log::hash_ref(key, "cnt", &format!("row:{row_num}:{name}")),
                     where_to_fix: format!("Contacts export row {row_num} (TaxNumber)"),
                     evidence_summary: "Contact tax number fails the ATO 11-digit mod-89 checksum. Checksum check only; does not verify ABR registration or entity identity.".into(),
                 });
@@ -295,7 +298,7 @@ fn check_contacts(path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> 
             by_norm.entry(norm).or_default().push(*row_num);
         }
     }
-    emit_contact_group_findings(by_abn, by_norm, findings);
+    emit_contact_group_findings(key, by_abn, by_norm, findings);
     Ok(())
 }
 
@@ -352,7 +355,7 @@ fn majority_code(counts: &BTreeMap<String, usize>) -> Option<&str> {
         .map(|(k, _)| k.as_str())
 }
 
-fn check_gst_codes(txs: &[TxRow], findings: &mut Vec<HealthFinding>) {
+fn check_gst_codes(key: &[u8], txs: &[TxRow], findings: &mut Vec<HealthFinding>) {
     let mut by_contact: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
     let mut by_account: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
     for tx in txs {
@@ -376,7 +379,7 @@ fn check_gst_codes(txs: &[TxRow], findings: &mut Vec<HealthFinding>) {
             findings.push(HealthFinding {
                 finding_code: "GST_TAX_CODE_MISSING",
                 risk: Risk::High,
-                opaque_ref: audit_log::hash_ref("txn", &format!("row:{}", tx.row_num)),
+                opaque_ref: audit_log::hash_ref(key, "txn", &format!("row:{}", tx.row_num)),
                 where_to_fix: format!("Account transactions row {} (TaxType)", tx.row_num),
                 evidence_summary: "Transaction line is missing a GST tax code.".into(),
             });
@@ -392,7 +395,7 @@ fn check_gst_codes(txs: &[TxRow], findings: &mut Vec<HealthFinding>) {
             findings.push(HealthFinding {
                 finding_code: "GST_TAX_CODE_INCONSISTENT",
                 risk: Risk::Medium,
-                opaque_ref: audit_log::hash_ref("txn", &format!("row:{}", tx.row_num)),
+                opaque_ref: audit_log::hash_ref(key, "txn", &format!("row:{}", tx.row_num)),
                 where_to_fix: format!("Account transactions row {} (TaxType)", tx.row_num),
                 evidence_summary: format!(
                     "Line tax code '{}' differs from historical majority '{expected}'.",
@@ -403,7 +406,12 @@ fn check_gst_codes(txs: &[TxRow], findings: &mut Vec<HealthFinding>) {
     }
 }
 
-fn check_duplicate_expenses(txs: &[TxRow], window_days: i32, findings: &mut Vec<HealthFinding>) {
+fn check_duplicate_expenses(
+    key: &[u8],
+    txs: &[TxRow],
+    window_days: i32,
+    findings: &mut Vec<HealthFinding>,
+) {
     let mut seen_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
     for i in 0..txs.len() {
         let a = &txs[i];
@@ -423,7 +431,11 @@ fn check_duplicate_expenses(txs: &[TxRow], window_days: i32, findings: &mut Vec<
                 findings.push(HealthFinding {
                     finding_code: "POSSIBLE_DUPLICATE_EXPENSE",
                     risk: Risk::High,
-                    opaque_ref: audit_log::hash_ref("dup", &format!("{}:{}:{}", a.row_num, b.row_num, a.contact_norm)),
+                    opaque_ref: audit_log::hash_ref(
+                        key,
+                        "dup",
+                        &format!("{}:{}:{}", a.row_num, b.row_num, a.contact_norm),
+                    ),
                     where_to_fix: format!("Account transactions rows {} and {}", a.row_num, b.row_num),
                     evidence_summary: format!(
                         "Same contact and exact debit expense within {day_diff} day(s) (matching reference: {same_ref})."
@@ -434,7 +446,12 @@ fn check_duplicate_expenses(txs: &[TxRow], window_days: i32, findings: &mut Vec<
     }
 }
 
-fn check_concentration(txs: &[TxRow], threshold_pct: i128, findings: &mut Vec<HealthFinding>) {
+fn check_concentration(
+    key: &[u8],
+    txs: &[TxRow],
+    threshold_pct: i128,
+    findings: &mut Vec<HealthFinding>,
+) {
     let mut totals: BTreeMap<&str, i128> = BTreeMap::new();
     let mut grand: i128 = 0;
     for tx in txs {
@@ -454,7 +471,7 @@ fn check_concentration(txs: &[TxRow], threshold_pct: i128, findings: &mut Vec<He
             findings.push(HealthFinding {
                 finding_code: "CONCENTRATION_RISK",
                 risk: Risk::Medium,
-                opaque_ref: audit_log::hash_ref("cnt", contact),
+                opaque_ref: audit_log::hash_ref(key, "cnt", contact),
                 where_to_fix: "Account transactions contact concentration review".into(),
                 evidence_summary: format!("Single contact accounts for {pct}% of transaction volume (threshold {threshold_pct}%)."),
             });
@@ -462,7 +479,7 @@ fn check_concentration(txs: &[TxRow], threshold_pct: i128, findings: &mut Vec<He
     }
 }
 
-fn check_trial_balance(path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> {
+fn check_trial_balance(key: &[u8], path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> {
     const REQ: [&str; 6] = [
         "AccountCode",
         "AccountName",
@@ -487,7 +504,7 @@ fn check_trial_balance(path: &Path, findings: &mut Vec<HealthFinding>) -> Result
             findings.push(HealthFinding {
                 finding_code: "DORMANT_ACCOUNT_BALANCE",
                 risk: Risk::Low,
-                opaque_ref: audit_log::hash_ref("acc", code),
+                opaque_ref: audit_log::hash_ref(key, "acc", code),
                 where_to_fix: format!("Trial balance row {row_num} (account code {code})"),
                 evidence_summary:
                     "Account carries a non-zero opening balance with zero period movement.".into(),
@@ -498,6 +515,7 @@ fn check_trial_balance(path: &Path, findings: &mut Vec<HealthFinding>) -> Result
 }
 
 fn check_bank_summary(
+    key: &[u8],
     path: &Path,
     as_of: Date,
     stale_days: i32,
@@ -532,7 +550,7 @@ fn check_bank_summary(
             findings.push(HealthFinding {
                 finding_code: "STALE_UNRECONCILED_BANK",
                 risk,
-                opaque_ref: audit_log::hash_ref("bnk", &format!("row:{row_num}")),
+                opaque_ref: audit_log::hash_ref(key, "bnk", &format!("row:{row_num}")),
                 where_to_fix: format!("Bank summary row {row_num}"),
                 evidence_summary: format!(
                     "Unreconciled bank item is {age} days old (threshold {stale_days} days)."
@@ -590,9 +608,17 @@ pub fn run(config: &HealthCheckConfig<'_>) -> Result<Json> {
     {
         return Err("health-check requires at least 1 input (--contacts, --transactions, --trial-balance or --bank-summary)".into());
     }
+    let owned_key;
+    let key: &[u8] = match config.hash_key {
+        Some(k) => k,
+        None => {
+            owned_key = audit_log::ephemeral_hash_key()?;
+            &owned_key
+        }
+    };
     let mut findings = Vec::new();
     if let Some(p) = config.contacts {
-        check_contacts(p, &mut findings)?;
+        check_contacts(key, p, &mut findings)?;
     }
     let mut inferred_as_of = config.as_of;
     if let Some(p) = config.transactions {
@@ -600,16 +626,16 @@ pub fn run(config: &HealthCheckConfig<'_>) -> Result<Json> {
         if inferred_as_of.is_none() {
             inferred_as_of = txs.iter().map(|t| t.date).max();
         }
-        check_gst_codes(&txs, &mut findings);
-        check_duplicate_expenses(&txs, config.duplicate_window_days, &mut findings);
-        check_concentration(&txs, config.concentration_pct, &mut findings);
+        check_gst_codes(key, &txs, &mut findings);
+        check_duplicate_expenses(key, &txs, config.duplicate_window_days, &mut findings);
+        check_concentration(key, &txs, config.concentration_pct, &mut findings);
     }
     if let Some(p) = config.trial_balance {
-        check_trial_balance(p, &mut findings)?;
+        check_trial_balance(key, p, &mut findings)?;
     }
     if let Some(p) = config.bank_summary {
         let as_of = inferred_as_of.ok_or("bank summary stale check requires --as-of YYYY-MM-DD when no transactions are supplied")?;
-        check_bank_summary(p, as_of, config.stale_days, &mut findings)?;
+        check_bank_summary(key, p, as_of, config.stale_days, &mut findings)?;
     }
     Ok(summarise_findings(findings))
 }
@@ -804,5 +830,39 @@ mod tests {
         })
         .unwrap();
         assert!(pass.at("status").is_str("PASS"));
+    }
+
+    #[test]
+    fn health_check_keyed_hash_ref_differs_across_keys() {
+        let dir = TempDir::new();
+        let abn = synth_abn("51", "824", "753", "556");
+        let contacts = dir.join("c.csv");
+        fs::write(
+            &contacts,
+            format!("ContactName,TaxNumber\nAlpha Pty Ltd,{abn}\nAlpha Ltd,{abn}\n"),
+        )
+        .unwrap();
+        let k1 = b"health-check-key-one-32-bytes-ok";
+        let k2 = b"health-check-key-two-32-bytes-ok";
+        let r1 = run(&HealthCheckConfig {
+            contacts: Some(&contacts),
+            hash_key: Some(k1),
+            ..Default::default()
+        })
+        .unwrap();
+        let r1_again = run(&HealthCheckConfig {
+            contacts: Some(&contacts),
+            hash_key: Some(k1),
+            ..Default::default()
+        })
+        .unwrap();
+        let r2 = run(&HealthCheckConfig {
+            contacts: Some(&contacts),
+            hash_key: Some(k2),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(pyjson::dumps(&r1, false), pyjson::dumps(&r1_again, false));
+        assert_ne!(pyjson::dumps(&r1, false), pyjson::dumps(&r2, false));
     }
 }

@@ -85,9 +85,17 @@ pub fn pseudonymise_principal(key: &[u8], principal: &str) -> String {
     )
 }
 
-/// Opaque hashed reference for read-only report exports.
-pub fn hash_ref(prefix: &str, raw: &str) -> String {
-    format!("{prefix}_{}", &crate::sha256(raw.as_bytes())[..12])
+/// Generates a per-invocation random 32-byte key for opaque reference hashing.
+pub fn ephemeral_hash_key() -> Result<[u8; 32]> {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| format!("failed to generate hash key: {e}"))?;
+    Ok(key)
+}
+
+/// Keyed, domain-separated HMAC-SHA256 opaque reference (16 lowercase hex chars).
+pub fn hash_ref(key: &[u8], domain: &str, raw: &str) -> String {
+    let payload = format!("arp.opaque_ref.v1|{domain}|{raw}");
+    format!("{domain}_{}", &hmac_sha256(key, payload.as_bytes())[..16])
 }
 
 pub fn validate_timestamp(ts: &str) -> Result<()> {
@@ -106,6 +114,11 @@ pub fn validate_timestamp(ts: &str) -> Result<()> {
     }
     Ok(())
 }
+
+const OPAQUE_PREFIXES: [&str; 17] = [
+    "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent", "ex",
+    "tsk", "org", "ref", "run",
+];
 
 fn is_valid_hex_hash(
     value: &str,
@@ -133,42 +146,64 @@ fn has_hyphen_digit_pii(value: &str) -> bool {
         return false;
     }
     let digit_groups: usize = parts.iter().map(|p| p.len()).sum();
-    digit_groups >= 6
+    let max_run = value
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    digit_groups >= 6 || max_run >= 8
 }
 
-fn has_raw_number_pii(value: &str) -> bool {
-    const HASH_PREFIXES: [&str; 12] = [
-        "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent",
-    ];
-    if is_valid_hex_hash(value, &HASH_PREFIXES, 12, 16) {
+fn is_title_word(word: &str) -> bool {
+    let clean = word.trim_matches(|c: char| !c.is_ascii_alphabetic());
+    let mut chars = clean.chars();
+    let Some(first) = chars.next() else {
         return false;
-    }
-    if has_hyphen_digit_pii(value) {
-        return true;
-    }
-    let digits: usize = value.bytes().filter(u8::is_ascii_digit).count();
-    let suffix_digits = value
-        .split_once('_')
-        .is_some_and(|(_, s)| s.len() >= 6 && s.bytes().all(|b| b.is_ascii_digit()));
-    if digits >= 6
-        && (suffix_digits
-            || value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b == b'-' || b == b'_'))
-    {
-        return true;
-    }
-    let mut run = 0usize;
-    for b in value.bytes() {
-        run = if b.is_ascii_digit() { run + 1 } else { 0 };
-        if run >= 8 {
+    };
+    first.is_ascii_uppercase() && clean.len() >= 2 && chars.all(|c| c.is_ascii_lowercase())
+}
+
+fn has_personal_name(value: &str) -> bool {
+    let mut prev_title = false;
+    for word in value.split_whitespace() {
+        let base = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        if let Some(stem) = base.strip_suffix("'s")
+            && is_title_word(stem)
+        {
             return true;
         }
+        let title = is_title_word(base);
+        if prev_title && title {
+            return true;
+        }
+        prev_title = title;
     }
     false
 }
 
-/// Rejects free-text fields containing raw emails, currency amounts, BSBs, ABNs or TFNs.
+/// Validates structured `source_ref` tokens (`<kind>:<code_or_opaque>`).
+/// Rejects spaces, uppercase personal names, emails, currency symbols and raw numeric IDs.
+pub fn validate_source_ref(value: &str) -> Result<()> {
+    let ok = (3..=96).contains(&value.len())
+        && value.contains(':')
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b':' | b'.')
+        })
+        && !value
+            .split(':')
+            .any(|seg| seg.is_empty() || has_hyphen_digit_pii(seg));
+    if !ok {
+        return Err(
+            "field 'source_ref' must be a structured lowercase '<kind>:<code_or_opaque>' reference without PII"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Rejects free-text fields (`proposed_treatment`, `rationale`) containing personal-name pairs
+/// (such as "Alice Smith"), possessive proper nouns, emails, currency amounts or raw numeric IDs.
+/// Coded/impersonal accounting notes (e.g. "Accrue prepaid insurance per schedule") are permitted.
 pub fn reject_text_pii(value: &str, field: &str) -> Result<()> {
     if value.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err(format!(
@@ -180,8 +215,12 @@ pub fn reject_text_pii(value: &str, field: &str) -> Result<()> {
             "field '{field}' must not contain email or currency PII"
         ));
     }
-    let tokens = value.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-    for tok in tokens {
+    if has_personal_name(value) {
+        return Err(format!(
+            "field '{field}' must not contain personal names; use coded accounting notes only"
+        ));
+    }
+    for tok in value.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
         if has_hyphen_digit_pii(tok) {
             return Err(format!(
                 "field '{field}' contains raw numeric identifier pattern"
@@ -191,15 +230,11 @@ pub fn reject_text_pii(value: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
+/// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<12..64 hex>` with >= 1 hex letter).
 pub fn validate_opaque_token(value: &str, field: &str) -> Result<()> {
-    let valid_chars = !value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
-    if !valid_chars || has_raw_number_pii(value) {
+    if !is_valid_hex_hash(value, &OPAQUE_PREFIXES, 12, 64) {
         return Err(format!(
-            "audit log field '{field}' must be an opaque lowercase identifier without PII or raw numbers"
+            "field '{field}' must be a prefixed opaque hex identifier (<prefix>_<12..64 hex>)"
         ));
     }
     Ok(())
@@ -207,9 +242,21 @@ pub fn validate_opaque_token(value: &str, field: &str) -> Result<()> {
 
 pub fn validate_prefixed_opaque(value: &str, prefix: &str, field: &str) -> Result<()> {
     validate_opaque_token(value, field)?;
-    if !value.starts_with(prefix) || value.len() <= prefix.len() {
+    if !value.starts_with(prefix) {
         return Err(format!(
             "field '{field}' must be a prefixed opaque identifier starting with '{prefix}'"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_audit_label(value: &str, field: &str) -> Result<()> {
+    let ok = !value.is_empty()
+        && value.len() <= 32
+        && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if !ok {
+        return Err(format!(
+            "audit log field '{field}' must be a lowercase label"
         ));
     }
     Ok(())
@@ -221,8 +268,8 @@ pub fn validate_event(event: &AuditEvent<'_>) -> Result<()> {
         return Err("audit log 'actor_hash' must be a keyed prn_<16-hex> pseudonym".into());
     }
     validate_prefixed_opaque(event.opaque_entity_id, "ent_", "opaque_entity_id")?;
-    validate_opaque_token(event.action, "action")?;
-    validate_opaque_token(event.outcome, "outcome")?;
+    validate_audit_label(event.action, "action")?;
+    validate_audit_label(event.outcome, "outcome")?;
     for id in event.opaque_record_ids {
         validate_opaque_token(id, "opaque_record_ids")?;
     }
@@ -302,12 +349,25 @@ mod tests {
         assert!(validate_timestamp("2026-13-01T00:00:00Z").is_err());
 
         let dir = TempDir::new();
-        let ids = vec![hash_ref("rec", "line-1"), hash_ref("rec", "line-2")];
+        let k1 = ephemeral_hash_key().unwrap();
+        let k2 = b"second-distinct-key-material-32b";
+        assert_ne!(
+            hash_ref(&k1, "abn", "51824753556"),
+            hash_ref(k2, "abn", "51824753556")
+        );
+        assert_eq!(
+            hash_ref(k2, "abn", "51824753556"),
+            hash_ref(k2, "abn", "51824753556")
+        );
+        let ids = vec![
+            hash_ref(&k1, "rec", "line-1"),
+            hash_ref(&k1, "rec", "line-2"),
+        ];
         let actor = pseudonymise_principal(b"test-audit-key", "prn_alice01");
         let event = AuditEvent {
             timestamp: "2026-12-07T01:02:03Z",
             actor_hash: &actor,
-            opaque_entity_id: "ent_demo01",
+            opaque_entity_id: "ent_0123456789ab",
             action: "health_check",
             opaque_record_ids: &ids,
             outcome: "review",
@@ -332,7 +392,6 @@ mod tests {
         let tfn_id = format!("{}-{}-{}", "tfn-123", "456", "789");
         let bsb_id = format!("{}-{}-{}", "bsb", "062", "000");
         let bsb_num = format!("{}-{}", "062", "000");
-        let bsb_txt = format!("{} {}", "bsb", bsb_num);
         for bad in [
             "alice",
             "alice_smith",
@@ -348,26 +407,34 @@ mod tests {
             "123456",
             "x12345678y",
         ] {
-            let e = AuditEvent {
-                timestamp: "2026-12-07T01:02:03Z",
-                actor_hash: "prn_0123456789abcdef",
-                opaque_entity_id: "ent_demo01",
-                action: "check",
-                opaque_record_ids: &[bad.to_string()],
-                outcome: "ok",
-            };
-            if bad == "alice" || bad == "alice_smith" {
-                assert!(validate_prefixed_opaque(bad, "ent_", "entity").is_err());
-                let bad_actor = AuditEvent {
-                    actor_hash: bad,
-                    ..e
-                };
-                assert!(validate_event(&bad_actor).is_err());
-            } else {
-                assert!(validate_event(&e).is_err(), "should reject {bad}");
-            }
+            assert!(
+                validate_opaque_token(bad, "id").is_err(),
+                "should reject {bad}"
+            );
         }
-        assert!(reject_text_pii("normal rationale", "r").is_ok());
+        assert!(validate_prefixed_opaque("acc_deadbeef1234", "ent_", "entity").is_err());
+        let bad_actor = AuditEvent {
+            timestamp: "2026-12-07T01:02:03Z",
+            actor_hash: "alice",
+            opaque_entity_id: "ent_0123456789ab",
+            action: "check",
+            opaque_record_ids: &[],
+            outcome: "ok",
+        };
+        assert!(validate_event(&bad_actor).is_err());
+        assert!(validate_audit_label("Bad!", "action").is_err());
+    }
+
+    #[test]
+    fn rejects_personal_names_and_bad_source_refs() {
+        let bsb_txt = format!("{} {}-{}", "bsb", "062", "000");
+        assert!(validate_source_ref("tb:2026-10:400").is_ok());
+        assert!(validate_source_ref("Alice Smith").is_err());
+        assert!(validate_source_ref("bad").is_err());
+        assert!(validate_source_ref("tb:").is_err());
+        assert!(reject_text_pii("Accrue prepaid insurance per schedule 2026-10", "r").is_ok());
+        assert!(reject_text_pii("Reclassify Alice Smith invoice", "r").is_err());
+        assert!(reject_text_pii("Alice's expense claim", "r").is_err());
         assert!(reject_text_pii("ctrl\x07char", "r").is_err());
         assert!(reject_text_pii("email a@b.com", "r").is_err());
         assert!(reject_text_pii("pay $50", "r").is_err());

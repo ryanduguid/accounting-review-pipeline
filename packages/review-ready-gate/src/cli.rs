@@ -449,7 +449,13 @@ fn gate(args: &Arguments) -> i32 {
             Err("--audit-log requires --audit-key-file or --keyring".into())
         };
         if let Err(e) = key_res.and_then(|key| {
-            exceptions::append_audit_log(log_path, &key, "ent_gate", "gate_runner", &pack.status)
+            exceptions::append_audit_log(
+                log_path,
+                &key,
+                "ent_00000000000a",
+                "gate_runner",
+                &pack.status,
+            )
         }) {
             crate::errln!("review-ready: output error: {e}");
             return 1;

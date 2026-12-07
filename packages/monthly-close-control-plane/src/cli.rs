@@ -290,6 +290,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--stale-days",
                 "--duplicate-window-days",
                 "--concentration-pct",
+                "--hash-key-file",
+                "--hash-key-env",
                 "--audit-log",
                 "--audit-key-file",
                 "--audit-key-env",
@@ -329,6 +331,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             &[
                 "--schedule",
                 "--trial-balance",
+                "--hash-key-file",
+                "--hash-key-env",
                 "--audit-log",
                 "--audit-key-file",
                 "--audit-key-env",
@@ -346,6 +350,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--closing-statement",
                 "--opening-ledger",
                 "--closing-ledger",
+                "--hash-key-file",
+                "--hash-key-env",
                 "--audit-log",
                 "--audit-key-file",
                 "--audit-key-env",
@@ -910,22 +916,33 @@ fn run_with_result(command: &str, f: impl FnOnce() -> Result<i32>) -> i32 {
     }
 }
 
-fn load_audit_key(args: &Arguments, fallback: Option<&[u8]>) -> Result<Vec<u8>> {
-    if let Some(p) = args.optional_path("--audit-key-file") {
-        let raw = std::fs::read_to_string(&p)
-            .map_err(|e| format!("cannot read --audit-key-file: {e}"))?;
+fn load_optional_hmac_key(
+    args: &Arguments,
+    file_flag: &str,
+    env_flag: &str,
+) -> Result<Option<Vec<u8>>> {
+    if let Some(p) = args.optional_path(file_flag) {
+        let raw =
+            std::fs::read_to_string(&p).map_err(|e| format!("cannot read {file_flag}: {e}"))?;
         let trimmed = raw.trim_end_matches(['\r', '\n']);
         if trimmed.len() < 16 {
-            return Err("audit HMAC key must be at least 16 bytes".into());
+            return Err(format!("{file_flag} key must be at least 16 bytes"));
         }
-        return Ok(trimmed.as_bytes().to_vec());
+        return Ok(Some(trimmed.as_bytes().to_vec()));
     }
-    if let Some(var) = args.0.get("--audit-key-env").and_then(|v| v.last()) {
-        let val = std::env::var(var).map_err(|_| format!("--audit-key-env '{var}' is not set"))?;
+    if let Some(var) = args.0.get(env_flag).and_then(|v| v.last()) {
+        let val = std::env::var(var).map_err(|_| format!("{env_flag} '{var}' is not set"))?;
         if val.len() < 16 {
-            return Err("audit HMAC key must be at least 16 bytes".into());
+            return Err(format!("{env_flag} key must be at least 16 bytes"));
         }
-        return Ok(val.into_bytes());
+        return Ok(Some(val.into_bytes()));
+    }
+    Ok(None)
+}
+
+fn load_audit_key(args: &Arguments, fallback: Option<&[u8]>) -> Result<Vec<u8>> {
+    if let Some(k) = load_optional_hmac_key(args, "--audit-key-file", "--audit-key-env")? {
+        return Ok(k);
     }
     fallback
         .map(<[u8]>::to_vec)
@@ -1006,6 +1023,7 @@ fn run_health_check(args: &Arguments) -> Result<i32> {
         ),
         None => None,
     };
+    let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
     let config = health_check::HealthCheckConfig {
         contacts: contacts.as_deref(),
         transactions: transactions.as_deref(),
@@ -1015,6 +1033,7 @@ fn run_health_check(args: &Arguments) -> Result<i32> {
         stale_days: opt_i32(args, "--stale-days", 30)?,
         duplicate_window_days: opt_i32(args, "--duplicate-window-days", 7)?,
         concentration_pct: i128::from(opt_i32(args, "--concentration-pct", 30)?),
+        hash_key: hash_key.as_deref(),
     };
     let value = health_check::run(&config)?;
     let refs: Vec<String> = value
@@ -1207,8 +1226,12 @@ fn run_exceptions(args: &Arguments) -> Result<i32> {
 }
 
 fn run_schedule_tieout(args: &Arguments) -> Result<i32> {
-    let value =
-        close_schedules::schedule_tieout(&args.path("--schedule"), &args.path("--trial-balance"))?;
+    let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
+    let value = close_schedules::schedule_tieout(
+        &args.path("--schedule"),
+        &args.path("--trial-balance"),
+        hash_key.as_deref(),
+    )?;
     let outcome = if value.at("status").is_str("PASS") {
         "pass"
     } else {
@@ -1220,6 +1243,7 @@ fn run_schedule_tieout(args: &Arguments) -> Result<i32> {
 }
 
 fn run_bank_prep(args: &Arguments) -> Result<i32> {
+    let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
     let cents = |flag: &str| health_check::parse_cents_strict(req_opt(args, flag)?, flag);
     let value = close_schedules::bank_prep(&close_schedules::BankPrepInput {
         statement_path: &args.path("--statement"),
@@ -1228,6 +1252,7 @@ fn run_bank_prep(args: &Arguments) -> Result<i32> {
         closing_statement_cents: cents("--closing-statement")?,
         opening_ledger_cents: cents("--opening-ledger")?,
         closing_ledger_cents: cents("--closing-ledger")?,
+        hash_key: hash_key.as_deref(),
     })?;
     let outcome = if value.at("status").is_str("PASS") {
         "pass"
