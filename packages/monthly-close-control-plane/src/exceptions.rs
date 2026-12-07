@@ -801,7 +801,7 @@ mod tests {
             assignee_principal: "prep_a1",
             reviewer_principal: Some("rev_b1"),
             source_ref: "tb:2026-10:400",
-            proposed_treatment: "Reclassify software licence to prepayment",
+            proposed_treatment: "reclassify software licence to prepayment",
             rationale: "12-month annual subscription",
             decision_owner: "rev_b1",
             requires_review: true,

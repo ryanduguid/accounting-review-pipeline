@@ -104,7 +104,7 @@ fn cli_exceptions_lifecycle_and_tamper_detection() {
     must_exc(
         &l,
         &format!(
-            "--action create --keyring {k} --actor-token-file {p1} --expected-version 1 --task-id ex_000000000000000a --opaque-ref acc_000000000000000a --assignee prep_a1 --reviewer rev_b1 --source-ref tb:400 --treatment Accrue --rationale Cut-off --decision-owner rev_b1 --requires-review"
+            "--action create --keyring {k} --actor-token-file {p1} --expected-version 1 --task-id ex_000000000000000a --opaque-ref acc_000000000000000a --assignee prep_a1 --reviewer rev_b1 --source-ref tb:400 --treatment accrue --rationale cut-off --decision-owner rev_b1 --requires-review"
         ),
         0,
     );

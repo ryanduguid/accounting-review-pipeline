@@ -167,14 +167,14 @@ fn has_personal_name(value: &str) -> bool {
         "contact", "client", "vendor", "customer", "payee", "employee", "director",
     ];
     let mut prev_person_label = false;
-    for (idx, word) in value.split_whitespace().enumerate() {
+    for word in value.split_whitespace() {
         let base = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
         if let Some(stem) = base.strip_suffix("'s")
             && is_title_word(stem)
         {
             return true;
         }
-        if (idx > 0 && is_title_word(base))
+        if is_title_word(base)
             || (prev_person_label && base.chars().any(|c| c.is_ascii_alphabetic()))
         {
             return true;
@@ -204,9 +204,9 @@ pub fn validate_source_ref(value: &str) -> Result<()> {
     Ok(())
 }
 
-/// Rejects free-text fields (`proposed_treatment`, `rationale`) containing personal-name pairs
-/// (such as "Alice Smith"), possessive proper nouns, emails, currency amounts or raw numeric IDs.
-/// Coded/impersonal accounting notes (e.g. "Accrue prepaid insurance per schedule") are permitted.
+/// Rejects free-text fields (`proposed_treatment`, `rationale`) containing TitleCase words
+/// (personal names at any position), person-label patterns, emails, currency amounts or raw numeric IDs.
+/// Lowercase accounting notes and uppercase acronyms (e.g. "reclassify GST and BAS under AASB 16") are permitted.
 pub fn reject_text_pii(value: &str, field: &str) -> Result<()> {
     if value.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err(format!(
@@ -438,8 +438,9 @@ mod tests {
         assert!(validate_source_ref("Alice Smith").is_err());
         assert!(validate_source_ref("bad").is_err());
         assert!(validate_source_ref("tb:").is_err());
-        assert!(reject_text_pii("Accrue prepaid insurance per schedule 2026-10", "r").is_ok());
-        assert!(reject_text_pii("Reclassify GST and BAS under AASB 16 for FY26", "r").is_ok());
+        assert!(reject_text_pii("accrue prepaid insurance per schedule 2026-10", "r").is_ok());
+        assert!(reject_text_pii("reclassify GST and BAS under AASB 16 for FY26", "r").is_ok());
+        assert!(reject_text_pii("Alice re invoice", "r").is_err());
         assert!(reject_text_pii("Contact Alice re invoice", "r").is_err());
         assert!(reject_text_pii("contact alice re invoice", "r").is_err());
         assert!(reject_text_pii("Alice Smith", "r").is_err());
