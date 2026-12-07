@@ -3,8 +3,8 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 use crate::{
-    comparison, decimal::Decimal, documents, engine, publication, pypath, pytext, queue, report,
-    viewer,
+    comparison, decimal::Decimal, documents, engine, exceptions, publication, pypath, pytext,
+    queue, report, viewer,
 };
 use std::{
     collections::BTreeMap,
@@ -16,7 +16,7 @@ use std::{
 fn usage(command: &str) -> String {
     let options = match command {
         "gate" => {
-            "gate [-h] --profile {bas,ias,month_end,year_end} --pack PACK --output OUTPUT [--review-note REVIEW_NOTE] [--document DOCUMENT] [--require-control NAME] [--tieout-tolerance TIEOUT_TOLERANCE]"
+            "gate [-h] --profile {bas,ias,month_end,year_end} --pack PACK --output OUTPUT [--review-note REVIEW_NOTE] [--document DOCUMENT] [--require-control NAME] [--tieout-tolerance TIEOUT_TOLERANCE] [--exception-ledger LEDGER] [--audit-log AUDIT_LOG]"
         }
         "view" => "view [-h] --pack-dir PACK_DIR [--document DOCUMENT]",
         "queue" => {
@@ -82,6 +82,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--document",
                 "--require-control",
                 "--tieout-tolerance",
+                "--exception-ledger",
+                "--audit-log",
             ],
             &["--profile", "--pack", "--output"],
         ),
@@ -383,6 +385,29 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     };
+    if args.values.contains_key("--exception-ledger") {
+        let ledger_path = args.path("--exception-ledger");
+        match exceptions::validate_exception_ledger(&ledger_path) {
+            Ok(extra) if !extra.is_empty() => {
+                pack.findings.extend(extra);
+                pack.status = engine::overall(&pack.findings).into();
+            }
+            Ok(_) => {}
+            Err(e) => {
+                crate::errln!("review-ready: input error: {e}");
+                return 1;
+            }
+        }
+    }
+    if args.values.contains_key("--audit-log") {
+        let log_path = args.path("--audit-log");
+        if let Err(e) =
+            exceptions::append_audit_log(&log_path, "ent_gate", "cli_operator", &pack.status)
+        {
+            crate::errln!("review-ready: output error: {e}");
+            return 1;
+        }
+    }
     #[cfg(feature = "probe")]
     let record = !crate::probe::OMIT_PRODUCER.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "probe"))]

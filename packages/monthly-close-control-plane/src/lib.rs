@@ -4,11 +4,13 @@
 
 //! Offline monthly close controls. An acknowledgement never changes a status.
 
+pub mod audit_log;
 pub mod bas;
 pub mod beneath;
 pub mod calculation_evidence;
 pub mod classification;
 pub mod cli;
+pub mod close_schedules;
 pub mod coding;
 pub mod comparison;
 pub mod decimal;
@@ -16,12 +18,14 @@ pub mod drivers;
 pub mod duplicates;
 pub mod engine;
 pub mod equity;
+pub mod exceptions;
 #[cfg(test)]
 mod faults;
 pub mod fixed_assets;
 #[cfg(feature = "tools")]
 #[doc(hidden)]
 pub mod fuzzing;
+pub mod health_check;
 pub mod isodate;
 pub mod journal_entries;
 pub mod loader;
