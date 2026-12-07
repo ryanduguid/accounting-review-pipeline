@@ -1,0 +1,33 @@
+usage: close-control exceptions [-h] --ledger LEDGER --action ACTION
+                                [--keyring KEYRING] [--actor-token TOKEN]
+                                [--expected-version VERSION] [--entity-id ID]
+                                [--task-id ID] [--opaque-ref REF]
+                                [--state STATE] [--assignee ID]
+                                [--reviewer ID] [--source-ref REF]
+                                [--treatment TEXT] [--rationale TEXT]
+                                [--decision-owner ID] [--requires-review]
+                                [--audit-log AUDIT_LOG]
+
+Manage a line-pinned exception task ledger with principal-bound segregation of duties and CAS locking.
+
+options:
+  -h, --help            show this help message and exit
+  --ledger LEDGER       exception task ledger JSON path
+  --action ACTION       one of init, create, transition, approve, verify
+  --keyring KEYRING     principal keyring JSON path
+  --actor-token TOKEN   authenticated principal token '<principal_id>:<secret>'
+  --expected-version VERSION
+                        expected ledger version for CAS mutations
+  --entity-id ID        opaque entity identifier
+  --task-id ID          exception task identifier
+  --opaque-ref REF      opaque account or line reference
+  --state STATE         next task state (to_do, in_progress, waiting_on_client, in_review, skipped)
+  --assignee ID         assignee principal identifier
+  --reviewer ID         reviewer principal identifier
+  --source-ref REF      source evidence reference
+  --treatment TEXT      proposed accounting treatment
+  --rationale TEXT      rationale for the exception or treatment
+  --decision-owner ID   decision owner principal identifier
+  --requires-review     require independent reviewer sign-off
+  --audit-log AUDIT_LOG
+                        optional PII-free JSONL or CSV audit log path

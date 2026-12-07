@@ -278,6 +278,10 @@ const DEMO_COMMAND: &str = concat!(
     "                        checks and its source\n",
     "    render              write a verified pack's summary, or its client queries,\n",
     "                        as Markdown and PDF, stamped DRAFT unless it passed\n",
+    "    health-check        run a deterministic read-only Xero CSV health check\n",
+    "    exceptions          manage a principal-bound exception task ledger\n",
+    "    schedule-tieout     tie close schedules to trial balance in integer cents\n",
+    "    bank-prep           prepare a statement-vs-ledger bank reconciliation\n",
 );
 /// The root help line for `schedule` once it took the `prepayments` kind, and
 /// the line the frozen baseline printed.
@@ -293,7 +297,7 @@ const FROZEN_SCHEDULE_COMMAND: &str = concat!(
 /// so CLI output compared with it drops their usage and help lines.
 fn without_native_options(text: &str) -> String {
     text.replace(
-        ",schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render}",
+        ",schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep}",
         ",schedule}",
     )
     .replace(PREPAYMENTS_COMMAND, FROZEN_SCHEDULE_COMMAND)
@@ -303,7 +307,7 @@ fn without_native_options(text: &str) -> String {
     )
     .replace("'interentity', 'prepayments', 'rollforward')", "'interentity')")
     .replace(
-        ", 'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render')",
+        ", 'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render', 'health-check', 'exceptions', 'schedule-tieout', 'bank-prep')",
         ", 'schedule')",
     )
     .replace(DEMO_COMMAND, "")
@@ -1108,7 +1112,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(
             error.contains(
-                "'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render')"
+                "'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render', 'health-check', 'exceptions', 'schedule-tieout', 'bank-prep')"
             ),
             "{error}"
         );

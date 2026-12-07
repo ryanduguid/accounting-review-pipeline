@@ -1,0 +1,27 @@
+usage: close-control bank-prep [-h] --statement STATEMENT --ledger LEDGER
+                               --opening-statement AMOUNT
+                               --closing-statement AMOUNT
+                               --opening-ledger AMOUNT
+                               --closing-ledger AMOUNT
+                               [--audit-log AUDIT_LOG] [--entity-id ID]
+                               [--actor-id ID]
+
+Prepare a statement-vs-ledger bank reconciliation in exact integer cents and block sign-off on unexplained differences.
+
+options:
+  -h, --help            show this help message and exit
+  --statement STATEMENT
+                        bank statement lines CSV path
+  --ledger LEDGER       bank ledger lines CSV path
+  --opening-statement AMOUNT
+                        opening bank statement balance
+  --closing-statement AMOUNT
+                        closing bank statement balance
+  --opening-ledger AMOUNT
+                        opening bank ledger balance
+  --closing-ledger AMOUNT
+                        closing bank ledger balance
+  --audit-log AUDIT_LOG
+                        optional PII-free JSONL or CSV audit log path
+  --entity-id ID        opaque entity identifier for audit logging
+  --actor-id ID         actor identifier (hashed before audit logging)

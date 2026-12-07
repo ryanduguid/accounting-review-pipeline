@@ -15,6 +15,7 @@ pub mod documents;
 pub mod engine;
 #[cfg(test)]
 mod evaluation_tests;
+pub mod exceptions;
 #[cfg(any(test, feature = "tools"))]
 #[doc(hidden)]
 pub mod fuzzing;
