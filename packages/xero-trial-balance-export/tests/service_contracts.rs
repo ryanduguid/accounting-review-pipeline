@@ -60,8 +60,7 @@ impl Http for ReportEndpoint {
     }
 }
 
-#[test]
-fn report_fetch_preserves_the_requested_tenant_date_basis_and_balanced_rows() {
+fn seeded_session() -> (Scratch, TokenSession, Credentials) {
     let scratch = Scratch::new();
     let session = TokenSession::new(&scratch.0.join("token.json")).unwrap();
     session
@@ -75,6 +74,12 @@ fn report_fetch_preserves_the_requested_tenant_date_basis_and_balanced_rows() {
         id: "fabricated-client".into(),
         secret: "fabricated-client-secret".into(),
     };
+    (scratch, session, credentials)
+}
+
+#[test]
+fn report_fetch_preserves_the_requested_tenant_date_basis_and_balanced_rows() {
+    let (_scratch, session, credentials) = seeded_session();
     let tenant = Json::object([("tenantId", Json::str("fabricated-tenant"))]);
     for cash in [false, true] {
         let http = ReportEndpoint {
@@ -406,19 +411,7 @@ fn organisation_read_names_the_missing_scope_instead_of_a_bare_refusal() {
             Ok(r#"{"base_currency":"AUD","country_code":"AU","gst_basis":"CASH"}"#.to_owned()),
         ),
     ] {
-        let scratch = Scratch::new();
-        let session = TokenSession::new(&scratch.0.join("token.json")).unwrap();
-        session
-            .save(&Json::object([
-                ("access_token", Json::str("fabricated-access")),
-                ("refresh_token", Json::str("fabricated-refresh")),
-                ("expires_in", Json::int(1800)),
-            ]))
-            .unwrap();
-        let credentials = Credentials {
-            id: "fabricated-client".into(),
-            secret: "fabricated-client-secret".into(),
-        };
+        let (_scratch, session, credentials) = seeded_session();
         let http = OrganisationEndpoint {
             statuses: std::cell::RefCell::new(statuses),
             posts: Cell::new(0),

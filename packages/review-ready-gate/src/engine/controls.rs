@@ -391,34 +391,34 @@ fn check_artefact_integrity(
     snapshot: &SourceSnapshot,
     findings: &mut Vec<Finding>,
 ) {
-    if is_pdf && !pdf_intact(&snapshot.content) {
-        findings.push(
-            Finding::new(
-                "DAMAGED_ARTEFACT",
-                "NOT_READY",
-                "pack_evidence",
-                format!("PDF artefact '{name}' is damaged: missing %PDF- header or %%EOF trailer."),
-                "Return the pack. Replace the damaged PDF artefact with an intact copy.",
-            )
-            .with_evidence(EvidenceLink {
-                file: name.to_owned(),
-                sha256: snapshot.sha256.clone(),
-                locator: "pdf:structure".into(),
-            }),
-        );
+    let damaged = if is_pdf && !pdf_intact(&snapshot.content) {
+        Some((
+            format!("PDF artefact '{name}' is damaged: missing %PDF- header or %%EOF trailer."),
+            "Return the pack. Replace the damaged PDF artefact with an intact copy.",
+            "pdf:structure",
+        ))
     } else if is_xlsx && !xlsx_has_worksheets(&snapshot.content) {
+        Some((
+            format!("XLSX artefact '{name}' is damaged or holds zero worksheets."),
+            "Return the pack. Replace the damaged workbook with a readable copy containing at least one worksheet.",
+            "xlsx:worksheets",
+        ))
+    } else {
+        None
+    };
+    if let Some((reason, action, locator)) = damaged {
         findings.push(
             Finding::new(
                 "DAMAGED_ARTEFACT",
                 "NOT_READY",
                 "pack_evidence",
-                format!("XLSX artefact '{name}' is damaged or holds zero worksheets."),
-                "Return the pack. Replace the damaged workbook with a readable copy containing at least one worksheet.",
+                reason,
+                action,
             )
             .with_evidence(EvidenceLink {
                 file: name.to_owned(),
                 sha256: snapshot.sha256.clone(),
-                locator: "xlsx:worksheets".into(),
+                locator: locator.into(),
             }),
         );
     }

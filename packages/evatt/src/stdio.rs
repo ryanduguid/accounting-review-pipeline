@@ -100,25 +100,11 @@ pub fn env_flag(name: &str) -> bool {
 /// `_Py_str_to_int`: the whole string must be one base-10 integer within int range.
 fn c_int(bytes: &[u8]) -> Option<i64> {
     let start = bytes.iter().position(|b| !b" \t\n\x0b\x0c\r".contains(b))?;
-    let (negative, digits) = match &bytes[start..] {
-        [b'-', rest @ ..] => (true, rest),
-        [b'+', rest @ ..] => (false, rest),
-        rest => (false, rest),
-    };
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let mut value: i64 = 0;
-    for digit in digits {
-        value = value.checked_mul(10)?.checked_add(i64::from(digit - b'0'))?;
-        if value > i64::from(i32::MAX) + 1 {
-            return None;
-        }
-    }
-    let value = if negative { -value } else { value };
-    (i64::from(i32::MIN)..=i64::from(i32::MAX))
-        .contains(&value)
-        .then_some(value)
+    std::str::from_utf8(&bytes[start..])
+        .ok()?
+        .parse::<i32>()
+        .ok()
+        .map(i64::from)
 }
 
 /// Settle the stream configuration once, in the main thread, before any command runs.

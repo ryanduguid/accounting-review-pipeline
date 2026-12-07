@@ -47,9 +47,7 @@ table Fact_PayrollSuper
 		lineageTag: stp-meas-0006
 
 	/// Estimated Super Guarantee Charge (individual final shortfall, notional earnings, and administrative uplift).
-	measure 'Total SGC Exposure' =
-			VAR NeedsReview = [Calendar Review Events]
-			RETURN IF(NeedsReview = 0, CALCULATE(SUM(Fact_PayrollSuper[SGC_Shortfall]), KEEPFILTERS(Fact_PayrollSuper[PaymentRegime] = "Payday sample")))
+	measure 'Total SGC Exposure' = IF([Calendar Review Events] = 0, CALCULATE(SUM(Fact_PayrollSuper[SGC_Shortfall]), KEEPFILTERS(Fact_PayrollSuper[PaymentRegime] = "Payday sample")))
 		formatString: $#,##0.00;($#,##0.00);$0.00
 		displayFolder: Recorded payroll receipts
 		lineageTag: stp-meas-0007

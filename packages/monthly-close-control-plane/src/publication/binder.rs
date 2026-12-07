@@ -11,7 +11,7 @@ use crate::{
     viewer::{self, PACK_NAMES},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -555,12 +555,12 @@ fn collect_entries(
         }
         entries.insert(name.to_owned(), data);
     }
-    let mut reserved: BTreeSet<&str> = PACK_NAMES.into_iter().collect();
-    reserved.insert(MANIFEST_PATH);
-    reserved.insert(AUDIT_CHAIN_PATH);
     for attachment in &request.attachments {
         validate_archive_path(&attachment.archive_path)?;
-        if reserved.contains(attachment.archive_path.as_str())
+        let path = attachment.archive_path.as_str();
+        if PACK_NAMES.contains(&path)
+            || path == MANIFEST_PATH
+            || path == AUDIT_CHAIN_PATH
             || entries.contains_key(&attachment.archive_path)
         {
             return Err(format!(

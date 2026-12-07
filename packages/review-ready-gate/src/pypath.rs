@@ -57,8 +57,8 @@ pub fn splitroot(p: &str) -> (&str, &str, &str) {
     }
 }
 
-/// `str(PurePath(path))`: `_parse_path` then `_format_parsed_parts`.
-fn parse_and_format(path: &str) -> String {
+/// `str(Path(raw))`: separators collapsed and `.` parts dropped, `..` kept.
+pub fn display(path: &str) -> String {
     if path.is_empty() {
         return ".".into();
     }
@@ -94,11 +94,6 @@ fn parse_and_format(path: &str) -> String {
         tail.join(&sep)
     };
     if text.is_empty() { ".".into() } else { text }
-}
-
-/// `str(Path(raw))`: separators collapsed and `.` parts dropped, `..` kept.
-pub fn display(raw: &str) -> String {
-    parse_and_format(raw)
 }
 
 /// `os.fsdecode` of an OS string as Python holds it: undecodable bytes (Unix)

@@ -344,11 +344,7 @@ impl Decimal {
 
     /// `abs(self)` under the context, which also rounds.
     pub fn abs(&self) -> Decimal {
-        let positive = Decimal {
-            negative: false,
-            ..self.clone()
-        };
-        fix(positive, Rounding::HalfEven).value
+        fix(self.copy_abs(), Rounding::HalfEven).value
     }
 
     /// `self.quantize(Decimal(f"1E{exp}"), rounding=rounding)`.

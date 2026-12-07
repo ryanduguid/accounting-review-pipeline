@@ -402,6 +402,11 @@ fn a_financial_year_reset_does_not_turn_absent_variances_into_resolved_findings(
         &Json::Array(vec![Json::str("financial_year_reset")]),
         true
     ));
+    assert_period_variance_incomparable(&result);
+    assert_eq!([inventory(&previous), inventory(&current)], before);
+}
+
+fn assert_period_variance_incomparable(result: &Json) {
     let absent: Vec<_> = result
         .at("findings")
         .as_array()
@@ -415,7 +420,6 @@ fn a_financial_year_reset_does_not_turn_absent_variances_into_resolved_findings(
             .iter()
             .all(|item| item.at("change").is_str("NOT_COMPARABLE"))
     );
-    assert_eq!([inventory(&previous), inventory(&current)], before);
 }
 
 #[test]
@@ -675,19 +679,7 @@ fn assert_scope_incomparable(result: &Json, scope: &str) {
             .any(|value| value.is_str(scope)),
         "{result:?}"
     );
-    let absent: Vec<_> = result
-        .at("findings")
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|item| item.at("control").is_str("period_variance"))
-        .collect();
-    assert_eq!(absent.len(), 2);
-    assert!(
-        absent
-            .iter()
-            .all(|item| item.at("change").is_str("NOT_COMPARABLE"))
-    );
+    assert_period_variance_incomparable(result);
 }
 
 #[test]

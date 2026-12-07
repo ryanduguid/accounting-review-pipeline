@@ -153,10 +153,7 @@ def main():
     }
     MODULES = list(modules.values())
     HALT_TYPE = modules["redact"].Halt
-    entities, patterns, redact, restore, verify, disclosure = (
-        modules[name]
-        for name in ["entities", "patterns", "redact", "restore", "verify", "disclosure"]
-    )
+    entities, patterns, redact, restore, verify, disclosure = MODULES
     for module, names in [
         (patterns, ["structured_spans", "person_name_spans", "_ambiguous_identifiers"]),
         (entities, ["_fold", "load"]),

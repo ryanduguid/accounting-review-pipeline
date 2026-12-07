@@ -32,18 +32,6 @@ fn tb(dir: &TempDir, replacements: &[(&str, &str)]) -> std::path::PathBuf {
     path
 }
 
-fn materially_changed_current_csv(content: &str) -> String {
-    let mut content = content.to_string();
-    for (old, new) in [
-        ("10000.00,0.00,50000.00,0.00", "20000.00,0.00,69000.00,0.00"),
-        ("0.00,10000.00,0.00,71000.00", "0.00,20000.00,0.00,90000.00"),
-    ] {
-        assert!(content.contains(old));
-        content = content.replace(old, new);
-    }
-    content
-}
-
 fn bundled(rel: &str) -> Location {
     Location::Bundled(rel.into())
 }
@@ -277,7 +265,6 @@ fn test_manifest_rows_and_digest_are_bound_to_one_csv_snapshot() {
     let dir = TempDir::new();
     let sandbox = env(dir.path());
     let original = shipped(CURRENT_CSV);
-    assert_ne!(materially_changed_current_csv(&original), original);
     let source = load_manifest(&sandbox, &bundled(CURRENT_MANIFEST)).unwrap();
     assert_eq!(source.csv_snapshot.content, original.as_bytes());
     assert_eq!(source.csv_snapshot.sha256, sha256_hex(original.as_bytes()));

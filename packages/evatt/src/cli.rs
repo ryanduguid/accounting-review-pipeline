@@ -315,22 +315,15 @@ fn command_usage(prog: &str, command: &Command, t: &Theme) -> String {
         coloured: format!("[{}-h{}]", t.summary_short_option, t.reset),
     }];
     for option in command.options {
-        let plain = if option.required {
-            format!("{} {}", option.flag, option.dest)
-        } else {
-            format!("[{} {}]", option.flag, option.dest)
-        };
-        let colour = if option.required {
-            format!(
-                "{}{} {}{}{}",
-                t.summary_long_option, option.flag, t.summary_label, option.dest, t.reset
-            )
-        } else {
-            format!(
-                "[{}{} {}{}{}]",
-                t.summary_long_option, option.flag, t.summary_label, option.dest, t.reset
-            )
-        };
+        let mut plain = format!("{} {}", option.flag, option.dest);
+        let mut colour = format!(
+            "{}{} {}{}{}",
+            t.summary_long_option, option.flag, t.summary_label, option.dest, t.reset
+        );
+        if !option.required {
+            plain = format!("[{plain}]");
+            colour = format!("[{colour}]");
+        }
         parts.push(Part {
             plain,
             coloured: colour,
@@ -383,9 +376,7 @@ impl Parsed {
     }
 
     pub fn optional_path(&self, flag: &str) -> Option<PathBuf> {
-        self.values
-            .get(flag)
-            .map(|value| PathBuf::from(crate::pypath::encode_os(&crate::pypath::display(value))))
+        self.values.contains_key(flag).then(|| self.path(flag))
     }
 }
 

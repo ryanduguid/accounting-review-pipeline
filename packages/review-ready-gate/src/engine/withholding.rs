@@ -8,8 +8,8 @@
 //! trial balance.
 
 use super::{BAS_PRECISION, Loaded, exact_sub, exact_sum, first_three};
-use crate::{Result, decimal::Decimal, isodate::Date, models::*};
-use std::{cmp::Ordering, collections::BTreeSet};
+use crate::{Result, decimal::Decimal, models::*};
+use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
@@ -188,7 +188,7 @@ fn apply_tie(
             return Ok(());
         }
     };
-    let movement = movement(control)?;
+    let movement = super::control_movement(control)?;
     let difference = exact_sub(&withheld, &movement, BAS_PRECISION)?;
     // W5 alone stands for W2, W4 and W3, each rounded down.
     let labels = if reported.is_empty() {
@@ -224,16 +224,6 @@ fn apply_tie(
         ));
     }
     Ok(())
-}
-
-/// The control file's net movement, credits positive.
-fn movement(control: &[GstControlRow]) -> Result<Decimal> {
-    exact_sum(
-        control
-            .iter()
-            .map(|r| exact_sub(&r.credit, &r.debit, BAS_PRECISION)),
-        BAS_PRECISION,
-    )
 }
 
 fn accounts_missing(accounts: &BTreeSet<&str>, tb: &[TrialBalanceRow]) -> Option<Finding> {
@@ -305,7 +295,7 @@ fn apply_roll_forward(
         .activity_statement
         .as_deref()
         .and_then(|statement| label(statement, OPENING));
-    let movement = movement(control)?;
+    let movement = super::control_movement(control)?;
     let carried = match opening {
         Some(opening) => exact_sub(&closing, opening, BAS_PRECISION)?,
         None => closing.clone(),
@@ -341,34 +331,11 @@ fn apply_roll_forward(
 
 /// Control postings dated before a declared `period_start` or after `period_end`.
 fn apply_period(loaded: &Loaded, findings: &mut Vec<Finding>) {
-    let (Some(s), Some(control)) = (&loaded.self_review, &loaded.paygw_control_gl) else {
-        return;
-    };
-    let bounds = [
-        s.period_start
-            .map(|d| (Ordering::Less, d, "before", "period_start")),
-        Some((Ordering::Greater, s.period_end, "after", "period_end")),
-    ];
-    for (side, bound, word, key) in bounds.into_iter().flatten() {
-        let dates: BTreeSet<Date> = control
-            .iter()
-            .map(|r| r.posted_on)
-            .filter(|d| d.cmp(&bound) == side)
-            .collect();
-        if dates.is_empty() {
-            continue;
-        }
-        let dates: Vec<_> = dates.iter().map(Date::iso).collect();
-        findings.push(Finding::new(
-            "PERIOD_ORDER",
-            "NOT_READY",
-            SLOT,
-            format!(
-                "PAYG withholding control postings are dated {word} the declared {key} {}: {}.",
-                bound.iso(),
-                first_three(&dates)
-            ),
-            "Return the pack. The PAYG withholding control export must be for the period the self-review declares.",
-        ));
-    }
+    super::apply_control_period(
+        loaded,
+        loaded.paygw_control_gl.as_deref(),
+        SLOT,
+        "PAYG withholding control",
+        findings,
+    );
 }

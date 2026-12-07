@@ -94,31 +94,12 @@ fn recipes() -> Vec<PathBuf> {
 
 // ---- docs/ai-register-entries.md ----
 
-/// A component's version: Cargo.toml, else pyproject's static version or its `attr`.
 fn package_version(directory: &str) -> String {
-    let package = root().join("packages").join(directory);
-    let cargo = package.join("Cargo.toml");
-    if cargo.is_file() {
-        return toml_file(&cargo)["package"]["version"]
-            .as_str()
-            .expect("version")
-            .to_owned();
-    }
-    let project = read(&package.join("pyproject.toml"));
-    if let Some(found) = Regex::new(r#"(?m)^version = "([^"]+)"$"#).unwrap().captures(&project) {
-        return found[1].to_owned();
-    }
-    let dynamic = Regex::new(r#"(?m)^version = \{ attr = "([\w.]+)\.(\w+)" \}$"#).unwrap();
-    let found = dynamic
-        .captures(&project)
-        .unwrap_or_else(|| panic!("packages/{directory} declares no version"));
-    let source = package.join(format!("{}.py", found[1].replace('.', "/")));
-    let assigned = Regex::new(&format!(r#"(?m)^{} = "([^"]+)"$"#, &found[2])).unwrap();
-    let text = read(&source);
-    let value = assigned
-        .captures(&text)
-        .unwrap_or_else(|| panic!("{} does not assign {}", source.display(), &found[2]));
-    value[1].to_owned()
+    let cargo = root().join("packages").join(directory).join("Cargo.toml");
+    toml_file(&cargo)["package"]["version"]
+        .as_str()
+        .expect("version")
+        .to_owned()
 }
 
 #[test]
@@ -255,7 +236,6 @@ fn releasing_recipes_derive_the_signer_digest_from_the_caller() {
 #[test]
 fn releasing_recipes_name_the_current_version() {
     let tag = Regex::new(r"(?m)^tag=([a-z-]+)/v(\S+)$").unwrap();
-    let version = Regex::new(r#"(?m)^version = "([^"]+)"$"#).unwrap();
     let mut checked = 0;
     for recipe in recipes() {
         let directory = recipe.parent().expect("parent");
@@ -264,15 +244,15 @@ fn releasing_recipes_name_the_current_version() {
             continue;
         }
         let text = read(&recipe);
-        let manifest = read(&directory.join("Cargo.toml"));
+        let manifest = toml_file(&directory.join("Cargo.toml"));
         let tag = tag
             .captures(&text)
             .unwrap_or_else(|| panic!("{}: no tag", recipe.display()));
-        let version = version
-            .captures(&manifest)
+        let version = manifest["package"]["version"]
+            .as_str()
             .unwrap_or_else(|| panic!("{component}: no version"));
         assert_eq!(&tag[1], component);
-        assert_eq!(&tag[2], &version[1], "{component}");
+        assert_eq!(&tag[2], version, "{component}");
         checked += 1;
     }
     assert_eq!(checked, 3);

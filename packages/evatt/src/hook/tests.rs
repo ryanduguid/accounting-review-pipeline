@@ -491,35 +491,14 @@ fn hook_file_io_round_trip_and_missing_session_map() {
 fn hook_session_map_persists_ordinals_across_invocations() {
     let tmp = ignored_repo();
     let session = tmp.path().join("session.json");
-    let mut out1 = Vec::new();
     assert_eq!(
-        run_hook_io(
-            "post-tool",
-            &session,
-            None,
-            None,
-            "ACN 004 085 616".as_bytes(),
-            &mut out1,
-            &mut Vec::new(),
-        ),
-        0
+        post_tool(&session, "ACN 004 085 616"),
+        tag_in(&session, "ACN HOOK_ACN_01")
     );
-    assert_eq!(String::from_utf8(out1).unwrap(), tag_in(&session, "ACN HOOK_ACN_01"));
-
-    let mut out2 = Vec::new();
     assert_eq!(
-        run_hook_io(
-            "post-tool",
-            &session,
-            None,
-            None,
-            "ACN 005 749 986".as_bytes(),
-            &mut out2,
-            &mut Vec::new(),
-        ),
-        0
+        post_tool(&session, "ACN 005 749 986"),
+        tag_in(&session, "ACN HOOK_ACN_02")
     );
-    assert_eq!(String::from_utf8(out2).unwrap(), tag_in(&session, "ACN HOOK_ACN_02"));
 }
 
 #[test]
@@ -653,16 +632,7 @@ fn unix_session_map_is_0600_and_refuses_group_or_world_readable_files() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = ignored_repo();
     let session = tmp.path().join("owner-only.json");
-    let code = run_hook_io(
-        "post-tool",
-        &session,
-        None,
-        None,
-        "TFN 123456782".as_bytes(),
-        &mut Vec::new(),
-        &mut Vec::new(),
-    );
-    assert_eq!(code, 0);
+    post_tool(&session, "TFN 123456782");
     let mode = fs::metadata(&session).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     fs::set_permissions(&session, fs::Permissions::from_mode(0o644)).unwrap();

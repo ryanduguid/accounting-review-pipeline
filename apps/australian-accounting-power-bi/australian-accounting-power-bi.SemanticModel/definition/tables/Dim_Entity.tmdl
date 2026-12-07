@@ -65,8 +65,4 @@ table Dim_Entity
 
 	partition Dim_Entity = m
 		mode: import
-		source =
-			let
-				Source = Source_Dim_Entity
-			in
-				Source
+		source = Source_Dim_Entity

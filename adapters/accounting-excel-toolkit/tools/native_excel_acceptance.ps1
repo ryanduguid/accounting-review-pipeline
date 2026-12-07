@@ -174,20 +174,18 @@ function ConvertFrom-NativeCheckValues {
         [array]$Values
     )
 
-    $rows = @()
     $rowLower = $Values.GetLowerBound(0)
     $rowUpper = $Values.GetUpperBound(0)
     $columnLower = $Values.GetLowerBound(1)
     for ($row = $rowLower; $row -le $rowUpper; $row++) {
         $passValue = $Values[$row, ($columnLower + 3)]
-        $rows += [pscustomobject]@{
+        [pscustomobject]@{
             Check = [string]$Values[$row, $columnLower]
             Expected = [string]$Values[$row, ($columnLower + 1)]
             Actual = [string]$Values[$row, ($columnLower + 2)]
             Pass = (($passValue -eq $true) -or ([string]$passValue -eq 'TRUE'))
         }
     }
-    return $rows
 }
 
 function Write-NativeCheckSummary {

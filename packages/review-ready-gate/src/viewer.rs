@@ -42,15 +42,6 @@ const FINDING_HEADER: &str = "| Status | Code | Slot | Repeat | Reason |";
 const FINDING_DIVIDER: &str = "| --- | --- | --- | --- | --- |";
 const FINDING_HEADER_EVIDENCE: &str = "| Status | Code | Slot | Repeat | Reason | Evidence |";
 const FINDING_DIVIDER_EVIDENCE: &str = "| --- | --- | --- | --- | --- | --- |";
-const FINDING_JSON_EVIDENCE: [&str; 7] = [
-    "code",
-    "status",
-    "slot",
-    "repeat",
-    "reason",
-    "reviewer_action",
-    "evidence",
-];
 
 fn parse_evidence_links(index: usize, value: &Json) -> Result<Vec<EvidenceLink>> {
     let items = value
@@ -98,9 +89,7 @@ fn finding_links(item: &Json, index: usize) -> Result<Vec<EvidenceLink>> {
         .map_or_else(|| Ok(Vec::new()), |ev| parse_evidence_links(index, ev))
 }
 
-fn string(value: &Json) -> Option<String> {
-    value.as_pystr()?.to_utf8()
-}
+use crate::loader::json_text as string;
 fn value_repr(value: &Json) -> String {
     match value {
         Json::Str(s) => pytext::repr_code_points(&s.0),
@@ -321,7 +310,9 @@ pub(crate) fn verify_schema(document: &Json) -> Result<()> {
         let Json::Object(pairs) = item else {
             return Err(format!("{JSON_NAME}: findings[{i}] must be an object"));
         };
-        if !item.has_exact_keys(&CSV_FIELDS) && !item.has_exact_keys(&FINDING_JSON_EVIDENCE) {
+        if !item.has_exact_keys(&CSV_FIELDS)
+            && !item.has_exact_keys(&[&CSV_FIELDS[..], &["evidence"]].concat())
+        {
             return Err(format!(
                 "{JSON_NAME}: findings[{i}] does not hold the fields the writer emits: holds {}, expected {}",
                 list_repr(pairs.iter().map(|(k, _)| k.clone()).collect()),
@@ -441,14 +432,12 @@ fn read_csv(payload: &[u8], has_evidence: bool) -> Result<Vec<Vec<String>>> {
     let text = std::str::from_utf8(payload).map_err(|_| format!("{CSV_NAME}: not valid UTF-8"))?;
     let mut reader = pycsv::Reader::new(text);
     let csv_error = || format!("{CSV_NAME}: not valid CSV: field larger than field limit (131072)");
-    let expected_header: Vec<String> = if has_evidence {
-        CSV_FIELDS_WITH_EVIDENCE
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect()
+    let fields = if has_evidence {
+        &CSV_FIELDS_WITH_EVIDENCE[..]
     } else {
-        CSV_FIELDS.iter().map(|s| (*s).to_string()).collect()
+        &CSV_FIELDS[..]
     };
+    let expected_header: Vec<String> = fields.iter().map(|s| (*s).to_string()).collect();
     if reader
         .next()
         .transpose()

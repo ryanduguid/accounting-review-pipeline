@@ -22,10 +22,6 @@ const ENTRY: &str = "certifi/cacert.pem";
 
 type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
-fn is_space(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
-}
-
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -37,14 +33,14 @@ fn recorded(notice: &str) -> Result<(String, String), String> {
     const DIGEST: &str = "Its SHA-256 is";
     for (at, _) in notice.match_indices(START) {
         let rest = &notice[at + START.len()..];
-        let version_end = rest.find(is_space).unwrap_or(rest.len());
+        let version_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         if version_end == 0 || version_end == rest.len() {
             continue;
         }
         let after = &rest[version_end..];
         for (from, _) in after.match_indices(DIGEST) {
             let tail = &after[from + DIGEST.len()..];
-            let digits = tail.trim_start_matches(is_space);
+            let digits = tail.trim_start_matches(char::is_whitespace);
             let hex_len = digits
                 .find(|c: char| !matches!(c, '0'..='9' | 'a'..='f'))
                 .unwrap_or(digits.len());

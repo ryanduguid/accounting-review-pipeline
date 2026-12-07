@@ -392,14 +392,11 @@ fn parse_ascii(text: &str) -> Option<Decimal> {
     if let Some(special) = special_value(negative, &body.to_ascii_lowercase()) {
         return special;
     }
-    let (mantissa, exponent) = match body.find(['e', 'E']) {
-        Some(at) => (&body[..at], Some(&body[at + 1..])),
+    let (mantissa, exponent) = match body.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e)),
         None => (body, None),
     };
-    let (int, frac) = match mantissa.find('.') {
-        Some(at) => (&mantissa[..at], &mantissa[at + 1..]),
-        None => (mantissa, ""),
-    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     if int.len() + frac.len() == 0 || !all_digits(int) || !all_digits(frac) {
         return None;
@@ -550,15 +547,14 @@ fn try_fix(value: Decimal, rounding: Rounding) -> Option<Outcome> {
     if value.exp >= exp_min {
         return Some(Outcome { value, inexact: false });
     }
-    let mut source = value.clone();
-    let mut keep = value.digits.len() as i128 + value.exp - exp_min;
-    if keep < 0 {
-        source = finite(value.negative, "1".into(), exp_min - 1);
-        keep = 0;
-    }
-    let keep = keep as usize;
-    let changed = round_change(&source.digits, keep, rounding);
-    let mut coeff = source.digits[..keep].to_string();
+    let keep = value.digits.len() as i128 + value.exp - exp_min;
+    let (digits, keep) = if keep < 0 {
+        ("1", 0usize)
+    } else {
+        (value.digits.as_str(), keep as usize)
+    };
+    let changed = round_change(digits, keep, rounding);
+    let mut coeff = digits[..keep].to_string();
     if coeff.is_empty() {
         coeff = "0".into();
     }

@@ -136,12 +136,7 @@ pub fn parse_money(value: Option<&str>, field: &str, row: usize, path: &Path) ->
     if !accounting_number(raw) {
         return Err(invalid());
     }
-    let parsed = if raw.contains(['$', ',']) {
-        Decimal::parse(&raw.replace(['$', ','], ""))
-    } else {
-        Decimal::parse(raw)
-    };
-    parsed.map_err(|_| invalid())
+    Decimal::parse(&raw.replace(['$', ','], "")).map_err(|_| invalid())
 }
 
 pub(crate) struct CsvRow {
@@ -175,6 +170,17 @@ impl CsvRow {
             &self.path,
             Some(self.number),
         )
+    }
+    pub fn check_currency(&self, currency: &str) -> Result<()> {
+        if self.text("Currency", false)? != currency {
+            return Err(format!(
+                "{}: row {} is not in the declared --currency {}.",
+                pypath::text(&self.path),
+                self.number,
+                pytext::repr(currency)
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -193,18 +193,23 @@ AccountID,StatementBalance,GLBalance,AsAtDate,Status
 /// 100 is declared twice and checked once.
 const DECLARED: &str = r#""bank_accounts": ["106", "105", "104", "101", "100", "100"],"#;
 
+fn replace_in_review(dir: &std::path::Path, from: &str, to: &str) {
+    let review = fs::read_to_string(dir.join("self_review.json"))
+        .unwrap()
+        .replace(from, to);
+    fs::write(dir.join("self_review.json"), review).unwrap();
+}
+
 fn bank_pack(tmp: &TempDir, example: &str, extra: &str) -> std::path::PathBuf {
     let dir = copy_pack(tmp, example, &format!("{example}-bank"));
     fs::write(dir.join("trial_balance.csv"), MULTI_BANK_TB).unwrap();
     fs::write(dir.join("bank_rec.csv"), MULTI_BANK_REC).unwrap();
     review_without_bank_accounts(&dir);
-    let review = fs::read_to_string(dir.join("self_review.json"))
-        .unwrap()
-        .replace(
-            "\"period_end\": \"2026-06-30\",",
-            &format!("\"period_end\": \"2026-06-30\",\n  {DECLARED}{extra}"),
-        );
-    fs::write(dir.join("self_review.json"), review).unwrap();
+    replace_in_review(
+        &dir,
+        "\"period_end\": \"2026-06-30\",",
+        &format!("\"period_end\": \"2026-06-30\",\n  {DECLARED}{extra}"),
+    );
     dir
 }
 
@@ -298,13 +303,11 @@ fn only_profiles_with_a_bank_rec_slot_accept_bank_accounts_and_bad_status_is_ref
 
 fn damaged_year_end_pack(tmp: &TempDir) -> std::path::PathBuf {
     let dir = copy_pack(tmp, "year-end-ready", "ev-ctrl");
-    let review = fs::read_to_string(dir.join("self_review.json"))
-        .unwrap()
-        .replace(
-            "\"period_end\": \"2026-06-30\",",
-            "\"period_end\": \"2026-06-30\",\n  \"schedules\": [\"fixed_assets\", \"loans\", \"loans\"],",
-        );
-    fs::write(dir.join("self_review.json"), review).unwrap();
+    replace_in_review(
+        &dir,
+        "\"period_end\": \"2026-06-30\",",
+        "\"period_end\": \"2026-06-30\",\n  \"schedules\": [\"fixed_assets\", \"loans\", \"loans\"],",
+    );
     fs::write(dir.join("loan_schedule.csv"), b"").unwrap();
     fs::write(dir.join("broken.pdf"), b"%PDF-1.4 truncated").unwrap();
     fs::write(
@@ -540,10 +543,7 @@ fn an_unlistable_pack_directory_stops_the_review() {
 }
 
 fn review_without_bank_accounts(dir: &std::path::Path) {
-    let review = fs::read_to_string(dir.join("self_review.json"))
-        .unwrap()
-        .replace("\"bank_accounts\": [\"100\"],", "");
-    fs::write(dir.join("self_review.json"), review).unwrap();
+    replace_in_review(dir, "\"bank_accounts\": [\"100\"],", "");
 }
 
 fn undeclared(pack: &ReadinessPack) -> bool {
@@ -584,13 +584,11 @@ fn a_year_end_pack_holding_a_bank_account_is_not_ready_without_its_reconciliatio
     );
 
     // An empty list declares nothing either.
-    let review = fs::read_to_string(dir.join("self_review.json"))
-        .unwrap()
-        .replace(
-            "\"period_end\": \"2026-06-30\",",
-            "\"period_end\": \"2026-06-30\", \"bank_accounts\": [],",
-        );
-    fs::write(dir.join("self_review.json"), review).unwrap();
+    replace_in_review(
+        &dir,
+        "\"period_end\": \"2026-06-30\",",
+        "\"period_end\": \"2026-06-30\", \"bank_accounts\": [],",
+    );
     let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "BLOCKED");
     assert!(undeclared(&pack));
@@ -613,14 +611,7 @@ fn month_end_and_bas_require_reconciled_declared_bank_accounts() {
     )));
     assert!(!undeclared(&pack));
 
-    let ready = engine::review_pack(
-        "bas",
-        &test_support::examples().join("bas-ready"),
-        None,
-        tolerance(),
-        &[],
-    )
-    .unwrap();
+    let ready = test_support::ready_pack();
     assert_eq!(ready.status, "READY");
 
     let bas = copy_pack(&tmp, "bas-ready", "bas-no-bank-rec");
@@ -682,13 +673,11 @@ fn month_end_and_bas_require_declared_bank_accounts() {
 fn bas_checks_declared_accounts_and_ias_does_not_require_bank_accounts() {
     let tmp = TempDir::new();
     let extra = copy_pack(&tmp, "bas-ready", "bas-second-bank");
-    let review = fs::read_to_string(extra.join("self_review.json"))
-        .unwrap()
-        .replace(
-            "\"bank_accounts\": [\"100\"]",
-            "\"bank_accounts\": [\"100\", \"101\"]",
-        );
-    fs::write(extra.join("self_review.json"), review).unwrap();
+    replace_in_review(
+        &extra,
+        "\"bank_accounts\": [\"100\"]",
+        "\"bank_accounts\": [\"100\", \"101\"]",
+    );
     let pack = engine::review_pack("bas", &extra, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "NOT_READY");
     assert!(unverified(&pack).iter().any(|f| {
@@ -696,14 +685,7 @@ fn bas_checks_declared_accounts_and_ias_does_not_require_bank_accounts() {
             .starts_with("Bank account 101 is unverified at period end:")
     }));
 
-    let ias = engine::review_pack(
-        "ias",
-        &test_support::examples().join("ias-ready"),
-        None,
-        tolerance(),
-        &[],
-    )
-    .unwrap();
+    let ias = test_support::review("ias", &test_support::examples().join("ias-ready")).unwrap();
     assert_eq!(ias.status, "READY", "{:?}", ias.findings);
 }
 
@@ -722,13 +704,11 @@ fn an_undeclared_unreconciled_bank_account_blocks_year_end() {
     assert_eq!(pack.status, "BLOCKED", "{:?}", pack.findings);
     assert!(undeclared(&pack));
 
-    let review = fs::read_to_string(dir.join("self_review.json"))
-        .unwrap()
-        .replace(
-            "\"period_end\": \"2026-06-30\",",
-            "\"period_end\": \"2026-06-30\", \"bank_accounts\": [\"100\", \"101\"],",
-        );
-    fs::write(dir.join("self_review.json"), review).unwrap();
+    replace_in_review(
+        &dir,
+        "\"period_end\": \"2026-06-30\",",
+        "\"period_end\": \"2026-06-30\", \"bank_accounts\": [\"100\", \"101\"],",
+    );
     let pack = engine::review_pack("year_end", &dir, None, tolerance(), &[]).unwrap();
     assert_eq!(pack.status, "BLOCKED", "{:?}", pack.findings);
     let found = unverified(&pack);

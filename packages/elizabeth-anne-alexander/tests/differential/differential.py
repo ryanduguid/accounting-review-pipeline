@@ -369,9 +369,6 @@ def mutate_request(rng, case):
     case.set_json(REQUEST, request)
 
 
-EVALUATE_ARGS = [
-    [CONTEXT, REQUEST, POLICY, "build/demo"],
-]
 PATH_VARIANTS = ["build/demo", "build", "build/a/b/c", "build/../build/x", "out", "/tmp", "build/demo/model-result.json",
                  "build/./x", "", "build/été", "build/x\x7fy"]
 INPUT_VARIANTS = [CONTEXT, "./" + CONTEXT, "samples//contexts/sample-monthly-variance.context.json", "samples/contexts",

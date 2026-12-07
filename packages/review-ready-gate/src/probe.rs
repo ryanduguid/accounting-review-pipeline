@@ -37,9 +37,6 @@ fn path(value: &Json) -> Result<PathBuf> {
     let raw = value.as_pystr().ok_or("probe requires a string")?.os_text();
     Ok(PathBuf::from(pypath::encode_os(&pypath::display(&raw))))
 }
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 fn unhex(value: &str) -> Result<Vec<u8>> {
     if !value.len().is_multiple_of(2) || !value.is_ascii() {
         return Err("invalid probe hex".into());
@@ -198,8 +195,9 @@ fn operation(request: &Json) -> Result<Json> {
                         crate::report::PACK_NAMES
                             .iter()
                             .map(|name| {
-                                fs::read(output.join(name))
-                                    .map_or(Json::Null, |bytes| Json::str(&hex(&bytes)))
+                                fs::read(output.join(name)).map_or(Json::Null, |bytes| {
+                                    Json::str(&crate::sha256_hex(&bytes))
+                                })
                             })
                             .collect(),
                     ),
@@ -304,7 +302,7 @@ fn operation(request: &Json) -> Result<Json> {
                     Json::Array(
                         rendered
                             .iter()
-                            .map(|bytes| Json::str(&hex(bytes)))
+                            .map(|bytes| Json::str(&crate::sha256_hex(bytes)))
                             .collect(),
                     ),
                 ),

@@ -292,8 +292,4 @@ table Fact_GeneralLedger
 
 	partition Fact_GeneralLedger = m
 		mode: import
-		source =
-			let
-				Source = Source_Fact_GeneralLedger
-			in
-				Source
+		source = Source_Fact_GeneralLedger

@@ -98,16 +98,7 @@ ran, including a balanced pack that is `NOT_READY` without its bank reconciliati
 fabricated data, with nothing at stake. Learn the flags here before pointing
 it at a real pack.
 
-```bash
-cargo install --path . --locked
-
-review-ready gate \
-  --profile bas \
-  --pack examples/bas-ready \
-  --output ../../../review-ready-demo/bas-ready
-```
-
-The ready demo exits `0` and writes 3 files:
+Run the install and ready-demo command at the top of this README; it exits `0` and writes 3 files:
 
 - `readiness-summary.md`: cover sheet a manager reads top to bottom
 - `findings.csv`: one row per finding, for Excel or Power BI
@@ -186,12 +177,11 @@ and, where `AsAtDate` is given, is dated `period_end`.
 Otherwise it is `BANK_REC_UNVERIFIED`: `BLOCKED` in `year_end`, `NOT_READY` in the
 other profiles. A listed account with no `bank_rec.csv` at all has no row, so a
 `bas`, `month_end` or `year_end` pack that declares a bank account and supplies
-no reconciliation is `BANK_REC_UNVERIFIED` (`BLOCKED` in `year_end`, `NOT_READY`
-in `bas` and `month_end`). Every `bas`, `month_end` and `year_end` self-review
-must list at least one bank account under `bank_accounts`: without `bank_accounts`,
-or with an empty list, it fails `BANK_REC_UNVERIFIED` (`BLOCKED` in `year_end`,
-`NOT_READY` in `bas` and `month_end`). An entity without a bank account is outside
-those profiles, and they have no applicability waiver. A `month_end` pack also
+no reconciliation is `BANK_REC_UNVERIFIED`. Every `bas`, `month_end` and `year_end`
+self-review must list at least one bank account under `bank_accounts`: without
+`bank_accounts`, or with an empty list, it fails `BANK_REC_UNVERIFIED`. An entity
+without a bank account is outside those profiles, and they have no applicability
+waiver. A `month_end` pack also
 requires `bank_rec.csv` (`MISSING_ARTEFACT`); `bas` and `year_end` list
 `bank_rec` under 'Controls not run' when the file is absent. The finding asks the
 client for the period-end statement only when the self-review's
@@ -210,11 +200,8 @@ ran can trip. Every optional slot with no usable input is therefore listed under
 'Controls not run' in the pack JSON and the summary, and counted in the summary's
 scope block. An otherwise compliant pack can still reach `READY` without
 `prior_findings.csv`, with the repeat-finding control not run, which is a
-different claim from `READY` with every control run. The `bas`, `month_end` and
-`year_end` profiles are for entities with bank accounts and require them to be
-declared under `bank_accounts` and reconciled. Entities without a bank account
-are outside these profiles and cannot reach `READY`; they have no applicability
-waiver. An optional file that exists but holds no bytes is a finding
+different claim from `READY` with every control run. An optional file that exists
+but holds no bytes is a finding
 as well, because an empty file is not evidence; its digest is still recorded, so a
 reviewer can see which bytes the finding is about.
 

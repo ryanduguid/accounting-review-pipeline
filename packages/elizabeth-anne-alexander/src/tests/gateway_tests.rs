@@ -975,20 +975,8 @@ fn test_malformed_human_decision_entries_are_blocked() {
 
 #[test]
 fn test_a_truncated_flag_that_contradicts_the_item_counts_is_refused() {
-    let dir = TempDir::new();
-    let env = env(dir.path());
-    let paths = write_run(&env, &evaluate(&env));
-    let mut tampered = read_json(&paths.evidence);
-    set(&mut tampered, &["truncated"], Json::Bool(true));
-    write_json(&paths.evidence, &tampered);
-    let mut resealed = read_json(&paths.receipt);
-    set(
-        &mut resealed,
-        &["evidence_sha256"],
-        Json::str(&format!("sha256:{}", sha256_hex(canonical(&tampered).as_bytes()))),
-    );
-    write_json(&paths.receipt, &resealed);
-    assert_refused(validate(&env, &paths), "truncated must exactly describe");
+    let edit = |e: &mut Json| set(e, &["truncated"], Json::Bool(true));
+    refused_after(Some(&edit), None, None, "truncated must exactly describe");
 }
 
 #[test]

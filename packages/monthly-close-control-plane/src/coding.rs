@@ -40,10 +40,7 @@ struct Line {
     amount: Decimal,
 }
 
-/// Contact names compare once case and whitespace are ignored.
-fn contact_key(name: &str) -> String {
-    pytext::casefold(name).split_whitespace().collect()
-}
+use crate::duplicates::supplier_key as contact_key;
 
 fn load(source: &SourceSnapshot, currency: &str, end: Date) -> Result<(String, Vec<Line>)> {
     let path = crate::pypath::text(&source.path);
@@ -58,12 +55,7 @@ fn load(source: &SourceSnapshot, currency: &str, end: Date) -> Result<(String, V
             return Err("Lines must belong to one tenant; review each tenant separately.".into());
         }
         let refuse = |what: String| Err(format!("{path}: row {} {what}", row.number));
-        if text("Currency")? != currency {
-            return refuse(format!(
-                "is not in the declared --currency {}.",
-                pytext::repr(currency)
-            ));
-        }
+        row.check_currency(currency)?;
         let id = text("LineID")?;
         if !seen.insert(id.clone()) {
             return refuse(format!("repeats LineID {}.", pytext::repr(&id)));

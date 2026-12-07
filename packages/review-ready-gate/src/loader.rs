@@ -109,15 +109,7 @@ impl SourceSnapshot {
 }
 
 pub fn parse_iso_date(value: &str, field: &str, path: &Path, row: Option<usize>) -> Result<Date> {
-    let bytes = value.as_bytes();
-    let calendar = bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
-    if calendar && let Some(date) = isodate::date_fromisoformat(value) {
+    if let Some(date) = isodate::date_fromisoformat(value) {
         return Ok(date);
     }
     let where_ = row.map_or(String::new(), |n| format!("row {n} "));

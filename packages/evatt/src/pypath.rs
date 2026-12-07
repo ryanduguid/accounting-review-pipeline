@@ -432,44 +432,27 @@ fn identity(_path: &Path, meta: &std::fs::Metadata) -> io::Result<(u64, u64)> {
 
 #[cfg(windows)]
 fn identity(path: &Path, _meta: &std::fs::Metadata) -> io::Result<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
     // os.stat on Windows fills st_dev and st_ino from the volume serial number
     // and file index of an opened handle, following links.
-    #[repr(C)]
-    struct ByHandleFileInformation {
-        attributes: u32,
-        creation: [u32; 2],
-        access: [u32; 2],
-        write: [u32; 2],
-        volume_serial: u32,
-        size_high: u32,
-        size_low: u32,
-        links: u32,
-        index_high: u32,
-        index_low: u32,
-    }
-    unsafe extern "system" {
-        fn GetFileInformationByHandle(handle: *mut std::ffi::c_void, info: *mut ByHandleFileInformation) -> i32;
-    }
-    use std::os::windows::fs::OpenOptionsExt;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let file = std::fs::OpenOptions::new()
         .access_mode(0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
-    let mut info = std::mem::MaybeUninit::<ByHandleFileInformation>::zeroed();
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is open for the duration of the call and info is a
     // correctly sized, writable BY_HANDLE_FILE_INFORMATION.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } != 0;
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) } != 0;
     // A failed call leaves its reason for GetLastError.
     ok.then_some(()).ok_or_else(io::Error::last_os_error)?;
-    // SAFETY: the call succeeded and filled the structure.
-    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let info = unsafe { info.assume_init() };
     Ok((
-        info.volume_serial as u64,
-        ((info.index_high as u64) << 32) | info.index_low as u64,
+        info.dwVolumeSerialNumber as u64,
+        ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
     ))
 }
 

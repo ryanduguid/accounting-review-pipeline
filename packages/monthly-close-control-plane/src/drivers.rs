@@ -398,8 +398,7 @@ pub fn rendered(result: &Json) -> Result<Vec<(String, Vec<u8>)>> {
             }
         }
     }
-    let mut csv = b"\xef\xbb\xbf".to_vec();
-    csv.extend(reconciliation_report::csv(&DRIVER_COLUMNS, &rows).as_bytes());
+    let csv = crate::report::utf8_bom(&reconciliation_report::csv(&DRIVER_COLUMNS, &rows));
     Ok(vec![
         (
             "variance-drivers.json".into(),

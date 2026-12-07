@@ -132,13 +132,11 @@ fn a_move_selects_both_components_and_a_failed_diff_is_an_error() {
 
 #[test]
 fn a_missing_git_is_an_error() {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-    command
-        .args(["select-paths"])
-        .env("PATH", "")
-        .env("CI_BASE", "HEAD")
-        .env("CI_PATHS", "a/**");
-    let output = command.output().expect("xtask");
+    let output = xtask(
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &["select-paths"],
+        &[("PATH", ""), ("CI_BASE", "HEAD"), ("CI_PATHS", "a/**")],
+    );
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("xtask: git: "));
 }

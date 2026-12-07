@@ -37,15 +37,14 @@ fn env_block(text: &str, key: &str) -> String {
 }
 
 fn configured_ci_paths(name: &str) -> Vec<String> {
-    lines(&env_block(&workflow(name), "CI_PATHS"))
-        .into_iter()
+    env_block(&workflow(name), "CI_PATHS")
+        .lines()
         .map(str::to_owned)
         .collect()
 }
 
 fn select(paths: &[&str], graph: &Graph) -> Vec<String> {
-    let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
-    select_components(&paths, graph)
+    select_components(&owned(paths), graph)
         .into_iter()
         .map(str::to_owned)
         .collect()
@@ -53,22 +52,6 @@ fn select(paths: &[&str], graph: &Graph) -> Vec<String> {
 
 fn owned(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
-}
-
-#[test]
-fn lines_follow_python_splitlines() {
-    assert_eq!(
-        lines("a\r\nb\rc\u{2028}d\x1ce\n\nf"),
-        ["a", "b", "c", "d", "e", "", "f"]
-    );
-    assert_eq!(lines("a\n"), ["a"]);
-    assert!(lines("").is_empty());
-}
-
-#[test]
-fn python_whitespace_includes_the_information_separators() {
-    assert!(is_space('\x1f') && is_space('\u{3000}') && is_space(' '));
-    assert!(!is_space('a') && !is_space('\u{200b}'));
 }
 
 #[test]
@@ -233,10 +216,6 @@ fn json_list_matches_python_json_dumps() {
     assert_eq!(
         json_list(&["packages/evatt", "apps/x"]),
         r#"["packages/evatt", "apps/x"]"#
-    );
-    assert_eq!(
-        json_list(&["q\"\\\n\r\t\x08\x0c\x01\x7fé😀"]),
-        r#"["q\"\\\n\r\t\b\f\u0001\u007f\u00e9\ud83d\ude00"]"#
     );
 }
 

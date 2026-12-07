@@ -3,8 +3,6 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 use crate::{
-    decimal::Decimal,
-    engine::review_pack,
     models::ReadinessPack,
     test_support::{self, TempDir},
 };
@@ -23,9 +21,7 @@ fn pack(tmp: &TempDir, files: &[(&str, &str)]) -> PathBuf {
     }
     dir
 }
-fn run(profile: &str, dir: &std::path::Path) -> crate::Result<ReadinessPack> {
-    review_pack(profile, dir, None, Decimal::parse("0.01").unwrap(), &[])
-}
+use crate::test_support::review as run;
 fn review(profile: &str, files: &[(&str, &str)]) -> ReadinessPack {
     let tmp = TempDir::new();
     run(profile, &pack(&tmp, files)).unwrap()

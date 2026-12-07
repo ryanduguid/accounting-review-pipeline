@@ -30,9 +30,7 @@ def script(job, name):
 
 class CoverageWorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "repo"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "repo"
         self.component = self.root / "packages/example"
         self.component.mkdir(parents=True)
 

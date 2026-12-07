@@ -1544,11 +1544,15 @@ fn viewing_refuses_edited_acknowledgement_types_effect_and_dates() {
         let changed = original.replacen(before, after, 1);
         assert_ne!(changed, original, "{before}");
         fs::write(output.join("readiness-pack.json"), changed).unwrap();
-        let view = view_read_only(&output);
-        assert_eq!(view.status.code(), Some(1), "{view:?}");
-        assert!(view.stdout.is_empty());
-        assert_view_says(&view, diagnostic);
+        assert_view_refused(&output, diagnostic);
     }
+}
+
+fn assert_view_refused(output: &std::path::Path, diagnostic: &str) {
+    let view = view_read_only(output);
+    assert_eq!(view.status.code(), Some(1), "{view:?}");
+    assert!(view.stdout.is_empty());
+    assert_view_says(&view, diagnostic);
 }
 
 #[test]
@@ -1624,10 +1628,7 @@ fn viewing_refuses_duplicate_missing_or_disagreeing_source_witnesses() {
         assert!(view_read_only(&output).status.success());
         assert_ne!(changed, original);
         fs::write(&path, changed).unwrap();
-        let view = view_read_only(&output);
-        assert_eq!(view.status.code(), Some(1), "{view:?}");
-        assert!(view.stdout.is_empty());
-        assert_view_says(&view, diagnostic);
+        assert_view_refused(&output, diagnostic);
     }
 }
 
@@ -1677,10 +1678,7 @@ fn viewing_refuses_disagreeing_finding_rows_and_delimiters() {
         assert!(view_read_only(&output).status.success());
         assert_ne!(changed, original);
         fs::write(&path, changed).unwrap();
-        let view = view_read_only(&output);
-        assert_eq!(view.status.code(), Some(1), "{view:?}");
-        assert!(view.stdout.is_empty());
-        assert_view_says(&view, diagnostic);
+        assert_view_refused(&output, diagnostic);
     }
 }
 
@@ -1779,10 +1777,7 @@ fn viewing_requires_exactly_one_findings_scope_line() {
         assert!(view_read_only(&output).status.success());
         assert_ne!(changed, original);
         fs::write(&path, changed).unwrap();
-        let view = view_read_only(&output);
-        assert_eq!(view.status.code(), Some(1), "{view:?}");
-        assert!(view.stdout.is_empty());
-        assert_view_says(&view, "expected exactly one 'Findings' scope line");
+        assert_view_refused(&output, "expected exactly one 'Findings' scope line");
     }
 }
 
@@ -2358,10 +2353,7 @@ fn assert_edited_pack_refused(output: &std::path::Path, document: &Json, diagnos
         review_ready_gate::probe::encode(document),
     )
     .unwrap();
-    let shown = view_read_only(output);
-    assert_eq!(shown.status.code(), Some(1), "{shown:?}");
-    assert!(shown.stdout.is_empty());
-    assert_view_says(&shown, diagnostic);
+    assert_view_refused(output, diagnostic);
 }
 
 #[test]

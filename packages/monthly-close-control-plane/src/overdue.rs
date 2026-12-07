@@ -67,12 +67,7 @@ fn load(source: &SourceSnapshot, currency: &str, as_at: Date) -> Result<(String,
             );
         }
         let refuse = |what: String| Err(format!("{path}: row {} {what}", row.number));
-        if row.text("Currency", false)? != currency {
-            return refuse(format!(
-                "is not in the declared --currency {}.",
-                pytext::repr(currency)
-            ));
-        }
+        row.check_currency(currency)?;
         let id = row.text("InvoiceID", false)?;
         if !seen.insert(id.clone()) {
             return refuse(format!("repeats InvoiceID {}.", pytext::repr(&id)));

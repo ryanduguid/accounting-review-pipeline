@@ -29,8 +29,8 @@ const FIELDS: &[&str] = &[
 ];
 const MOVEMENT_FIELDS: &[&str] = &[
     "movement_id",
-    "date",
     "account_id",
+    "date",
     "debit",
     "credit",
     "description",
@@ -565,21 +565,7 @@ pub fn summary_lines(result: &Json) -> Vec<String> {
         "| --- | --- | --- | ---: | ---: | --- | --- |".into(),
     ]);
     for row in result.at("movements").as_array().unwrap() {
-        lines.push(format!(
-            "| {} |",
-            cells(
-                row,
-                &[
-                    "movement_id",
-                    "account_id",
-                    "date",
-                    "debit",
-                    "credit",
-                    "description",
-                    "evidence_reference"
-                ]
-            )
-        ));
+        lines.push(format!("| {} |", cells(row, MOVEMENT_FIELDS)));
     }
     lines.extend(
         result

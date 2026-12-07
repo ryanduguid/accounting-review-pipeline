@@ -115,16 +115,9 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
 
-  # The root uv workspace lock. `uv run --locked` inside every component
-  # directory validates this lock, not the component's, so it must move too.
-  # The workspace declares no package of its own: its only direct requirements
-  # are the shared `dev` group in the root pyproject.toml.
-  #
-  # Dependabot's uv support reads the member pyproject.toml files as well as
-  # the root one, so this entry sees every component's direct requirements.
-  # The 5 exact pins are ignored below. A root run also updates the member
-  # pyproject.toml floors and member uv.lock files it touches, as #196 did for
-  # build. One group keeps the root refresh to a single pull request a week.
+  # The root uv workspace lock; `uv run --locked` validates this lock, so it must
+  # move too. The 5 exact pins are ignored below, and one group keeps updates to
+  # a single pull request a week.
   - package-ecosystem: "uv"
     directory: "/"
     schedule:

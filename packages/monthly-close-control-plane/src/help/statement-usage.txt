@@ -1,3 +1,0 @@
-usage: close-control statement [-h] --statement STATEMENT --currency CURRENCY
-                               [--opening OPENING] [--closing CLOSING]
-                               [--output OUTPUT]

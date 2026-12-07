@@ -119,8 +119,4 @@ table Dim_Date
 
 	partition Dim_Date = m
 		mode: import
-		source =
-			let
-				Source = Dim_Date_AU(ModelStartDate, ModelEndDate)
-			in
-				Source
+		source = Dim_Date_AU(ModelStartDate, ModelEndDate)

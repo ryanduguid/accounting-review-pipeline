@@ -695,9 +695,6 @@ confine a process that can change its directories concurrently. Failed writes
 can leave an incomplete record, which checking rejects. On Windows, directory
 permissions control access; POSIX creation uses owner-only file permissions.
 
-The CLI operates on one immutable snapshot of the supplied payload bytes.
-The Python library API is removed in 1.0.0; use the 2 commands above.
-
 **Matching evidence is not permission.** The record is unsigned and can be edited
 consistently. An outer sender must independently authenticate the external human
 decision for the exact payload and actual destination, then send only the checked

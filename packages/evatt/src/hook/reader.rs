@@ -57,19 +57,6 @@ enum Atom {
     Skip,
 }
 
-/// How a gap joins the groups either side of it, when it does.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Join {
-    Space,
-    Tab,
-    Hyphen,
-    Comma,
-    Dot,
-    Slash,
-    Colon,
-    Wrap,
-}
-
 /// What lies between 2 digit groups, counted by class, with the first and last
 /// class other than a space, and the class of its last character.
 #[derive(Clone, Copy, Default)]
@@ -96,29 +83,27 @@ impl Gap {
 
     /// One separator joins; so does one line break with spaces, tabs and at most
     /// one hyphen around it. Markup joins only with one space beside it.
-    fn join(&self) -> Option<Join> {
+    fn join(&self) -> Option<Class> {
         let tags = self.count(Class::Tag);
         let total = self.counts.iter().sum::<u32>() - tags;
         if tags > 0 {
-            return (total == 1 && self.count(Class::Space) == 1).then_some(Join::Space);
+            return (total == 1 && self.count(Class::Space) == 1).then_some(Class::Space);
         }
         let blank = self.count(Class::Space) + self.count(Class::Tab) + self.count(Class::Hyphen);
         if self.count(Class::Break) == 1 && self.count(Class::Hyphen) <= 1 && total == blank + 1 {
-            return Some(Join::Wrap);
+            return Some(Class::Break);
         }
-        let single = [
-            (Class::Space, Join::Space),
-            (Class::Tab, Join::Tab),
-            (Class::Hyphen, Join::Hyphen),
-            (Class::Comma, Join::Comma),
-            (Class::Dot, Join::Dot),
-            (Class::Slash, Join::Slash),
-            (Class::Colon, Join::Colon),
-        ];
-        single
-            .into_iter()
-            .find(|&(class, _)| total == 1 && self.count(class) == 1)
-            .map(|(_, join)| join)
+        [
+            Class::Space,
+            Class::Tab,
+            Class::Hyphen,
+            Class::Comma,
+            Class::Dot,
+            Class::Slash,
+            Class::Colon,
+        ]
+        .into_iter()
+        .find(|&class| total == 1 && self.count(class) == 1)
     }
 
     /// Whether this side of a run is a quoted, markup or table cell's edge.
@@ -231,11 +216,7 @@ struct Group {
 fn atom_at(rest: &str, in_tag: &mut bool, decimal: bool) -> (Atom, usize) {
     let tag_name = |b: &u8| b.is_ascii_alphabetic() || *b == b'/';
     match rest.as_bytes()[0] {
-        b'<' if rest
-            .as_bytes()
-            .get(1)
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/') =>
-        {
+        b'<' if rest.as_bytes().get(1).is_some_and(tag_name) => {
             *in_tag = true;
             (
                 Atom::Class(Class::Tag),
@@ -323,7 +304,7 @@ impl Reading {
     }
 
     /// How group `i` joins group `i + 1`, if it does.
-    fn join(&self, i: usize) -> Option<Join> {
+    fn join(&self, i: usize) -> Option<Class> {
         self.gaps
             .get(i + 1)
             .filter(|_| i + 1 < self.groups.len())
@@ -332,7 +313,7 @@ impl Reading {
 
     /// Whether group `i` is the digits after a decimal point.
     fn fraction(&self, i: usize) -> bool {
-        i > 0 && self.join(i - 1) == Some(Join::Dot)
+        i > 0 && self.join(i - 1) == Some(Class::Dot)
     }
 
     fn digits(&self, first: usize, last: usize) -> String {
@@ -341,7 +322,7 @@ impl Reading {
 
     /// For each group, the first and last group of the run it sits in, where
     /// `joins` says which joins link a run.
-    fn runs(&self, joins: &[Join]) -> Vec<(usize, usize)> {
+    fn runs(&self, joins: &[Class]) -> Vec<(usize, usize)> {
         let count = self.groups.len();
         let mut bounds = vec![(0, 0); count];
         let mut first = 0;
@@ -357,13 +338,13 @@ impl Reading {
     /// The windows starting at group `i` that are written in a form the table in
     /// README.md lists and pass that kind's check.
     fn written_forms(&self, i: usize, found: &mut Vec<(usize, usize, &'static str)>) -> Result<()> {
-        let spaced = &[Join::Space, Join::Tab, Join::Hyphen, Join::Wrap][..];
+        let spaced = &[Class::Space, Class::Tab, Class::Hyphen, Class::Break][..];
         // The usual groupings; the same joined by points, as a whole dotted
         // number; and each kind's comma form.
         for (forms, joins) in [
             (GROUPINGS, spaced),
-            (GROUPINGS, &[Join::Dot]),
-            (COMMA_FORMS, &[Join::Comma]),
+            (GROUPINGS, &[Class::Dot]),
+            (COMMA_FORMS, &[Class::Comma]),
         ] {
             for (kind, sizes) in forms {
                 let last = i + sizes.len() - 1;
@@ -373,7 +354,7 @@ impl Reading {
                         .enumerate()
                         .all(|(k, &size)| self.groups[i + k].digits.len() == size)
                     && (i..last).all(|k| self.join(k).is_some_and(|j| joins.contains(&j)))
-                    && (joins != [Join::Dot] || self.join(last) != Some(Join::Dot));
+                    && (joins != [Class::Dot] || self.join(last) != Some(Class::Dot));
                 if fits && patterns::valid(kind, &self.digits(i, last))? {
                     found.push((i, last, kind));
                 }
@@ -384,7 +365,7 @@ impl Reading {
 
     /// Every window the rule masks, as group index ranges with their kind.
     fn windows(&self, label_text: &str) -> Result<Vec<(usize, usize, &'static str)>> {
-        let spaced_runs = self.runs(&[Join::Space, Join::Hyphen]);
+        let spaced_runs = self.runs(&[Class::Space, Class::Hyphen]);
         let mut found = Vec::new();
         for (i, group) in self.groups.iter().enumerate() {
             // Digits after a decimal point start no identifier.
@@ -437,7 +418,7 @@ impl Reading {
                         .iter()
                         .enumerate()
                         .all(|(k, &size)| self.groups[first + k].digits.len() == size)
-                    && [Join::Space, Join::Hyphen]
+                    && [Class::Space, Class::Hyphen]
                         .iter()
                         .any(|&join| (first..last).all(|k| self.join(k) == Some(join)));
                 fits.then_some((first, last))
@@ -449,10 +430,10 @@ impl Reading {
     /// amount, phone number or decimals: one taken in makes the span NUMBER. A comma
     /// run is an amount only where a field starts, joined to no digits before it.
     fn widen(&self, found: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
-        let hyphens = self.runs(&[Join::Hyphen]);
-        let slashes = self.runs(&[Join::Slash]);
-        let colons = self.runs(&[Join::Colon]);
-        let amounts = self.runs(&[Join::Comma]);
+        let hyphens = self.runs(&[Class::Hyphen]);
+        let slashes = self.runs(&[Class::Slash]);
+        let colons = self.runs(&[Class::Colon]);
+        let amounts = self.runs(&[Class::Comma]);
         let sizes = |(first, last): (usize, usize)| -> Vec<usize> {
             self.groups[first..=last].iter().map(|g| g.digits.len()).collect()
         };
@@ -479,7 +460,7 @@ impl Reading {
                 let first = whole(a).map_or(a, |(first, _)| first);
                 let mut last = whole(b).map_or(b, |(_, last)| last);
                 let kind = if (first, last) == (a, b) { kind } else { "number" };
-                if self.join(last) == Some(Join::Dot) {
+                if self.join(last) == Some(Class::Dot) {
                     last += 1;
                 }
                 (self.groups[first].start, self.groups[last].end, kind)

@@ -77,15 +77,14 @@ fn a_missing_statement_or_bad_currency_exits_1() {
     }
 }
 
+#[path = "support/temp.rs"]
+mod temp;
+use temp::TempDir;
+
 /// A fresh directory under the system temporary directory holding a
 /// fabricated one-page statement that ties.
-fn tied_statement(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "closecontrol-statement-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn tied_statement() -> TempDir {
+    let dir = TempDir::new();
     std::fs::write(
         dir.join("statement.csv"),
         "Account,Page,Kind,Date,Description,Amount,Balance,Currency\n\
@@ -100,7 +99,7 @@ fn tied_statement(name: &str) -> PathBuf {
 
 #[test]
 fn a_tied_statement_is_written_for_xero_and_exits_0() {
-    let dir = tied_statement("tied");
+    let dir = tied_statement();
     let input = dir.join("statement.csv");
     let output = dir.join("out");
     let args = [
@@ -132,12 +131,11 @@ fn a_tied_statement_is_written_for_xero_and_exits_0() {
             .unwrap()
             .contains("Output already exists")
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_statement_that_does_not_tie_writes_nothing_and_exits_2() {
-    let dir = tied_statement("untied");
+    let dir = tied_statement();
     let input = dir.join("statement.csv");
     let output = dir.join("out");
     let cases = [
@@ -165,11 +163,10 @@ fn a_statement_that_does_not_tie_writes_nothing_and_exits_2() {
         );
         assert!(!output.exists());
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Runs the tied statement in `dir` with `--closing` and `--output`.
-fn run_into(dir: &std::path::Path, closing: &str, output: &std::path::Path) -> Output {
+fn run_into(dir: &TempDir, closing: &str, output: &std::path::Path) -> Output {
     statement(&[
         "--statement",
         dir.join("statement.csv").to_str().unwrap(),
@@ -193,7 +190,7 @@ fn assert_refused(run: &Output, message: &str) {
 
 #[test]
 fn an_untied_run_into_an_earlier_runs_directory_is_refused_before_review() {
-    let dir = tied_statement("reused");
+    let dir = tied_statement();
     let output = dir.join("out");
     assert_eq!(run_into(&dir, "450.00", &output).status.code(), Some(0));
     let written = std::fs::read(output.join("xero-statement.csv")).unwrap();
@@ -209,12 +206,11 @@ fn an_untied_run_into_an_earlier_runs_directory_is_refused_before_review() {
         std::fs::read(output.join("xero-statement.csv")).unwrap(),
         written
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn an_output_inside_a_checkout_or_on_a_file_is_refused_whatever_the_result() {
-    let dir = tied_statement("refused-output");
+    let dir = tied_statement();
     std::fs::create_dir_all(dir.join("checkout/.git")).unwrap();
     std::fs::write(dir.join("file.txt"), "unrelated\n").unwrap();
     for closing in ["450.01", "450.00"] {
@@ -232,12 +228,11 @@ fn an_output_inside_a_checkout_or_on_a_file_is_refused_whatever_the_result() {
             "unrelated\n"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_missing_output_parent_is_created_and_a_statement_with_no_lines_passes_unwritten() {
-    let dir = tied_statement("parents");
+    let dir = tied_statement();
     let nested = dir.join("missing/deeper/out");
     let run = run_into(&dir, "450.00", &nested);
     assert_eq!(run.status.code(), Some(0), "{run:?}");
@@ -266,14 +261,13 @@ fn a_missing_output_parent_is_created_and_a_statement_with_no_lines_passes_unwri
         "The statement has no lines, so Xero has nothing to import and no file was written."
     );
     assert!(!empty.exists());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn an_unwritable_or_dangling_output_is_refused() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tied_statement("unwritable");
+    let dir = tied_statement();
     let sealed = dir.join("sealed");
     std::fs::create_dir(&sealed).unwrap();
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o500)).unwrap();
@@ -291,7 +285,6 @@ fn an_unwritable_or_dangling_output_is_refused() {
         assert_refused(&run_into(&dir, closing, &link), "Output already exists");
         assert!(!dir.join("target").exists());
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

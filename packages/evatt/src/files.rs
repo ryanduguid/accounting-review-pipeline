@@ -13,9 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn text(path: &Path) -> String {
-    pypath::text(path)
-}
+pub use crate::pypath::text;
 
 pub fn resolve(path: &Path) -> Result<PathBuf> {
     pypath::resolve(path, false).map_err(|_| "cannot resolve path".into())
