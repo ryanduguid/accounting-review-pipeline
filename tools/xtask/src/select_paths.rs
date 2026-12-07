@@ -134,8 +134,29 @@ fn changed_paths(base: &str, head: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Python's `json.dumps` of a list of strings (`ensure_ascii`, `", "` separator).
 fn json_list(items: &[&str]) -> String {
-    let quoted: Vec<String> = items.iter().map(|item| format!("{item:?}")).collect();
+    let quoted: Vec<String> = items
+        .iter()
+        .map(|item| {
+            let mut out = String::from('"');
+            for unit in item.encode_utf16() {
+                match unit {
+                    0x22 => out.push_str("\\\""),
+                    0x5c => out.push_str("\\\\"),
+                    0x0a => out.push_str("\\n"),
+                    0x0d => out.push_str("\\r"),
+                    0x09 => out.push_str("\\t"),
+                    0x08 => out.push_str("\\b"),
+                    0x0c => out.push_str("\\f"),
+                    0x20..=0x7e => out.push(char::from(u8::try_from(unit).unwrap_or(b'?'))),
+                    _ => out.push_str(&format!("\\u{unit:04x}")),
+                }
+            }
+            out.push('"');
+            out
+        })
+        .collect();
     format!("[{}]", quoted.join(", "))
 }
 

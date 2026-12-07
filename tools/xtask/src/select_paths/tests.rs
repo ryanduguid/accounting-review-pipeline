@@ -217,6 +217,10 @@ fn json_list_matches_python_json_dumps() {
         json_list(&["packages/evatt", "apps/x"]),
         r#"["packages/evatt", "apps/x"]"#
     );
+    assert_eq!(
+        json_list(&["q\"\\\n\r\t\x08\x0c\x01\x7fé😀"]),
+        r#"["q\"\\\n\r\t\b\f\u0001\u007f\u00e9\ud83d\ude00"]"#
+    );
 }
 
 fn run_with(vars: &[(&str, &str)]) -> Result<String, String> {
