@@ -153,15 +153,6 @@ fn has_hyphen_digit_pii(value: &str) -> bool {
     digit_groups >= 6 || max_run >= 8
 }
 
-fn is_title_word(word: &str) -> bool {
-    let clean = word.trim_matches(|c: char| !c.is_ascii_alphabetic());
-    let mut chars = clean.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    first.is_ascii_uppercase() && clean.len() >= 2 && chars.all(|c| c.is_ascii_lowercase())
-}
-
 fn has_personal_name(value: &str) -> bool {
     const PERSON_LABELS: [&str; 7] = [
         "contact", "client", "vendor", "customer", "payee", "employee", "director",
@@ -169,14 +160,9 @@ fn has_personal_name(value: &str) -> bool {
     let mut prev_person_label = false;
     for word in value.split_whitespace() {
         let base = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        if let Some(stem) = base.strip_suffix("'s")
-            && is_title_word(stem)
-        {
-            return true;
-        }
-        if is_title_word(base)
-            || (prev_person_label && base.chars().any(|c| c.is_ascii_alphabetic()))
-        {
+        let mixed_case = base.bytes().any(|b| b.is_ascii_uppercase())
+            && base.bytes().any(|b| b.is_ascii_lowercase());
+        if mixed_case || (prev_person_label && base.bytes().any(|b| b.is_ascii_alphabetic())) {
             return true;
         }
         prev_person_label = PERSON_LABELS.contains(&base.to_ascii_lowercase().as_str());
@@ -204,10 +190,15 @@ pub fn validate_source_ref(value: &str) -> Result<()> {
     Ok(())
 }
 
-/// Rejects free-text fields (`proposed_treatment`, `rationale`) containing TitleCase words
-/// (personal names at any position), person-label patterns, emails, currency amounts or raw numeric IDs.
-/// Lowercase accounting notes and uppercase acronyms (e.g. "reclassify GST and BAS under AASB 16") are permitted.
+/// Enforces an explicit ASCII-only lowercase + pure uppercase-acronym character policy for
+/// free-text fields (`proposed_treatment`, `rationale`): rejects non-ASCII text, any mixed-case
+/// token (catching personal names including hyphenated/apostrophe/compound forms), person-label
+/// patterns, control characters, emails, currency amounts and raw numeric IDs.
+/// Lowercase accounting notes and pure uppercase acronyms (e.g. "reclassify GST and BAS under AASB 16") are permitted.
 pub fn reject_text_pii(value: &str, field: &str) -> Result<()> {
+    if !value.is_ascii() {
+        return Err(format!("field '{field}' must be ASCII-only"));
+    }
     if value.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err(format!(
             "field '{field}' must not contain control characters"
@@ -441,6 +432,9 @@ mod tests {
         assert!(reject_text_pii("accrue prepaid insurance per schedule 2026-10", "r").is_ok());
         assert!(reject_text_pii("reclassify GST and BAS under AASB 16 for FY26", "r").is_ok());
         assert!(reject_text_pii("Alice re invoice", "r").is_err());
+        assert!(reject_text_pii("\u{00c9}lodie re invoice", "r").is_err());
+        assert!(reject_text_pii("Anne-Marie re invoice", "r").is_err());
+        assert!(reject_text_pii("O'Connor re invoice", "r").is_err());
         assert!(reject_text_pii("Contact Alice re invoice", "r").is_err());
         assert!(reject_text_pii("contact alice re invoice", "r").is_err());
         assert!(reject_text_pii("Alice Smith", "r").is_err());
