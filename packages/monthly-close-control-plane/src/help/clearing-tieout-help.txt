@@ -3,8 +3,9 @@ usage: close-control clearing-tieout [-h] --input INPUT [--out-json PATH]
 
 Reconcile Australian quarterly and year-end clearing accounts (gst_control,
 paygw_payable, super_payable, wages_payable, ato_ica) in exact integer cents
-and emit reviewer-grade JSON and Markdown workpaper evidence. Descriptions
-undergo heuristic PII screening only; sanitise free-text inputs upstream.
+and emit reviewer-grade JSON and Markdown workpaper evidence. Identifiers and
+descriptions undergo format and heuristic PII screening only; sanitise all
+caller-supplied inputs upstream.
 
 options:
   -h, --help         show this help message and exit
