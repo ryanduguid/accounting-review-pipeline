@@ -857,6 +857,24 @@ fn resolve_path_identity(path: &Path) -> Result<ResolvedPath> {
     })
 }
 
+fn same_existing_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!(
+            (fs::metadata(a), fs::metadata(b)),
+            (Ok(m1), Ok(m2)) if (m1.dev(), m1.ino()) == (m2.dev(), m2.ino())
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        matches!(
+            (fs::canonicalize(a), fs::canonicalize(b)),
+            (Ok(c1), Ok(c2)) if c1 == c2
+        )
+    }
+}
+
 fn resolve_output_paths(
     input_path: &Path,
     out_json: Option<&Path>,
@@ -879,11 +897,13 @@ fn resolve_output_paths(
     }
     if json_id.as_ref().is_some_and(|r| r.key == in_id.key)
         || md_id.as_ref().is_some_and(|r| r.key == in_id.key)
+        || out_json.is_some_and(|p| same_existing_file(p, input_path))
+        || out_md.is_some_and(|p| same_existing_file(p, input_path))
     {
         return Err("output path must not equal input path".into());
     }
     if let (Some(j), Some(m)) = (&json_id, &md_id)
-        && j.key == m.key
+        && (j.key == m.key || same_existing_file(&j.target(), &m.target()))
     {
         return Err("out_json and out_md must be distinct paths".into());
     }
@@ -1202,5 +1222,36 @@ mod tests {
         fs::write(&long_s, &payload).unwrap();
         assert!(run_file(&kelvin, Some(&dir.join("k.json")), None).is_err());
         assert!(run_file(&long_s, Some(&dir.join("s.json")), None).is_err());
+    }
+
+    #[test]
+    fn rejects_existing_file_identity_collisions() {
+        let dir = TempDir::new();
+        let inp = dir.join("in.json");
+        let other = dir.join("other.json");
+        fs::write(&inp, sample_five_accounts(450000)).unwrap();
+        fs::write(&other, "{}").unwrap();
+        assert!(same_existing_file(&inp, &inp));
+        assert!(!same_existing_file(&inp, &dir.join("nonexistent.json")));
+        assert!(!same_existing_file(&inp, &other));
+        #[cfg(unix)]
+        {
+            let in_alias = dir.join("alias.json");
+            fs::hard_link(&inp, &in_alias).unwrap();
+            assert!(
+                resolve_output_paths(&inp, Some(&in_alias), None)
+                    .is_err_and(|e| e.contains("output path must not equal input path"))
+            );
+            assert!(
+                resolve_output_paths(&inp, None, Some(&in_alias))
+                    .is_err_and(|e| e.contains("output path must not equal input path"))
+            );
+            let out_b = dir.join("out_b.md");
+            fs::hard_link(&other, &out_b).unwrap();
+            assert!(
+                resolve_output_paths(&inp, Some(&other), Some(&out_b))
+                    .is_err_and(|e| e.contains("out_json and out_md must be distinct paths"))
+            );
+        }
     }
 }
