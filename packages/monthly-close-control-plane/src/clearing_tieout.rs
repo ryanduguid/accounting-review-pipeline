@@ -777,6 +777,12 @@ fn check_output_collisions(
     out_json: Option<&Path>,
     out_md: Option<&Path>,
 ) -> Result<()> {
+    if let Some(p) = out_json {
+        reject_symlink(p, "clearing-tieout JSON workpaper")?;
+    }
+    if let Some(p) = out_md {
+        reject_symlink(p, "clearing-tieout Markdown workpaper")?;
+    }
     let in_id = resolve_path_identity(input_path)?;
     let json_id = out_json.map(resolve_path_identity).transpose()?;
     let md_id = out_md.map(resolve_path_identity).transpose()?;
@@ -791,11 +797,13 @@ fn check_output_collisions(
 
 fn write_atomic(path: &Path, content: &str, label: &str) -> Result<()> {
     reject_symlink(path, label)?;
+    let io_err = |e: std::io::Error| format!("cannot write {label}: {e}");
     let mut rand_bytes = [0u8; 8];
-    getrandom::fill(&mut rand_bytes).map_err(|e| format!("cannot generate temp suffix: {e}"))?;
+    getrandom::fill(&mut rand_bytes)
+        .map_err(std::io::Error::other)
+        .map_err(io_err)?;
     let suffix: String = rand_bytes.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = PathBuf::from(format!("{}.tmp.{suffix}", path.display()));
-    let io_err = |e: std::io::Error| format!("cannot write {label}: {e}");
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
