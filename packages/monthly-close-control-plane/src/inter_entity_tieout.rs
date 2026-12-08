@@ -712,10 +712,12 @@ fn classify_upe_only(
     b: &EntityLedger,
     anomalies: &mut Vec<String>,
 ) -> &'static str {
-    anomalies.push(
+    let note = if a.loan_agreement_on_file || b.loan_agreement_on_file {
+        "Unpaid present entitlement (UPE) flagged alongside a caller-declared loan agreement on file (unverified); per Commissioner of Taxation v Bendel [2026] HCA 18 an accounting UPE is not automatically a Division 7A loan, and independent verification of whether a separate lending arrangement exists is required."
+    } else {
         "Unpaid present entitlement (UPE) flagged without a separately evidenced loan agreement; per Commissioner of Taxation v Bendel [2026] HCA 18 an accounting UPE is not automatically a Division 7A loan, but Subdivision EA and separate arrangements require practitioner review."
-            .into(),
-    );
+    };
+    anomalies.push(note.into());
     if a.entity_type == "private_company" && b.entity_type == "private_company" {
         "statutory_exception_review_required"
     } else {
@@ -727,29 +729,40 @@ fn classify_upe_with_exposures(
     a: &EntityLedger,
     b: &EntityLedger,
     exposures: &[(&EntityLedger, &EntityLedger, LendingExposure)],
+    has_evidence_gaps: bool,
     anomalies: &mut Vec<String>,
     investigation: &mut Vec<String>,
 ) -> &'static str {
     let static_upe_only = !a.loan_agreement_on_file
         && !b.loan_agreement_on_file
         && a.movements.is_empty()
-        && b.movements.is_empty();
+        && b.movements.is_empty()
+        && a.opening_balance_cents == a.closing_balance_cents
+        && b.opening_balance_cents == b.closing_balance_cents;
     if static_upe_only {
         return classify_upe_only(a, b, anomalies);
     }
     anomalies.push(
-        "UPE flagged alongside movements or a loan agreement; per Commissioner of Taxation v Bendel [2026] HCA 18 an accounting UPE is not automatically a Division 7A loan, but this input cannot distinguish UPE-only from a separate or mixed lending arrangement without practitioner verification."
+        "UPE flagged alongside movements, balance change or a loan agreement; per Commissioner of Taxation v Bendel [2026] HCA 18 an accounting UPE is not automatically a Division 7A loan, and this input cannot distinguish UPE-only from a separate or mixed lending arrangement without practitioner verification."
             .into(),
     );
-    for &(company, borrower, _) in exposures {
+    for &(company, borrower, exposure) in exposures {
+        let kind = if exposure == LendingExposure::AmbiguousSameDay {
+            "ambiguous same-day accounting"
+        } else {
+            "definite accounting"
+        };
         anomalies.push(format!(
-            "Private company '{}' shows qualified potential lending exposure alongside UPE flag (opening {}, closing {}) with '{}' ({}).",
+            "Private company '{}' shows qualified potential lending exposure ({kind}; opening {}, closing {}) alongside UPE flag with '{}' ({}); not a Division 7A legal determination.",
             company.entity_id,
             format_cents(company.opening_balance_cents),
             format_cents(company.closing_balance_cents),
             borrower.entity_id,
             borrower.entity_type
         ));
+    }
+    if has_evidence_gaps {
+        investigation.push("Resolve reconciliation exceptions, rollforward variances or uncorroborated movements before practitioner Division 7A classification.".into());
     }
     investigation.push("Distinguish UPE balances from separate advances/reversals and assess Bendel [2026] HCA 18, Subdivision EA, s 109K/s 109N and distributable surplus.".into());
     if a.entity_type == "private_company" && b.entity_type == "private_company" {
@@ -795,7 +808,14 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
             "no_screening_indicator_detected"
         }
     } else if has_upe {
-        classify_upe_with_exposures(a, b, &exposures, &mut anomalies, &mut investigation)
+        classify_upe_with_exposures(
+            a,
+            b,
+            &exposures,
+            has_evidence_gaps,
+            &mut anomalies,
+            &mut investigation,
+        )
     } else {
         classify_company_exposures(
             &exposures,
@@ -1968,6 +1988,83 @@ mod tests {
                 .at("outcome")
                 .is_str("potential_div7a_review_required")
         );
+        assert!(
+            c1.markdown
+                .contains("caller-declared loan agreement on file (unverified)")
+        );
+        assert!(
+            !c1.markdown
+                .contains("without a separately evidenced loan agreement")
+        );
+    }
+
+    #[test]
+    fn preserves_upe_exposure_on_balance_change_same_day_and_company_reversal() {
+        // B2 + S3: opening=0, closing=5000, empty movements, UPE flagged -> must NOT take static shortcut, must include evidence-gap prompt.
+        let b2 = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                0,
+                5000,
+                "",
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "trust", 0, -5000, "", ""),
+            "",
+        ))
+        .unwrap();
+        assert!(b2.markdown.contains("definite accounting"));
+        assert!(
+            b2.markdown
+                .contains("Resolve reconciliation exceptions, rollforward variances")
+        );
+        // S1: ambiguous same-day exposure alongside UPE flag.
+        let amb_c = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-002","date":"2026-06-10","amount_cents":-12000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let amb_t = r#"{"tx_id":"TX-011","date":"2026-06-10","amount_cents":-15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-012","date":"2026-06-10","amount_cents":12000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let s1 = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                -10000,
+                -7000,
+                amb_c,
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "trust", 10000, 7000, amb_t, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(s1.markdown.contains("ambiguous same-day accounting"));
+    }
+
+    #[test]
+    fn preserves_both_company_exposures_in_mixed_upe_reversal() {
+        let ma = r#"{"tx_id":"TX-001","date":"2026-06-15","amount_cents":-15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let mb = r#"{"tx_id":"TX-002","date":"2026-06-15","amount_cents":15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let s2 = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                10000,
+                -5000,
+                ma,
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "private_company", -10000, 5000, mb, ""),
+            "",
+        ))
+        .unwrap();
+        let d7 = s2.json.at("evidence_payload").at("div7a_screening");
+        assert!(
+            d7.at("outcome")
+                .is_str("statutory_exception_review_required")
+        );
+        let all_anom = pyjson::dumps(d7.at("potential_tax_anomalies"), true);
+        assert!(all_anom.contains(ENT_A) && all_anom.contains(ENT_B));
     }
 
     #[test]
