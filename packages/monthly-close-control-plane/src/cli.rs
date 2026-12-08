@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 27] = [
+const COMMANDS: [&str; 28] = [
     "review",
     "workbench",
     "view",
@@ -48,6 +48,7 @@ const COMMANDS: [&str; 27] = [
     "exceptions",
     "schedule-tieout",
     "bank-prep",
+    "clearing-tieout",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -92,6 +93,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "exceptions" => saved!("exceptions"),
         "schedule-tieout" => saved!("schedule-tieout"),
         "bank-prep" => saved!("bank-prep"),
+        "clearing-tieout" => saved!("clearing-tieout"),
         _ => saved!("root"),
     }
 }
@@ -368,6 +370,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--closing-ledger",
             ],
         ),
+        "clearing-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         _ => return None,
     })
 }
@@ -1266,6 +1269,18 @@ fn run_bank_prep(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&value))
 }
 
+fn run_clearing_tieout(args: &Arguments) -> Result<i32> {
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let output = crate::clearing_tieout::run_file(
+        &args.path("--input"),
+        out_json.as_deref(),
+        out_md.as_deref(),
+    )?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1288,6 +1303,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "bank-prep" {
         return run_with_result(command, || run_bank_prep(args));
+    }
+    if command == "clearing-tieout" {
+        return run_with_result(command, || run_clearing_tieout(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());

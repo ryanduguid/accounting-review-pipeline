@@ -1,0 +1,12 @@
+usage: close-control clearing-tieout [-h] --input INPUT [--out-json PATH]
+                                     [--out-md PATH]
+
+Reconcile Australian quarterly and year-end clearing accounts (gst_control,
+paygw_payable, super_payable, wages_payable, ato_ica) in exact integer cents
+and emit reviewer-grade JSON and Markdown workpaper evidence.
+
+options:
+  -h, --help         show this help message and exit
+  --input INPUT      clearing-account tie-out JSON input path
+  --out-json PATH    optional path to write the JSON workpaper
+  --out-md PATH      optional path to write the Markdown workpaper
