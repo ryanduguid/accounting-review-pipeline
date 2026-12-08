@@ -202,7 +202,7 @@ fn validate_currency(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse_period_start(doc: &Json, period_end: Date) -> Result<Option<Date>> {
+fn parse_period_start(doc: &Json, period_end: Date) -> Result<Option<(String, Date)>> {
     match doc.get("period_start_date") {
         None | Some(Json::Null) => Ok(None),
         Some(v) => {
@@ -212,7 +212,7 @@ fn parse_period_start(doc: &Json, period_end: Date) -> Result<Option<Date>> {
             if d > period_end {
                 return Err("period_start_date must not exceed reporting_period".into());
             }
-            Ok(Some(d))
+            Ok(Some((s, d)))
         }
     }
 }
@@ -654,50 +654,51 @@ fn company_lending_exposure(e: &EntityLedger) -> LendingExposure {
     }
 }
 
-fn find_company_lender<'a>(
+fn collect_company_exposures<'a>(
     a: &'a EntityLedger,
     b: &'a EntityLedger,
-) -> Option<(&'a EntityLedger, &'a EntityLedger, LendingExposure)> {
+) -> Vec<(&'a EntityLedger, &'a EntityLedger, LendingExposure)> {
+    let mut out = Vec::new();
     let ea = company_lending_exposure(a);
     if ea != LendingExposure::None {
-        return Some((a, b, ea));
+        out.push((a, b, ea));
     }
     let eb = company_lending_exposure(b);
     if eb != LendingExposure::None {
-        return Some((b, a, eb));
+        out.push((b, a, eb));
     }
-    None
+    out
 }
 
-fn classify_company_lender(
-    company: &EntityLedger,
-    borrower: &EntityLedger,
-    exposure: LendingExposure,
+fn classify_company_exposures(
+    exposures: &[(&EntityLedger, &EntityLedger, LendingExposure)],
     has_evidence_gaps: bool,
     anomalies: &mut Vec<String>,
     investigation: &mut Vec<String>,
 ) -> &'static str {
-    let ambig = exposure == LendingExposure::AmbiguousSameDay;
-    anomalies.push(format!(
-        "Private company '{}' shows {} lending exposure (opening {}, closing {}) with '{}' ({}).",
-        company.entity_id,
-        if ambig {
+    for &(company, borrower, exposure) in exposures {
+        let label = if exposure == LendingExposure::AmbiguousSameDay {
             "ambiguous same-day"
         } else {
             "definite"
-        },
-        format_cents(company.opening_balance_cents),
-        format_cents(company.closing_balance_cents),
-        borrower.entity_id,
-        borrower.entity_type
-    ));
-    if borrower.entity_type == "private_company" {
+        };
+        anomalies.push(format!(
+            "Private company '{}' shows {label} lending exposure (opening {}, closing {}) with '{}' ({}).",
+            company.entity_id,
+            format_cents(company.opening_balance_cents),
+            format_cents(company.closing_balance_cents),
+            borrower.entity_id,
+            borrower.entity_type
+        ));
+    }
+    let (co, br, exp) = exposures[0];
+    if br.entity_type == "private_company" {
         investigation.push("Assess s 109K company-to-company exception, Subdivision E interposed-entity rules and distributable surplus.".into());
         "statutory_exception_review_required"
-    } else if has_evidence_gaps || ambig {
+    } else if has_evidence_gaps || exp == LendingExposure::AmbiguousSameDay {
         investigation.push("Resolve unmatched, ambiguous or uncorroborated movements before practitioner Division 7A classification.".into());
         "insufficient_evidence_for_classification"
-    } else if !company.loan_agreement_on_file {
+    } else if !co.loan_agreement_on_file {
         investigation.push("Verify whether a complying s 109N written loan agreement exists before lodgment day and assess distributable surplus.".into());
         "loan_documentation_required"
     } else {
@@ -712,7 +713,7 @@ fn classify_upe_only(
     anomalies: &mut Vec<String>,
 ) -> &'static str {
     anomalies.push(
-        "Unpaid present entitlement (UPE) flagged; practitioner review required regardless of closing balance direction."
+        "Unpaid present entitlement (UPE) flagged without a separately evidenced loan agreement; per Commissioner of Taxation v Bendel [2026] HCA 18 an accounting UPE is not automatically a Division 7A loan, but Subdivision EA and separate arrangements require practitioner review."
             .into(),
     );
     if a.entity_type == "private_company" && b.entity_type == "private_company" {
@@ -747,20 +748,19 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
         );
         investigation.push("Review UPE terms under Bendel [2026] HCA 18, Subdivision EA and separate loan arrangements.".into());
     }
+    let exposures = collect_company_exposures(a, b);
     let outcome = if a.entity_type == "unknown" || b.entity_type == "unknown" {
         investigation.push("Establish legal entity types and associate relationships before Division 7A assessment.".into());
         "entity_relationship_unknown"
-    } else if let Some((co, br, exposure)) = find_company_lender(a, b) {
-        classify_company_lender(
-            co,
-            br,
-            exposure,
+    } else if has_upe && !a.loan_agreement_on_file && !b.loan_agreement_on_file {
+        classify_upe_only(a, b, &mut anomalies)
+    } else if !exposures.is_empty() {
+        classify_company_exposures(
+            &exposures,
             has_evidence_gaps,
             &mut anomalies,
             &mut investigation,
         )
-    } else if has_upe {
-        classify_upe_only(a, b, &mut anomalies)
     } else {
         notices.push(NO_INDICATOR_NOTICE.into());
         "no_screening_indicator_detected"
@@ -971,9 +971,14 @@ fn render_markdown(
     let _ = writeln!(md, "**Overall status: {}**\n", meta.status);
     let _ = writeln!(md, "{REVIEW_NOTICE}\n");
     let _ = writeln!(md, "## Scope, Integrity and TPB(GS) 55/2026 Governance\n");
+    let period_start_label = meta
+        .cfg
+        .period_start_date
+        .as_deref()
+        .unwrap_or("none (unbounded lower boundary)");
     let _ = writeln!(
         md,
-        "- Reporting period: `{}` | Currency: `{}` | Max timing window: `{} days`",
+        "- Reporting period: `{}` | Period start: `{period_start_label}` | Currency: `{}` | Max timing window: `{} days`",
         meta.cfg.reporting_period, meta.cfg.currency, meta.cfg.max_timing_days
     );
     let _ = writeln!(
@@ -1034,6 +1039,7 @@ fn build_exceptions_list(
 
 struct RunConfig {
     reporting_period: String,
+    period_start_date: Option<String>,
     currency: String,
     max_timing_days: u32,
     statutory_snapshot_id: String,
@@ -1136,6 +1142,12 @@ fn build_evidence_payload(
         ),
         ("max_timing_days", Json::int(i64::from(cfg.max_timing_days))),
         ("reporting_period", Json::str(&cfg.reporting_period)),
+        (
+            "period_start_date",
+            cfg.period_start_date
+                .as_deref()
+                .map_or(Json::Null, Json::str),
+        ),
         ("currency", Json::str(&cfg.currency)),
         (
             "statutory_snapshot_id",
@@ -1264,11 +1276,13 @@ pub fn run_from_str(raw: &str) -> Result<InterEntityTieoutOutput> {
     let reporting_period = req_str(&doc, "reporting_period")?;
     let period_end = isodate::date_fromisoformat(&reporting_period)
         .ok_or("invalid ISO date for reporting_period")?;
-    let period_start = parse_period_start(&doc, period_end)?;
+    let period_start_pair = parse_period_start(&doc, period_end)?;
+    let period_start = period_start_pair.as_ref().map(|(_, d)| *d);
     let currency = req_str(&doc, "currency")?;
     validate_currency(&currency)?;
     let cfg = RunConfig {
         reporting_period,
+        period_start_date: period_start_pair.map(|(s, _)| s),
         currency,
         max_timing_days: parse_max_timing_days(&doc)?,
         statutory_snapshot_id: parse_snapshot_id(&doc)?,
@@ -1459,12 +1473,12 @@ mod tests {
             ("", ""),
             "statutory_exception_review_required",
         );
-        let upe = r#","loan_agreement_on_file":false,"is_upe_balance":true"#;
+        let no_loan = r#","loan_agreement_on_file":false"#;
         assert_div7a(
             "private_company",
             "trust",
             (1000, -1000),
-            (upe, ""),
+            (no_loan, ""),
             "loan_documentation_required",
         );
         let loan = r#","loan_agreement_on_file":true"#;
@@ -1564,39 +1578,65 @@ mod tests {
     fn enforces_period_cutoff_dates() {
         let post_a = r#"{"tx_id":"TX-001","date":"2026-07-15","amount_cents":10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
         let post_b = r#"{"tx_id":"TX-002","date":"2026-07-15","amount_cents":-10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
-        let ea = ent(ENT_A, ENT_B, "trust", 0, 10000, post_a, "");
-        let eb = ent(ENT_B, ENT_A, "trust", 0, -10000, post_b, "");
-        assert!(run_from_str(&pair_doc(&ea, &eb, "")).is_err());
+        let err_post = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, 10000, post_a, ""),
+            &ent(ENT_B, ENT_A, "trust", 0, -10000, post_b, ""),
+            "",
+        ))
+        .err()
+        .unwrap();
+        assert!(err_post.contains("exceeds reporting_period cutoff"));
         let pre_a = r#"{"tx_id":"TX-001","date":"2026-05-31","amount_cents":1000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
-        let ea_pre = ent(ENT_A, ENT_B, "trust", 0, 1000, pre_a, "");
+        let ea_zero = ent(ENT_A, ENT_B, "trust", 0, 0, "", "");
         let eb_zero = ent(ENT_B, ENT_A, "trust", 0, 0, "", "");
+        let err_pre = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, 1000, pre_a, ""),
+            &eb_zero,
+            r#","period_start_date":"2026-06-01""#,
+        ))
+        .err()
+        .unwrap();
+        assert!(err_pre.contains("precedes period_start_date"));
+        let err_gt = run_from_str(&pair_doc(
+            &ea_zero,
+            &eb_zero,
+            r#","period_start_date":"2026-07-01""#,
+        ))
+        .err()
+        .unwrap();
+        assert!(err_gt.contains("period_start_date must not exceed reporting_period"));
+        let err_ty = run_from_str(&pair_doc(&ea_zero, &eb_zero, r#","period_start_date":123"#))
+            .err()
+            .unwrap();
+        assert!(err_ty.contains("period_start_date must be an ISO date string or null"));
+        let err_iso = run_from_str(&pair_doc(
+            &ea_zero,
+            &eb_zero,
+            r#","period_start_date":"bad""#,
+        ))
+        .err()
+        .unwrap();
+        assert!(err_iso.contains("invalid ISO date for period_start_date"));
+    }
+
+    #[test]
+    fn accepts_inclusive_period_boundaries_and_emits_period_start() {
+        let ma = r#"{"tx_id":"TX-001","date":"2026-06-01","amount_cents":1000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-002","date":"2026-06-30","amount_cents":2000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let mb = r#"{"tx_id":"TX-011","date":"2026-06-01","amount_cents":-1000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-012","date":"2026-06-30","amount_cents":-2000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let out = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, 3000, ma, ""),
+            &ent(ENT_B, ENT_A, "trust", 0, -3000, mb, ""),
+            r#","period_start_date":"2026-06-01""#,
+        ))
+        .unwrap();
+        assert!(out.json.at("status").is_str("PASS"));
         assert!(
-            run_from_str(&pair_doc(
-                &ea_pre,
-                &eb_zero,
-                r#","period_start_date":"2026-06-01""#
-            ))
-            .is_err()
+            out.json
+                .at("evidence_payload")
+                .at("period_start_date")
+                .is_str("2026-06-01")
         );
-        assert!(
-            run_from_str(&pair_doc(
-                &eb_zero,
-                &eb_zero,
-                r#","period_start_date":"2026-07-01""#
-            ))
-            .is_err()
-        );
-        assert!(
-            run_from_str(&pair_doc(&eb_zero, &eb_zero, r#","period_start_date":123"#)).is_err()
-        );
-        assert!(
-            run_from_str(&pair_doc(
-                &eb_zero,
-                &eb_zero,
-                r#","period_start_date":"bad""#
-            ))
-            .is_err()
-        );
+        assert!(out.markdown.contains("Period start: `2026-06-01`"));
     }
 
     #[test]
@@ -1807,6 +1847,51 @@ mod tests {
                 .at("div7a_screening")
                 .at("outcome")
                 .is_str("insufficient_evidence_for_classification")
+        );
+    }
+
+    #[test]
+    fn separates_upe_from_definite_lending_and_evaluates_both_companies() {
+        let upe_out = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                1000,
+                1000,
+                "",
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "trust", -1000, -1000, "", ""),
+            "",
+        ))
+        .unwrap();
+        assert!(
+            upe_out
+                .json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("potential_div7a_review_required")
+        );
+        assert!(!upe_out.markdown.contains("definite lending exposure"));
+        assert!(upe_out.markdown.contains("Bendel [2026] HCA 18"));
+        let ma = r#"{"tx_id":"TX-001","date":"2026-06-15","amount_cents":-15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let mb = r#"{"tx_id":"TX-002","date":"2026-06-15","amount_cents":15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let both = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", 10000, -5000, ma, ""),
+            &ent(ENT_B, ENT_A, "private_company", -10000, 5000, mb, ""),
+            "",
+        ))
+        .unwrap();
+        let d7 = both.json.at("evidence_payload").at("div7a_screening");
+        assert!(
+            d7.at("outcome")
+                .is_str("statutory_exception_review_required")
+        );
+        assert_eq!(
+            d7.at("potential_tax_anomalies").as_array().unwrap().len(),
+            2
         );
     }
 }
