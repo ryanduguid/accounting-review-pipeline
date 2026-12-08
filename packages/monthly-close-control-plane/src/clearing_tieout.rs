@@ -7,7 +7,13 @@
 
 use crate::{Result, audit_log, isodate, pyjson, pyjson::Json};
 use num_traits::ToPrimitive;
-use std::{collections::BTreeSet, fmt::Write as _, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    fmt::Write as _,
+    fs::{self, OpenOptions},
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 
 pub const STP_NOTICE: &str =
     "STP YTD PAYGW is ATO reporting evidence only and is not proof of payment to the ATO.";
@@ -50,7 +56,7 @@ impl AccountKind {
                 "GL GST control balance reconciled to lodged BAS net GST payable/refundable plus documented timing and cash-vs-accrual basis items."
             }
             Self::PaygwPayable => {
-                "GL PAYG withholding payable reconciled to lodged BAS/IAS W2 liability plus documented timing items, cross-checked against STP YTD PAYGW."
+                "GL PAYG withholding payable reconciled to lodged BAS/IAS W2 liability plus documented timing items; STP YTD PAYGW is displayed with STP notice for reviewer cross-check."
             }
             Self::SuperPayable => {
                 "GL superannuation payable reconciled to SG accrued/cleared obligations plus clearing-house fund-receipt timing items."
@@ -125,6 +131,16 @@ struct AccountResult {
     notices: Vec<&'static str>,
 }
 
+impl AccountResult {
+    fn status_str(&self) -> &'static str {
+        if self.unexplained_variance_cents == 0 {
+            "TIED"
+        } else {
+            "EXCEPTION"
+        }
+    }
+}
+
 pub struct ClearingTieoutOutput {
     pub json: Json,
     pub markdown: String,
@@ -180,10 +196,17 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
             .ok_or("field 'reconciling_items' must be an array")?,
     };
     let mut items = Vec::with_capacity(raw_items.len());
+    let mut seen_ids = BTreeSet::new();
     let mut explained: i64 = 0;
     for raw in raw_items {
         let item_id = req_str(raw, "item_id")?;
         validate_code(&item_id, "item_id", 48)?;
+        if !seen_ids.insert(item_id.clone()) {
+            return Err(format!(
+                "duplicate item_id '{item_id}' in '{}'",
+                kind.as_str()
+            ));
+        }
         let category = req_str(raw, "category")?;
         if !kind.allowed_categories().contains(&category.as_str()) {
             return Err(format!(
@@ -192,6 +215,9 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
             ));
         }
         let description = req_str(raw, "description")?;
+        if description.trim().is_empty() || description.len() > 240 {
+            return Err("field 'description' must be 1..=240 non-blank characters".into());
+        }
         audit_log::reject_text_pii(&description, "description")?;
         let amount_cents = req_i64(raw, "amount_cents")?;
         explained = explained
@@ -209,18 +235,31 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
 
 fn parse_gst_basis(account: &Json, kind: AccountKind) -> Result<Option<String>> {
     if kind != AccountKind::GstControl {
+        if account.get("gst_basis").is_some() {
+            return Err("gst_basis is only permitted on 'gst_control'".into());
+        }
         return Ok(None);
     }
-    let basis = account
-        .get("gst_basis")
-        .and_then(to_utf8_str)
-        .unwrap_or_else(|| "accrual".to_string());
+    let basis = match account.get("gst_basis") {
+        None => "accrual".to_string(),
+        Some(v) => to_utf8_str(v).ok_or("gst_basis must be a string ('accrual' or 'cash')")?,
+    };
     if !matches!(basis.as_str(), "accrual" | "cash") {
         return Err(format!(
             "gst_basis must be 'accrual' or 'cash', got '{basis}'"
         ));
     }
     Ok(Some(basis))
+}
+
+fn parse_stp_ytd(account: &Json, kind: AccountKind) -> Result<Option<i64>> {
+    if kind != AccountKind::PaygwPayable {
+        if account.get("stp_ytd_paygw_cents").is_some() {
+            return Err("stp_ytd_paygw_cents is only permitted on 'paygw_payable'".into());
+        }
+        return Ok(None);
+    }
+    opt_i64(account, "stp_ytd_paygw_cents")
 }
 
 fn eval_account(account: &Json, seen: &mut BTreeSet<AccountKind>) -> Result<AccountResult> {
@@ -243,11 +282,7 @@ fn eval_account(account: &Json, seen: &mut BTreeSet<AccountKind>) -> Result<Acco
         .checked_sub(expected_gl)
         .ok_or("unexplained variance overflowed i64 cents")?;
     let gst_basis = parse_gst_basis(account, kind)?;
-    let stp_ytd_paygw_cents = if kind == AccountKind::PaygwPayable {
-        opt_i64(account, "stp_ytd_paygw_cents")?
-    } else {
-        None
-    };
+    let stp_ytd_paygw_cents = parse_stp_ytd(account, kind)?;
     let notices = if kind == AccountKind::PaygwPayable {
         vec![STP_NOTICE]
     } else {
@@ -293,16 +328,11 @@ fn account_to_json(a: &AccountResult) -> Json {
             ])
         })
         .collect();
-    let status = if a.unexplained_variance_cents == 0 {
-        "TIED"
-    } else {
-        "EXCEPTION"
-    };
     let mut obj = Json::object([
         ("account_kind", Json::str(a.kind.as_str())),
         ("account_code", Json::str(&a.account_code)),
         ("rule_basis", Json::str(a.kind.rule_basis())),
-        ("status", Json::str(status)),
+        ("status", Json::str(a.status_str())),
         ("gl_balance_cents", Json::int(a.gl_balance_cents)),
         ("source_balance_cents", Json::int(a.source_balance_cents)),
         ("raw_variance_cents", Json::int(a.raw_variance_cents)),
@@ -422,11 +452,6 @@ fn render_markdown(
     );
     let _ = writeln!(md, "| --- | --- | ---: | ---: | ---: | ---: | --- |");
     for r in results {
-        let st = if r.unexplained_variance_cents == 0 {
-            "TIED"
-        } else {
-            "EXCEPTION"
-        };
         let _ = writeln!(
             md,
             "| `{}` | `{}` | {} | {} | {} | {} | {} |",
@@ -436,7 +461,7 @@ fn render_markdown(
             format_cents(r.source_balance_cents),
             format_cents(r.explained_variance_cents),
             format_cents(r.unexplained_variance_cents),
-            st,
+            r.status_str(),
         );
     }
     render_account_details(&mut md, results);
@@ -488,6 +513,7 @@ fn aggregate_totals(results: &[AccountResult]) -> Result<Totals> {
 fn build_assumptions(results: &[AccountResult]) -> Vec<String> {
     let mut assumptions = vec![
         "All amounts are computed in exact integer cents (i64) with checked arithmetic and zero floating-point drift.".to_string(),
+        "Sign convention: liability-positive (credit clearing balances and liabilities are positive integer cents; debit/refundable balances are negative).".to_string(),
         "Equation: unexplained_variance_cents = gl_balance_cents - (source_balance_cents + sum(reconciling_items)).".to_string(),
     ];
     if results.iter().any(|r| r.kind == AccountKind::PaygwPayable) {
@@ -605,21 +631,52 @@ pub fn run_from_str(raw: &str) -> Result<ClearingTieoutOutput> {
     ))
 }
 
+fn reject_symlink(path: &Path, label: &str) -> Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{label} must not be a symlink"));
+    }
+    Ok(())
+}
+
+fn write_atomic(path: &Path, content: &str, label: &str) -> Result<()> {
+    reject_symlink(path, label)?;
+    let mut rand_bytes = [0u8; 8];
+    let _ = getrandom::fill(&mut rand_bytes);
+    let suffix: String = rand_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = PathBuf::from(format!("{}.tmp.{suffix}", path.display()));
+    let io_err = |e: std::io::Error| format!("cannot write {label}: {e}");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io_err)?;
+    file.write_all(content.as_bytes()).map_err(io_err)?;
+    file.sync_all().map_err(io_err)?;
+    drop(file);
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        io_err(e)
+    })
+}
+
 pub fn run_file(
     input_path: &Path,
     out_json: Option<&Path>,
     out_md: Option<&Path>,
 ) -> Result<ClearingTieoutOutput> {
+    reject_symlink(input_path, "clearing-tieout input")?;
     let raw = fs::read_to_string(input_path)
         .map_err(|e| format!("cannot read clearing-tieout input: {e}"))?;
     let output = run_from_str(&raw)?;
     if let Some(p) = out_json {
-        fs::write(p, pyjson::pretty(&output.json) + "\n")
-            .map_err(|e| format!("cannot write clearing-tieout JSON workpaper: {e}"))?;
+        write_atomic(
+            p,
+            &(pyjson::pretty(&output.json) + "\n"),
+            "clearing-tieout JSON workpaper",
+        )?;
     }
     if let Some(p) = out_md {
-        fs::write(p, &output.markdown)
-            .map_err(|e| format!("cannot write clearing-tieout Markdown workpaper: {e}"))?;
+        write_atomic(p, &output.markdown, "clearing-tieout Markdown workpaper")?;
     }
     Ok(output)
 }
@@ -712,6 +769,12 @@ mod tests {
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"bad code!","gl_balance_cents":0,"source_balance_cents":0}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":"bad","source_balance_cents":0}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"gst_basis":"hybrid"}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"gst_basis":null}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":0,"source_balance_cents":0,"gst_basis":"cash"}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"stp_ytd_paygw_cents":100}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"dup","category":"timing","description":"a","amount_cents":1},{"item_id":"dup","category":"timing","description":"b","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"   ","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"line1\nline2","amount_cents":1}]}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"paygw_payable","account_code":"825","gl_balance_cents":0,"source_balance_cents":0,"stp_ytd_paygw_cents":"bad"}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":"bad"}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"clearing_house_timing","description":"wrong cat","amount_cents":1}]}]}"#,
@@ -761,7 +824,20 @@ mod tests {
         );
         assert!(fs::read_to_string(&out_m).unwrap().contains(STP_NOTICE));
         assert!(run_file(&dir.join("missing.json"), None, None).is_err());
+        assert!(run_file(&inp, Some(&dir.join("no_parent/out.json")), None).is_err());
         assert!(run_file(&inp, Some(&dir.0), None).is_err());
         assert!(run_file(&inp, None, Some(&dir.0)).is_err());
+        let long_desc = format!(
+            r#"{{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{{"item_id":"i1","category":"timing","description":"{}","amount_cents":1}}]}}]}}"#,
+            "a".repeat(241)
+        );
+        assert!(run_from_str(&long_desc).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.join("sym.json");
+            std::os::unix::fs::symlink(&inp, &link).unwrap();
+            assert!(run_file(&link, None, None).is_err());
+            assert!(run_file(&inp, Some(&link), None).is_err());
+        }
     }
 }
