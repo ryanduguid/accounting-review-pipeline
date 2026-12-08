@@ -27,6 +27,7 @@ pub mod fixed_assets;
 #[doc(hidden)]
 pub mod fuzzing;
 pub mod health_check;
+pub mod inter_entity_tieout;
 pub mod isodate;
 pub mod journal_entries;
 pub mod loader;

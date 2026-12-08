@@ -180,7 +180,7 @@ const PII_WORDS: &[&str] = &[
     "jones",
 ];
 
-fn has_digit_run_pii(value: &str) -> bool {
+pub(crate) fn has_digit_run_pii(value: &str) -> bool {
     let mut digits = 0usize;
     for b in value.bytes() {
         if b.is_ascii_digit() {
@@ -247,7 +247,7 @@ fn format_markdown_code_span(text: &str) -> String {
     }
 }
 
-fn is_item_id_segment(seg: &str) -> bool {
+pub(crate) fn is_item_id_segment(seg: &str) -> bool {
     if (1..=6).contains(&seg.len()) && seg.bytes().all(|b| b.is_ascii_digit()) {
         return true;
     }
@@ -282,7 +282,7 @@ fn validate_item_id(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_account_code(value: &str) -> Result<()> {
+pub(crate) fn validate_account_code(value: &str) -> Result<()> {
     let (body, max_len) = match value.strip_prefix("GL-") {
         Some(rest) => (rest, 13),
         None => (value, 16),
@@ -764,7 +764,7 @@ fn reject_symlink(path: &Path, label: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_input_no_follow(path: &Path) -> Result<String> {
+pub(crate) fn read_input_no_follow(path: &Path) -> Result<String> {
     let io_err = |e: std::io::Error| format!("cannot read clearing-tieout input: {e}");
     let mut opts = OpenOptions::new();
     opts.read(true);
@@ -805,7 +805,7 @@ impl Drop for TempFileGuard {
     }
 }
 
-struct ResolvedPath {
+pub(crate) struct ResolvedPath {
     canon_parent: PathBuf,
     file_name: std::ffi::OsString,
     key: (PathBuf, String),
@@ -881,7 +881,7 @@ fn same_resolved_target(a: &ResolvedPath, b: &ResolvedPath) -> bool {
         || (a.key.1 == b.key.1 && same_existing_file(&a.canon_parent, &b.canon_parent))
 }
 
-fn resolve_output_paths(
+pub(crate) fn resolve_output_paths(
     input_path: &Path,
     out_json: Option<&Path>,
     out_md: Option<&Path>,
@@ -918,7 +918,7 @@ fn resolve_output_paths(
     Ok((json_id, md_id))
 }
 
-fn write_atomic(resolved: &ResolvedPath, content: &str, label: &str) -> Result<()> {
+pub(crate) fn write_atomic(resolved: &ResolvedPath, content: &str, label: &str) -> Result<()> {
     let target = resolved.target();
     reject_symlink(&target, label)?;
     let io_err = |e: std::io::Error| format!("cannot write {label}: {e}");
