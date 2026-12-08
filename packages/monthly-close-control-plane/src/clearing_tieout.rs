@@ -247,21 +247,35 @@ fn format_markdown_code_span(text: &str) -> String {
     }
 }
 
+fn is_item_id_segment(seg: &str) -> bool {
+    if (1..=6).contains(&seg.len()) && seg.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    if matches!(seg, "Q1" | "Q2" | "Q3" | "Q4" | "H1" | "H2") {
+        return true;
+    }
+    if let Some(m) = seg.strip_prefix('M') {
+        return matches!(
+            m,
+            "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
+        );
+    }
+    if let Some(fy) = seg.strip_prefix("FY") {
+        return matches!(fy.len(), 2 | 4) && fy.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
 fn validate_item_id(value: &str) -> Result<()> {
     let ok = value.split_once('-').is_some_and(|(prefix, rest)| {
         ITEM_ID_PREFIXES.contains(&prefix)
             && (1..=40).contains(&rest.len())
-            && !rest.starts_with('-')
-            && !rest.ends_with('-')
-            && !rest.contains("--")
-            && rest
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+            && rest.split('-').all(is_item_id_segment)
             && rest.bytes().any(|b| b.is_ascii_digit())
     }) && !has_digit_run_pii(value);
     if !ok {
         return Err(
-            "field 'item_id' must use a controlled prefix (GST/PAYGW/SG/ATO/PAY/ITEM) and coded numeric suffix"
+            "field 'item_id' must use a controlled prefix (GST/PAYGW/SG/ATO/PAY/ITEM) and coded numeric/period suffix"
                 .into(),
         );
     }
@@ -803,6 +817,22 @@ impl ResolvedPath {
     }
 }
 
+fn validate_output_filename(file_name: &std::ffi::OsStr) -> Result<()> {
+    let ok = file_name.to_str().is_some_and(|s| {
+        !s.is_empty()
+            && !matches!(s, "." | "..")
+            && !s.ends_with('.')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    });
+    if !ok {
+        return Err(
+            "output filename must be ASCII alphanumeric/'.'/'_'/'-' and not end with '.'".into(),
+        );
+    }
+    Ok(())
+}
+
 fn resolve_path_identity(path: &Path) -> Result<ResolvedPath> {
     let raw = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let file_name = raw
@@ -815,10 +845,11 @@ fn resolve_path_identity(path: &Path) -> Result<ResolvedPath> {
         .unwrap_or(Path::new("."));
     let canon_parent = fs::canonicalize(parent)
         .map_err(|e| format!("cannot resolve parent of '{}': {e}", path.display()))?;
-    let key = (
-        canon_parent.clone(),
-        file_name.to_string_lossy().to_lowercase(),
-    );
+    let folded = file_name
+        .to_string_lossy()
+        .to_lowercase()
+        .replace('\u{017F}', "s");
+    let key = (canon_parent.clone(), folded);
     Ok(ResolvedPath {
         canon_parent,
         file_name,
@@ -840,6 +871,12 @@ fn resolve_output_paths(
     let in_id = resolve_path_identity(input_path)?;
     let json_id = out_json.map(resolve_path_identity).transpose()?;
     let md_id = out_md.map(resolve_path_identity).transpose()?;
+    if let Some(r) = &json_id {
+        validate_output_filename(&r.file_name)?;
+    }
+    if let Some(r) = &md_id {
+        validate_output_filename(&r.file_name)?;
+    }
     if json_id.as_ref().is_some_and(|r| r.key == in_id.key)
         || md_id.as_ref().is_some_and(|r| r.key == in_id.key)
     {
@@ -1112,5 +1149,58 @@ mod tests {
             assert!(run_file(&link, None, None).is_err());
             assert!(run_file(&inp, Some(&link), None).is_err());
         }
+    }
+
+    #[test]
+    fn validates_structured_item_ids_and_output_filenames() {
+        for id in [
+            "GST-001",
+            "PAYGW-2026-Q2",
+            "SG-2026-M06",
+            "ATO-H1-01",
+            "PAY-FY26-01",
+            "ITEM-FY2026-01",
+        ] {
+            assert!(validate_item_id(id).is_ok(), "should accept {id}");
+        }
+        for id in [
+            "ITEM-EMILY-BROWN-1",
+            "PAY-JOHN-SMITH-01",
+            "GST-ACME-01",
+            "GST-2026-Q5",
+            "GST-2026-M00",
+            "GST-2026-M13",
+            "GST-FY2-01",
+        ] {
+            assert!(validate_item_id(id).is_err(), "should reject {id}");
+        }
+        let dir = TempDir::new();
+        let inp = dir.join("in.json");
+        let payload = sample_five_accounts(450000);
+        fs::write(&inp, &payload).unwrap();
+        for bad_out in [
+            "\u{00C9}.json",
+            "\u{03A3}.json",
+            "\u{03C2}.json",
+            "e\u{0301}.json",
+            "report.",
+        ] {
+            assert!(run_file(&inp, Some(&dir.join(bad_out)), None).is_err());
+            assert!(run_file(&inp, None, Some(&dir.join(bad_out))).is_err());
+        }
+        assert!(
+            run_file(
+                &inp,
+                Some(&dir.join("Report.json")),
+                Some(&dir.join("report.json"))
+            )
+            .is_err()
+        );
+        let kelvin = dir.join("\u{212A}.json");
+        let long_s = dir.join("\u{017F}.json");
+        fs::write(&kelvin, &payload).unwrap();
+        fs::write(&long_s, &payload).unwrap();
+        assert!(run_file(&kelvin, Some(&dir.join("k.json")), None).is_err());
+        assert!(run_file(&long_s, Some(&dir.join("s.json")), None).is_err());
     }
 }
