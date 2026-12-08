@@ -875,6 +875,12 @@ fn same_existing_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn same_resolved_target(a: &ResolvedPath, b: &ResolvedPath) -> bool {
+    a.key == b.key
+        || same_existing_file(&a.target(), &b.target())
+        || (a.key.1 == b.key.1 && same_existing_file(&a.canon_parent, &b.canon_parent))
+}
+
 fn resolve_output_paths(
     input_path: &Path,
     out_json: Option<&Path>,
@@ -895,15 +901,17 @@ fn resolve_output_paths(
     if let Some(r) = &md_id {
         validate_output_filename(&r.file_name)?;
     }
-    if json_id.as_ref().is_some_and(|r| r.key == in_id.key)
-        || md_id.as_ref().is_some_and(|r| r.key == in_id.key)
-        || out_json.is_some_and(|p| same_existing_file(p, input_path))
-        || out_md.is_some_and(|p| same_existing_file(p, input_path))
+    if json_id
+        .as_ref()
+        .is_some_and(|r| same_resolved_target(r, &in_id))
+        || md_id
+            .as_ref()
+            .is_some_and(|r| same_resolved_target(r, &in_id))
     {
         return Err("output path must not equal input path".into());
     }
     if let (Some(j), Some(m)) = (&json_id, &md_id)
-        && (j.key == m.key || same_existing_file(&j.target(), &m.target()))
+        && same_resolved_target(j, m)
     {
         return Err("out_json and out_md must be distinct paths".into());
     }
@@ -1253,5 +1261,34 @@ mod tests {
                     .is_err_and(|e| e.contains("out_json and out_md must be distinct paths"))
             );
         }
+    }
+
+    #[test]
+    fn detects_casefold_parent_alias_collisions() {
+        let dir = TempDir::new();
+        let dir2 = TempDir::new();
+        let a = ResolvedPath {
+            canon_parent: dir.0.clone(),
+            file_name: "workpaper.json".into(),
+            key: (PathBuf::from("/casefold/Reports"), "workpaper.json".into()),
+        };
+        let b_same_dir = ResolvedPath {
+            canon_parent: dir.0.clone(),
+            file_name: "WORKPAPER.JSON".into(),
+            key: (PathBuf::from("/casefold/reports"), "workpaper.json".into()),
+        };
+        let b_diff_name = ResolvedPath {
+            canon_parent: dir.0.clone(),
+            file_name: "other.md".into(),
+            key: (PathBuf::from("/casefold/reports"), "other.md".into()),
+        };
+        let b_diff_dir = ResolvedPath {
+            canon_parent: dir2.0.clone(),
+            file_name: "workpaper.json".into(),
+            key: (PathBuf::from("/casefold/other"), "workpaper.json".into()),
+        };
+        assert!(same_resolved_target(&a, &b_same_dir));
+        assert!(!same_resolved_target(&a, &b_diff_name));
+        assert!(!same_resolved_target(&a, &b_diff_dir));
     }
 }
