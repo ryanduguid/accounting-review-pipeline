@@ -739,6 +739,9 @@ fn classify_upe_with_exposures(
         && b.movements.is_empty()
         && a.opening_balance_cents == a.closing_balance_cents
         && b.opening_balance_cents == b.closing_balance_cents;
+    if has_evidence_gaps {
+        investigation.push("Resolve reconciliation exceptions, rollforward variances or uncorroborated movements before practitioner Division 7A classification.".into());
+    }
     if static_upe_only {
         return classify_upe_only(a, b, anomalies);
     }
@@ -760,9 +763,6 @@ fn classify_upe_with_exposures(
             borrower.entity_id,
             borrower.entity_type
         ));
-    }
-    if has_evidence_gaps {
-        investigation.push("Resolve reconciliation exceptions, rollforward variances or uncorroborated movements before practitioner Division 7A classification.".into());
     }
     investigation.push("Distinguish UPE balances from separate advances/reversals and assess Bendel [2026] HCA 18, Subdivision EA, s 109K/s 109N and distributable surplus.".into());
     if a.entity_type == "private_company" && b.entity_type == "private_company" {
@@ -2063,8 +2063,42 @@ mod tests {
             d7.at("outcome")
                 .is_str("statutory_exception_review_required")
         );
-        let all_anom = pyjson::dumps(d7.at("potential_tax_anomalies"), true);
-        assert!(all_anom.contains(ENT_A) && all_anom.contains(ENT_B));
+        let anoms: Vec<String> = d7
+            .at("potential_tax_anomalies")
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(to_utf8_str)
+            .collect();
+        assert!(anoms.iter().any(|s| s.starts_with(&format!(
+            "Private company '{ENT_A}' shows qualified potential lending exposure"
+        ))));
+        assert!(anoms.iter().any(|s| s.starts_with(&format!(
+            "Private company '{ENT_B}' shows qualified potential lending exposure"
+        ))));
+        // S3: static UPE with reciprocal balance mismatch (has_evidence_gaps == true) still emits evidence-gap prompt.
+    }
+
+    #[test]
+    fn emits_evidence_gap_prompt_on_static_upe_mismatch() {
+        let s3 = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                5000,
+                5000,
+                "",
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "trust", -4000, -4000, "", ""),
+            "",
+        ))
+        .unwrap();
+        assert!(
+            s3.markdown
+                .contains("Resolve reconciliation exceptions, rollforward variances")
+        );
     }
 
     #[test]
