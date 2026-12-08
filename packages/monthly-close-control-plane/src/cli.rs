@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 28] = [
+const COMMANDS: [&str; 29] = [
     "review",
     "workbench",
     "view",
@@ -49,6 +49,7 @@ const COMMANDS: [&str; 28] = [
     "schedule-tieout",
     "bank-prep",
     "clearing-tieout",
+    "inter-entity-tieout",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -94,6 +95,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "schedule-tieout" => saved!("schedule-tieout"),
         "bank-prep" => saved!("bank-prep"),
         "clearing-tieout" => saved!("clearing-tieout"),
+        "inter-entity-tieout" => saved!("inter-entity-tieout"),
         _ => saved!("root"),
     }
 }
@@ -371,6 +373,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             ],
         ),
         "clearing-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
+        "inter-entity-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         _ => return None,
     })
 }
@@ -1281,6 +1284,18 @@ fn run_clearing_tieout(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&output.json))
 }
 
+fn run_inter_entity_tieout(args: &Arguments) -> Result<i32> {
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let output = crate::inter_entity_tieout::run_file(
+        &args.path("--input"),
+        out_json.as_deref(),
+        out_md.as_deref(),
+    )?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1306,6 +1321,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "clearing-tieout" {
         return run_with_result(command, || run_clearing_tieout(args));
+    }
+    if command == "inter-entity-tieout" {
+        return run_with_result(command, || run_inter_entity_tieout(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());

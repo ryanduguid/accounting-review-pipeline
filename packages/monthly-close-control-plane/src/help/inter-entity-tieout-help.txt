@@ -1,0 +1,14 @@
+usage: close-control inter-entity-tieout [-h] --input INPUT [--out-json PATH]
+                                         [--out-md PATH]
+
+Reconcile two-entity, single-currency reciprocal loan accounts in exact integer
+cents, emit Division 7A screening indicators (non-legal review aid only) and
+produce TPB(GS) 55/2026 JSON and Markdown workpaper evidence. Identifiers
+undergo format and heuristic PII screening only; sanitise source inputs
+upstream.
+
+options:
+  -h, --help         show this help message and exit
+  --input INPUT      inter-entity tie-out JSON input path
+  --out-json PATH    optional path to write the JSON workpaper
+  --out-md PATH      optional path to write the Markdown workpaper
