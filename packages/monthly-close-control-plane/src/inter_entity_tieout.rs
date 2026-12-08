@@ -196,12 +196,25 @@ fn validate_coded_id(value: &str, prefixes: &[&str], field: &str) -> Result<()> 
 }
 
 fn validate_currency(value: &str) -> Result<()> {
-    if value.len() != 3 || !value.bytes().all(|b| b.is_ascii_uppercase()) {
-        return Err(format!(
-            "currency must be a 3-letter uppercase ISO code, got '{value}'"
-        ));
+    if value != "AUD" {
+        return Err("v1 supports reporting currency 'AUD' only".into());
     }
     Ok(())
+}
+
+fn parse_period_start(doc: &Json, period_end: Date) -> Result<Option<Date>> {
+    match doc.get("period_start_date") {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => {
+            let s = to_utf8_str(v).ok_or("period_start_date must be an ISO date string or null")?;
+            let d =
+                isodate::date_fromisoformat(&s).ok_or("invalid ISO date for period_start_date")?;
+            if d > period_end {
+                return Err("period_start_date must not exceed reporting_period".into());
+            }
+            Ok(Some(d))
+        }
+    }
 }
 
 fn parse_max_timing_days(doc: &Json) -> Result<u32> {
@@ -213,7 +226,7 @@ fn parse_max_timing_days(doc: &Json) -> Result<u32> {
                 .and_then(ToPrimitive::to_i64)
                 .ok_or("max_timing_days must be an integer in 0..=31")?;
             if !(0..=31).contains(&n) {
-                return Err(format!("max_timing_days must be in 0..=31, got {n}"));
+                return Err("max_timing_days must be in 0..=31".into());
             }
             Ok(n as u32)
         }
@@ -246,7 +259,7 @@ fn parse_ai_declaration(doc: &Json) -> Result<String> {
         Some(v) => {
             let s = to_utf8_str(v).ok_or("ai_involvement_declaration must be a string")?;
             if !AI_DECLARATIONS.contains(&s.as_str()) {
-                return Err(format!("unsupported ai_involvement_declaration '{s}'"));
+                return Err("unsupported ai_involvement_declaration value".into());
             }
             Ok(s)
         }
@@ -264,50 +277,68 @@ fn parse_evidence(raw: &Json) -> Result<Vec<String>> {
     for item in arr {
         let tok = to_utf8_str(item).ok_or("evidence token must be a string")?;
         if !EVIDENCE_TOKENS.contains(&tok.as_str()) {
-            return Err(format!("unsupported evidence token '{tok}'"));
+            return Err("unsupported evidence token".into());
         }
         out.insert(tok);
+    }
+    if out.contains("none") && out.len() > 1 {
+        return Err(
+            "evidence array cannot combine 'none' with positive evidence categories".into(),
+        );
     }
     Ok(out.into_iter().collect())
 }
 
-fn parse_movements(raw_entity: &Json, entity_id: &str) -> Result<(Vec<Movement>, i64)> {
+fn parse_movement(raw: &Json, period_end: Date, period_start: Option<Date>) -> Result<Movement> {
+    let tx_id = req_str(raw, "tx_id")?;
+    validate_coded_id(&tx_id, TX_PREFIXES, "tx_id")?;
+    let date_str = req_str(raw, "date")?;
+    let date = isodate::date_fromisoformat(&date_str).ok_or("invalid ISO date in movement")?;
+    if date > period_end {
+        return Err("movement date exceeds reporting_period cutoff".into());
+    }
+    if period_start.is_some_and(|s| date < s) {
+        return Err("movement date precedes period_start_date".into());
+    }
+    let amount_cents = req_i64(raw, "amount_cents")?;
+    let reference = req_str(raw, "reference")?;
+    if !reference.is_empty() {
+        validate_coded_id(&reference, REF_PREFIXES, "reference")?;
+    }
+    Ok(Movement {
+        tx_id,
+        date_str,
+        date,
+        amount_cents,
+        reference,
+        evidence: parse_evidence(raw)?,
+        out_of_scope: opt_bool(raw, "out_of_scope")?,
+    })
+}
+
+fn parse_movements(
+    raw_entity: &Json,
+    period_end: Date,
+    period_start: Option<Date>,
+) -> Result<(Vec<Movement>, i64)> {
     let arr = raw_entity
         .get("movements")
         .and_then(Json::as_array)
         .ok_or("entity missing 'movements' array")?;
     let mut seen_tx = BTreeSet::new();
     let mut movements = Vec::with_capacity(arr.len());
-    let mut sum_cents: i64 = 0;
+    let mut sum_i128: i128 = 0;
     for raw in arr {
-        let tx_id = req_str(raw, "tx_id")?;
-        validate_coded_id(&tx_id, TX_PREFIXES, "tx_id")?;
-        if !seen_tx.insert(tx_id.clone()) {
-            return Err(format!("duplicate tx_id '{tx_id}' in '{entity_id}'"));
+        let mv = parse_movement(raw, period_end, period_start)?;
+        if !seen_tx.insert(mv.tx_id.clone()) {
+            return Err("duplicate tx_id within entity ledger".into());
         }
-        let date_str = req_str(raw, "date")?;
-        let date = isodate::date_fromisoformat(&date_str)
-            .ok_or_else(|| format!("invalid ISO date '{date_str}' in movement '{tx_id}'"))?;
-        let amount_cents = req_i64(raw, "amount_cents")?;
-        sum_cents = sum_cents
-            .checked_add(amount_cents)
-            .ok_or("movement sum overflowed i64 cents")?;
-        let reference = req_str(raw, "reference")?;
-        if !reference.is_empty() {
-            validate_coded_id(&reference, REF_PREFIXES, "reference")?;
-        }
-        let evidence = parse_evidence(raw)?;
-        let out_of_scope = opt_bool(raw, "out_of_scope")?;
-        movements.push(Movement {
-            tx_id,
-            date_str,
-            date,
-            amount_cents,
-            reference,
-            evidence,
-            out_of_scope,
-        });
+        sum_i128 = sum_i128
+            .checked_add(i128::from(mv.amount_cents))
+            .ok_or("movement sum overflowed i128 cents")?;
+        movements.push(mv);
     }
+    let sum_cents = i64::try_from(sum_i128).map_err(|_| "movement sum overflowed i64 cents")?;
     movements.sort_by(|a, b| {
         (&a.date_str, &a.tx_id, a.amount_cents, &a.reference).cmp(&(
             &b.date_str,
@@ -322,6 +353,8 @@ fn parse_movements(raw_entity: &Json, entity_id: &str) -> Result<(Vec<Movement>,
 fn parse_entity(
     raw: &Json,
     expected_period: &str,
+    period_end: Date,
+    period_start: Option<Date>,
     expected_currency: &str,
 ) -> Result<EntityLedger> {
     let entity_id = req_str(raw, "entity_id")?;
@@ -330,19 +363,15 @@ fn parse_entity(
     audit_log::validate_prefixed_opaque(&counterparty_id, "ent_", "counterparty_id")?;
     let entity_type = req_str(raw, "entity_type")?;
     if !ENTITY_TYPES.contains(&entity_type.as_str()) {
-        return Err(format!("unsupported entity_type '{entity_type}'"));
+        return Err("unsupported entity_type value".into());
     }
     let period = req_str(raw, "reporting_period")?;
     if period != expected_period {
-        return Err(format!(
-            "entity '{entity_id}' reporting_period '{period}' does not match '{expected_period}'"
-        ));
+        return Err("entity reporting_period does not match top-level reporting_period".into());
     }
     let currency = req_str(raw, "currency")?;
     if currency != expected_currency {
-        return Err(format!(
-            "multi-currency is out of scope: entity '{entity_id}' currency '{currency}' != '{expected_currency}'"
-        ));
+        return Err("multi-currency is out of scope: entity currency does not match".into());
     }
     let account_code = req_str(raw, "account_code")?;
     validate_account_code(&account_code)?;
@@ -352,7 +381,7 @@ fn parse_entity(
     validate_sha256_hex(&source_fingerprint, "source_fingerprint")?;
     let loan_agreement_on_file = opt_bool(raw, "loan_agreement_on_file")?;
     let is_upe_balance = opt_bool(raw, "is_upe_balance")?;
-    let (movements, movement_sum) = parse_movements(raw, &entity_id)?;
+    let (movements, movement_sum) = parse_movements(raw, period_end, period_start)?;
     let computed_closing_cents = opening_balance_cents
         .checked_add(movement_sum)
         .ok_or("computed closing balance overflowed i64 cents")?;
@@ -424,7 +453,9 @@ fn match_single_pair(a: &Movement, b: &Movement, max_timing_days: u32) -> Result
         let (status, reason) = if a.has_corroboration() && b.has_corroboration() {
             (
                 MatchStatus::TimingDifference,
-                format!("corroborated timing difference within {max_timing_days}-day window"),
+                format!(
+                    "caller-declared corroborating evidence within {max_timing_days}-day window (unverified)"
+                ),
             )
         } else {
             (
@@ -477,12 +508,14 @@ fn push_ambiguous_group(
     as_s: &[&Movement],
     bs_s: &[&Movement],
 ) -> Result<()> {
-    let mut net: i64 = 0;
+    let mut net_i128: i128 = 0;
     for m in as_s.iter().chain(bs_s.iter()) {
-        net = net
-            .checked_add(m.amount_cents)
-            .ok_or("ambiguous group net amount overflowed i64 cents")?;
+        net_i128 = net_i128
+            .checked_add(i128::from(m.amount_cents))
+            .ok_or("ambiguous group net amount overflowed i128 cents")?;
     }
+    let net =
+        i64::try_from(net_i128).map_err(|_| "ambiguous group net amount overflowed i64 cents")?;
     items.push(MatchItem {
         status: MatchStatus::Ambiguous,
         reference,
@@ -579,13 +612,20 @@ fn classify_groups(
     Ok(items)
 }
 
+fn has_company_lending_exposure(e: &EntityLedger) -> bool {
+    e.entity_type == "private_company"
+        && (e.opening_balance_cents > 0
+            || e.closing_balance_cents > 0
+            || e.movements.iter().any(|m| m.amount_cents > 0))
+}
+
 fn find_company_lender<'a>(
     a: &'a EntityLedger,
     b: &'a EntityLedger,
 ) -> Option<(&'a EntityLedger, &'a EntityLedger)> {
-    if a.entity_type == "private_company" && a.closing_balance_cents > 0 {
+    if has_company_lending_exposure(a) {
         Some((a, b))
-    } else if b.entity_type == "private_company" && b.closing_balance_cents > 0 {
+    } else if has_company_lending_exposure(b) {
         Some((b, a))
     } else {
         None
@@ -613,28 +653,42 @@ fn classify_company_lender(
     }
 }
 
+fn classify_upe_only(
+    a: &EntityLedger,
+    b: &EntityLedger,
+    anomalies: &mut Vec<String>,
+) -> &'static str {
+    anomalies.push(
+        "Unpaid present entitlement (UPE) flagged; practitioner review required regardless of closing balance direction."
+            .into(),
+    );
+    if a.entity_type == "private_company" && b.entity_type == "private_company" {
+        "statutory_exception_review_required"
+    } else {
+        "potential_div7a_review_required"
+    }
+}
+
 fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> Div7aScreening {
-    let mut facts = vec![
-        format!(
-            "Entity '{}' ({}) closing balance: {}",
-            a.entity_id,
-            a.entity_type,
-            format_cents(a.closing_balance_cents)
-        ),
-        format!(
-            "Entity '{}' ({}) closing balance: {}",
-            b.entity_id,
-            b.entity_type,
-            format_cents(b.closing_balance_cents)
-        ),
-    ];
-    let mut anomalies = Vec::new();
-    let mut investigation = Vec::new();
+    let mut facts = [a, b]
+        .iter()
+        .map(|e| {
+            format!(
+                "Entity '{}' ({}) opening {} / closing {}",
+                e.entity_id,
+                e.entity_type,
+                format_cents(e.opening_balance_cents),
+                format_cents(e.closing_balance_cents)
+            )
+        })
+        .collect::<Vec<_>>();
+    let (mut anomalies, mut investigation) = (Vec::new(), Vec::new());
     let mut notices = vec![
         "An accounting debit/receivable balance is NOT a Division 7A legal determination.".into(),
         BENDEL_NOTICE.into(),
     ];
-    if a.is_upe_balance || b.is_upe_balance {
+    let has_upe = a.is_upe_balance || b.is_upe_balance;
+    if has_upe {
         facts.push(
             "At least one entity balance is flagged as an unpaid present entitlement (UPE).".into(),
         );
@@ -643,15 +697,15 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
     let outcome = if a.entity_type == "unknown" || b.entity_type == "unknown" {
         investigation.push("Establish legal entity types and associate relationships before Division 7A assessment.".into());
         "entity_relationship_unknown"
-    } else if let Some((company, borrower)) = find_company_lender(a, b) {
+    } else if let Some((co, br)) = find_company_lender(a, b) {
         anomalies.push(format!(
-            "Private company '{}' holds a net accounting receivable of {} from '{}' ({}).",
-            company.entity_id,
-            format_cents(company.closing_balance_cents),
-            borrower.entity_id,
-            borrower.entity_type
+            "Private company '{}' shows lending exposure (opening {}, closing {}, in-period advances={}) with '{}' ({}).",
+            co.entity_id, format_cents(co.opening_balance_cents), format_cents(co.closing_balance_cents),
+            co.movements.iter().any(|m| m.amount_cents > 0), br.entity_id, br.entity_type
         ));
-        classify_company_lender(company, borrower, has_evidence_gaps, &mut investigation)
+        classify_company_lender(co, br, has_evidence_gaps, &mut investigation)
+    } else if has_upe {
+        classify_upe_only(a, b, &mut anomalies)
     } else {
         notices.push(NO_INDICATOR_NOTICE.into());
         "no_screening_indicator_detected"
@@ -663,6 +717,25 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
         facts_requiring_investigation: investigation,
         legal_notices: notices,
     }
+}
+
+fn movement_to_json(m: &Movement, entity_id: &str) -> Json {
+    Json::object([
+        ("entity_id", Json::str(entity_id)),
+        ("tx_id", Json::str(&m.tx_id)),
+        ("date", Json::str(&m.date_str)),
+        ("amount_cents", Json::int(m.amount_cents)),
+        ("reference", Json::str(&m.reference)),
+        (
+            "caller_declared_evidence",
+            Json::Array(m.evidence.iter().map(|s| Json::str(s)).collect()),
+        ),
+        (
+            "evidence_verification_status",
+            Json::str("caller_declared_unverified"),
+        ),
+        ("out_of_scope", Json::Bool(m.out_of_scope)),
+    ])
 }
 
 fn entity_to_json(e: &EntityLedger) -> Json {
@@ -730,17 +803,22 @@ fn div7a_to_json(s: &Div7aScreening) -> Json {
     ])
 }
 
+const SCOPE_LIMITATIONS: &[&str] = &[
+    "Bounded v1 scope: 2 entities and 1 reporting currency (AUD) only.",
+    "Sign convention: net receivable/asset positive; net payable/liability negative; mirror closing balances sum to zero.",
+    "Deferred: multi-currency, triangular intercompany, group consolidation, elimination journals and automatic tax determinations.",
+    "Evidence tokens are caller-declared and unverified; independent source verification remains required.",
+];
+
 struct SummaryMeta<'a> {
     status: &'a str,
-    reporting_period: &'a str,
-    currency: &'a str,
-    max_timing_days: u32,
+    cfg: &'a RunConfig,
     net_closing_difference_cents: i64,
     exception_count: i64,
     evidence_sha256: &'a str,
 }
 
-fn render_matches_and_div7a(md: &mut String, matches: &[MatchItem], div7a: &Div7aScreening) {
+fn render_matches(md: &mut String, matches: &[MatchItem]) {
     let _ = writeln!(md, "## Movement Matching Results\n");
     for m in matches {
         let r = if m.reference.is_empty() {
@@ -748,48 +826,57 @@ fn render_matches_and_div7a(md: &mut String, matches: &[MatchItem], div7a: &Div7
         } else {
             &m.reference
         };
+        let a_ids = if m.entity_a_tx_ids.is_empty() {
+            "-".to_string()
+        } else {
+            m.entity_a_tx_ids.join(",")
+        };
+        let b_ids = if m.entity_b_tx_ids.is_empty() {
+            "-".to_string()
+        } else {
+            m.entity_b_tx_ids.join(",")
+        };
+        let days = m
+            .day_difference
+            .map_or_else(|| "n/a".to_string(), |d| format!("{d}d"));
         let _ = writeln!(
             md,
-            "- `{}` ref `{r}` (variance {}): {}",
+            "- `{}` ref `{r}` (A: `{a_ids}`, B: `{b_ids}`, day_diff: `{days}`, variance {}): {}",
             m.status.as_str(),
             format_cents(m.variance_cents),
             m.reason
         );
     }
+}
+
+fn render_div7a_and_scope(md: &mut String, div7a: &Div7aScreening) {
     let _ = writeln!(md, "\n## Division 7A Screening Indicator\n");
     let _ = writeln!(
         md,
         "- Screening outcome: `{}` (practitioner classification required)",
         div7a.outcome
     );
+    for a in &div7a.potential_tax_anomalies {
+        let _ = writeln!(md, "- Potential tax anomaly: {a}");
+    }
+    for inv in &div7a.facts_requiring_investigation {
+        let _ = writeln!(md, "- Investigation required: {inv}");
+    }
     for n in &div7a.legal_notices {
-        let _ = writeln!(md, "- {n}");
+        let _ = writeln!(md, "- Notice: {n}");
+    }
+    let _ = writeln!(md, "\n## Scope Limitations\n");
+    for lim in SCOPE_LIMITATIONS {
+        let _ = writeln!(md, "- {lim}");
     }
 }
 
-fn render_markdown(
+fn render_entity_table(
+    md: &mut String,
     meta: &SummaryMeta<'_>,
     a: &EntityLedger,
     b: &EntityLedger,
-    matches: &[MatchItem],
-    div7a: &Div7aScreening,
-) -> String {
-    let mut md = String::new();
-    let _ = writeln!(md, "# Inter-Entity Reciprocal Loan Tie-Out Workpaper\n");
-    let _ = writeln!(md, "**Overall status: {}**\n", meta.status);
-    let _ = writeln!(md, "{REVIEW_NOTICE}\n");
-    let _ = writeln!(md, "## Scope, Integrity and TPB(GS) 55/2026 Governance\n");
-    let _ = writeln!(
-        md,
-        "- Reporting period: `{}` | Currency: `{}` | Max timing window: `{} days`",
-        meta.reporting_period, meta.currency, meta.max_timing_days
-    );
-    let _ = writeln!(md, "- Evidence SHA-256: `{}`", meta.evidence_sha256);
-    let _ = writeln!(md, "- Digest scope: {DIGEST_SCOPE_NOTICE}");
-    let _ = writeln!(
-        md,
-        "- Approval envelope: `pending_independent_review` (independent reviewer sign-off required; any change to `evidence_sha256` invalidates approval).\n"
-    );
+) {
     let _ = writeln!(md, "## Entity Balance Summary\n");
     let _ = writeln!(
         md,
@@ -815,7 +902,46 @@ fn render_markdown(
         format_cents(meta.net_closing_difference_cents),
         meta.exception_count
     );
-    render_matches_and_div7a(&mut md, matches, div7a);
+}
+
+fn render_markdown(
+    meta: &SummaryMeta<'_>,
+    a: &EntityLedger,
+    b: &EntityLedger,
+    matches: &[MatchItem],
+    div7a: &Div7aScreening,
+) -> String {
+    let mut md = String::new();
+    let _ = writeln!(md, "# Inter-Entity Reciprocal Loan Tie-Out Workpaper\n");
+    let _ = writeln!(md, "**Overall status: {}**\n", meta.status);
+    let _ = writeln!(md, "{REVIEW_NOTICE}\n");
+    let _ = writeln!(md, "## Scope, Integrity and TPB(GS) 55/2026 Governance\n");
+    let _ = writeln!(
+        md,
+        "- Reporting period: `{}` | Currency: `{}` | Max timing window: `{} days`",
+        meta.cfg.reporting_period, meta.cfg.currency, meta.cfg.max_timing_days
+    );
+    let _ = writeln!(
+        md,
+        "- Engine: `{}` | Policy: `{MATCHING_POLICY_VERSION}` | Statutory snapshot: `{}` | AI declaration: `{}`",
+        env!("CARGO_PKG_VERSION"),
+        meta.cfg.statutory_snapshot_id,
+        meta.cfg.ai_involvement_declaration
+    );
+    let _ = writeln!(md, "- Evidence SHA-256: `{}`", meta.evidence_sha256);
+    let _ = writeln!(
+        md,
+        "- Source fingerprints: `{}`=`{}`, `{}`=`{}`",
+        a.entity_id, a.source_fingerprint, b.entity_id, b.source_fingerprint
+    );
+    let _ = writeln!(md, "- Digest scope: {DIGEST_SCOPE_NOTICE}");
+    let _ = writeln!(
+        md,
+        "- Approval envelope: `pending_independent_review` (independent reviewer sign-off required; any change to `evidence_sha256` invalidates approval).\n"
+    );
+    render_entity_table(&mut md, meta, a, b);
+    render_matches(&mut md, matches);
+    render_div7a_and_scope(&mut md, div7a);
     md
 }
 
@@ -906,28 +1032,12 @@ fn build_exceptions_section(exceptions: Vec<Json>) -> Json {
         ("exceptions", Json::Array(exceptions)),
         (
             "scope_limitations",
-            Json::Array(vec![
-                Json::str("Bounded v1 scope: 2 entities and 1 reporting currency only."),
-                Json::str(
-                    "Sign convention: net receivable/asset positive; net payable/liability negative; mirror closing balances sum to zero.",
-                ),
-                Json::str(
-                    "Deferred: multi-currency, triangular intercompany, group consolidation, elimination journals and automatic tax determinations.",
-                ),
-            ]),
+            Json::Array(SCOPE_LIMITATIONS.iter().map(|s| Json::str(s)).collect()),
         ),
     ])
 }
 
-fn build_evidence_payload(
-    cfg: &RunConfig,
-    a: &EntityLedger,
-    b: &EntityLedger,
-    summary: Json,
-    matches: &[MatchItem],
-    exceptions: Vec<Json>,
-    div7a: &Div7aScreening,
-) -> Json {
+fn build_fingerprints_and_txs(cfg: &RunConfig, a: &EntityLedger, b: &EntityLedger) -> (Json, Json) {
     let fps = Json::object([
         ("input_sha256", Json::str(&cfg.input_sha256)),
         (
@@ -939,6 +1049,29 @@ fn build_evidence_payload(
             Json::str(&b.source_fingerprint),
         ),
     ]);
+    let txs: Vec<Json> = a
+        .movements
+        .iter()
+        .map(|m| movement_to_json(m, &a.entity_id))
+        .chain(
+            b.movements
+                .iter()
+                .map(|m| movement_to_json(m, &b.entity_id)),
+        )
+        .collect();
+    (fps, Json::Array(txs))
+}
+
+fn build_evidence_payload(
+    cfg: &RunConfig,
+    a: &EntityLedger,
+    b: &EntityLedger,
+    summary: Json,
+    matches: &[MatchItem],
+    exceptions: Vec<Json>,
+    div7a: &Div7aScreening,
+) -> Json {
+    let (fps, txs) = build_fingerprints_and_txs(cfg, a, b);
     Json::object([
         ("schema_version", Json::int(1)),
         ("engine_version", Json::str(env!("CARGO_PKG_VERSION"))),
@@ -962,6 +1095,7 @@ fn build_evidence_payload(
             "entity_mappings",
             Json::Array(vec![entity_to_json(a), entity_to_json(b)]),
         ),
+        ("transactions", txs),
         ("reconciliation_summary", summary),
         (
             "match_results",
@@ -1011,9 +1145,7 @@ fn build_output(
     ]);
     let meta = SummaryMeta {
         status,
-        reporting_period: &cfg.reporting_period,
-        currency: &cfg.currency,
-        max_timing_days: cfg.max_timing_days,
+        cfg,
         net_closing_difference_cents: net_diff,
         exception_count: exception_count as i64,
         evidence_sha256: &evidence_sha256,
@@ -1030,21 +1162,12 @@ fn build_output(
     InterEntityTieoutOutput { json, markdown }
 }
 
-pub fn run_from_str(raw: &str) -> Result<InterEntityTieoutOutput> {
-    let doc = pyjson::loads(raw).map_err(|e| format!("invalid inter-entity-tieout JSON: {e:?}"))?;
-    let reporting_period = req_str(&doc, "reporting_period")?;
-    isodate::date_fromisoformat(&reporting_period)
-        .ok_or_else(|| format!("invalid ISO date '{reporting_period}' for reporting_period"))?;
-    let currency = req_str(&doc, "currency")?;
-    validate_currency(&currency)?;
-    let cfg = RunConfig {
-        reporting_period,
-        currency,
-        max_timing_days: parse_max_timing_days(&doc)?,
-        statutory_snapshot_id: parse_snapshot_id(&doc)?,
-        ai_involvement_declaration: parse_ai_declaration(&doc)?,
-        input_sha256: crate::sha256(raw.as_bytes()),
-    };
+fn parse_pair_entities(
+    doc: &Json,
+    cfg: &RunConfig,
+    period_end: Date,
+    period_start: Option<Date>,
+) -> Result<(EntityLedger, EntityLedger)> {
     let entities_arr = doc
         .get("entities")
         .and_then(Json::as_array)
@@ -1055,8 +1178,20 @@ pub fn run_from_str(raw: &str) -> Result<InterEntityTieoutOutput> {
             entities_arr.len()
         ));
     }
-    let mut a = parse_entity(&entities_arr[0], &cfg.reporting_period, &cfg.currency)?;
-    let mut b = parse_entity(&entities_arr[1], &cfg.reporting_period, &cfg.currency)?;
+    let mut a = parse_entity(
+        &entities_arr[0],
+        &cfg.reporting_period,
+        period_end,
+        period_start,
+        &cfg.currency,
+    )?;
+    let mut b = parse_entity(
+        &entities_arr[1],
+        &cfg.reporting_period,
+        period_end,
+        period_start,
+        &cfg.currency,
+    )?;
     if a.entity_id == b.entity_id {
         return Err("entities must have distinct entity_id values".into());
     }
@@ -1066,6 +1201,26 @@ pub fn run_from_str(raw: &str) -> Result<InterEntityTieoutOutput> {
     if a.entity_id > b.entity_id {
         std::mem::swap(&mut a, &mut b);
     }
+    Ok((a, b))
+}
+
+pub fn run_from_str(raw: &str) -> Result<InterEntityTieoutOutput> {
+    let doc = pyjson::loads(raw).map_err(|e| format!("invalid inter-entity-tieout JSON: {e:?}"))?;
+    let reporting_period = req_str(&doc, "reporting_period")?;
+    let period_end = isodate::date_fromisoformat(&reporting_period)
+        .ok_or("invalid ISO date for reporting_period")?;
+    let period_start = parse_period_start(&doc, period_end)?;
+    let currency = req_str(&doc, "currency")?;
+    validate_currency(&currency)?;
+    let cfg = RunConfig {
+        reporting_period,
+        currency,
+        max_timing_days: parse_max_timing_days(&doc)?,
+        statutory_snapshot_id: parse_snapshot_id(&doc)?,
+        ai_involvement_declaration: parse_ai_declaration(&doc)?,
+        input_sha256: crate::sha256(raw.as_bytes()),
+    };
+    let (a, b) = parse_pair_entities(&doc, &cfg, period_end, period_start)?;
     let net_diff = a
         .closing_balance_cents
         .checked_add(b.closing_balance_cents)
@@ -1348,5 +1503,202 @@ mod tests {
         );
         assert!(run_file(&inp, Some(&inp), None).is_err());
         assert!(run_file(&dir.join("missing.json"), None, None).is_err());
+    }
+
+    #[test]
+    fn enforces_period_cutoff_dates() {
+        let post_a = r#"{"tx_id":"TX-001","date":"2026-07-15","amount_cents":10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let post_b = r#"{"tx_id":"TX-002","date":"2026-07-15","amount_cents":-10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let ea = ent(ENT_A, ENT_B, "trust", 0, 10000, post_a, "");
+        let eb = ent(ENT_B, ENT_A, "trust", 0, -10000, post_b, "");
+        assert!(run_from_str(&pair_doc(&ea, &eb, "")).is_err());
+        let pre_a = r#"{"tx_id":"TX-001","date":"2026-05-31","amount_cents":1000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let ea_pre = ent(ENT_A, ENT_B, "trust", 0, 1000, pre_a, "");
+        let eb_zero = ent(ENT_B, ENT_A, "trust", 0, 0, "", "");
+        assert!(
+            run_from_str(&pair_doc(
+                &ea_pre,
+                &eb_zero,
+                r#","period_start_date":"2026-06-01""#
+            ))
+            .is_err()
+        );
+        assert!(
+            run_from_str(&pair_doc(
+                &eb_zero,
+                &eb_zero,
+                r#","period_start_date":"2026-07-01""#
+            ))
+            .is_err()
+        );
+        assert!(
+            run_from_str(&pair_doc(&eb_zero, &eb_zero, r#","period_start_date":123"#)).is_err()
+        );
+        assert!(
+            run_from_str(&pair_doc(
+                &eb_zero,
+                &eb_zero,
+                r#","period_start_date":"bad""#
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn accumulates_movements_with_order_independent_i128() {
+        let eb_zero = ent(ENT_B, ENT_A, "trust", 0, 0, "", "");
+        let p1 = r#"{"tx_id":"TX-001","date":"2026-06-01","amount_cents":9223372036854775807,"reference":""},{"tx_id":"TX-002","date":"2026-06-01","amount_cents":1,"reference":""},{"tx_id":"TX-003","date":"2026-06-01","amount_cents":-1,"reference":""}"#;
+        let p2 = r#"{"tx_id":"TX-001","date":"2026-06-01","amount_cents":9223372036854775807,"reference":""},{"tx_id":"TX-003","date":"2026-06-01","amount_cents":-1,"reference":""},{"tx_id":"TX-002","date":"2026-06-01","amount_cents":1,"reference":""}"#;
+        let r1 = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, i64::MAX, p1, ""),
+            &eb_zero,
+            "",
+        ))
+        .unwrap();
+        let r2 = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, i64::MAX, p2, ""),
+            &eb_zero,
+            "",
+        ))
+        .unwrap();
+        assert_eq!(
+            pyjson::dumps(r1.json.at("evidence_payload").at("entity_mappings"), true),
+            pyjson::dumps(r2.json.at("evidence_payload").at("entity_mappings"), true)
+        );
+    }
+
+    #[test]
+    fn screens_upe_and_in_period_div7a_exposures() {
+        let upe = r#","is_upe_balance":true"#;
+        assert_div7a(
+            "trust",
+            "private_company",
+            (0, 0),
+            (upe, ""),
+            "potential_div7a_review_required",
+        );
+        assert_div7a(
+            "private_company",
+            "private_company",
+            (0, 0),
+            (upe, ""),
+            "statutory_exception_review_required",
+        );
+        let rep_a = r#"{"tx_id":"TX-001","date":"2026-06-01","amount_cents":10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-002","date":"2026-06-15","amount_cents":-10000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let rep_b = r#"{"tx_id":"TX-011","date":"2026-06-01","amount_cents":-10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-012","date":"2026-06-15","amount_cents":10000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let repaid = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", 0, 0, rep_a, ""),
+            &ent(ENT_B, ENT_A, "trust", 0, 0, rep_b, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(repaid.json.at("status").is_str("REVIEW"));
+        assert!(
+            repaid
+                .json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("loan_documentation_required")
+        );
+        let rev_a = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":-10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let rev_b = r#"{"tx_id":"TX-011","date":"2026-06-10","amount_cents":10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let loan = r#","loan_agreement_on_file":true"#;
+        let rev = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", 5000, -5000, rev_a, loan),
+            &ent(ENT_B, ENT_A, "trust", -5000, 5000, rev_b, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(rev.json.at("status").is_str("REVIEW"));
+        assert!(
+            rev.json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("potential_div7a_review_required")
+        );
+    }
+
+    #[test]
+    fn verifies_determinism_digest_and_markdown_completeness() {
+        let ma = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let mb = r#"{"tx_id":"TX-002","date":"2026-06-12","amount_cents":-5000,"reference":"REF-001","evidence":["remittance_advice"]}"#;
+        let opt = r#","statutory_snapshot_id":"AU-2026-06","ai_involvement_declaration":"human_prepared_only""#;
+        let doc1 = pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", 0, 5000, ma, ""),
+            &ent(ENT_B, ENT_A, "trust", 0, -5000, mb, ""),
+            opt,
+        );
+        let o1 = run_from_str(&doc1).unwrap();
+        let o2 = run_from_str(&doc1).unwrap();
+        let d1 = to_utf8_str(o1.json.at("evidence_sha256")).unwrap();
+        assert_eq!(d1, to_utf8_str(o2.json.at("evidence_sha256")).unwrap());
+        assert_eq!(
+            d1,
+            crate::sha256(pyjson::dumps(o1.json.at("evidence_payload"), true).as_bytes())
+        );
+        let mut edited = o1.json.clone();
+        edited.set(
+            "approval_envelope",
+            Json::object([("reviewer_identity", Json::str("rev_1"))]),
+        );
+        assert_eq!(
+            crate::sha256(pyjson::dumps(edited.at("evidence_payload"), true).as_bytes()),
+            d1
+        );
+        assert_ne!(
+            d1,
+            to_utf8_str(
+                run_from_str(&doc1.replace("5000", "6000"))
+                    .unwrap()
+                    .json
+                    .at("evidence_sha256")
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            o1.json
+                .at("evidence_payload")
+                .at("transactions")
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_markdown_fields(&o1.markdown);
+    }
+
+    fn assert_markdown_fields(md: &str) {
+        for needle in [
+            "TX-001",
+            "TX-002",
+            "2d",
+            "AU-2026-06",
+            "human_prepared_only",
+            MATCHING_POLICY_VERSION,
+            "Potential tax anomaly:",
+            "Investigation required:",
+            "Scope Limitations",
+        ] {
+            assert!(md.contains(needle), "missing {needle}");
+        }
+    }
+
+    #[test]
+    fn rejects_contradictory_evidence_and_redacts_diagnostics() {
+        let mv = r#"{"tx_id":"TX-001","date":"2026-06-01","amount_cents":0,"reference":"","evidence":["none","bank_transfer_receipt"]}"#;
+        let contra = pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, 0, mv, ""),
+            &ent(ENT_B, ENT_A, "trust", 0, 0, "", ""),
+            "",
+        );
+        assert!(run_from_str(&contra).is_err());
+        let bad_cur = run_from_str(
+            r#"{"reporting_period":"2026-06-30","currency":"SECRET_USD","entities":[]}"#,
+        )
+        .err()
+        .unwrap();
+        assert!(!bad_cur.contains("SECRET_USD"));
     }
 }
