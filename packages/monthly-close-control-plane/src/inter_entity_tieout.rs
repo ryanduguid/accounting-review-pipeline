@@ -723,19 +723,54 @@ fn classify_upe_only(
     }
 }
 
+fn classify_upe_with_exposures(
+    a: &EntityLedger,
+    b: &EntityLedger,
+    exposures: &[(&EntityLedger, &EntityLedger, LendingExposure)],
+    anomalies: &mut Vec<String>,
+    investigation: &mut Vec<String>,
+) -> &'static str {
+    let static_upe_only = !a.loan_agreement_on_file
+        && !b.loan_agreement_on_file
+        && a.movements.is_empty()
+        && b.movements.is_empty();
+    if static_upe_only {
+        return classify_upe_only(a, b, anomalies);
+    }
+    anomalies.push(
+        "UPE flagged alongside movements or a loan agreement; per Commissioner of Taxation v Bendel [2026] HCA 18 an accounting UPE is not automatically a Division 7A loan, but this input cannot distinguish UPE-only from a separate or mixed lending arrangement without practitioner verification."
+            .into(),
+    );
+    for &(company, borrower, _) in exposures {
+        anomalies.push(format!(
+            "Private company '{}' shows qualified potential lending exposure alongside UPE flag (opening {}, closing {}) with '{}' ({}).",
+            company.entity_id,
+            format_cents(company.opening_balance_cents),
+            format_cents(company.closing_balance_cents),
+            borrower.entity_id,
+            borrower.entity_type
+        ));
+    }
+    investigation.push("Distinguish UPE balances from separate advances/reversals and assess Bendel [2026] HCA 18, Subdivision EA, s 109K/s 109N and distributable surplus.".into());
+    if a.entity_type == "private_company" && b.entity_type == "private_company" {
+        "statutory_exception_review_required"
+    } else {
+        "potential_div7a_review_required"
+    }
+}
+
+fn entity_fact_line(e: &EntityLedger) -> String {
+    format!(
+        "Entity '{}' ({}) opening {} / closing {}",
+        e.entity_id,
+        e.entity_type,
+        format_cents(e.opening_balance_cents),
+        format_cents(e.closing_balance_cents)
+    )
+}
+
 fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> Div7aScreening {
-    let mut facts = [a, b]
-        .iter()
-        .map(|e| {
-            format!(
-                "Entity '{}' ({}) opening {} / closing {}",
-                e.entity_id,
-                e.entity_type,
-                format_cents(e.opening_balance_cents),
-                format_cents(e.closing_balance_cents)
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut facts = vec![entity_fact_line(a), entity_fact_line(b)];
     let (mut anomalies, mut investigation) = (Vec::new(), Vec::new());
     let mut notices = vec![
         "An accounting debit/receivable balance is NOT a Division 7A legal determination.".into(),
@@ -752,18 +787,22 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
     let outcome = if a.entity_type == "unknown" || b.entity_type == "unknown" {
         investigation.push("Establish legal entity types and associate relationships before Division 7A assessment.".into());
         "entity_relationship_unknown"
-    } else if has_upe && !a.loan_agreement_on_file && !b.loan_agreement_on_file {
-        classify_upe_only(a, b, &mut anomalies)
-    } else if !exposures.is_empty() {
+    } else if exposures.is_empty() {
+        if has_upe {
+            classify_upe_only(a, b, &mut anomalies)
+        } else {
+            notices.push(NO_INDICATOR_NOTICE.into());
+            "no_screening_indicator_detected"
+        }
+    } else if has_upe {
+        classify_upe_with_exposures(a, b, &exposures, &mut anomalies, &mut investigation)
+    } else {
         classify_company_exposures(
             &exposures,
             has_evidence_gaps,
             &mut anomalies,
             &mut investigation,
         )
-    } else {
-        notices.push(NO_INDICATOR_NOTICE.into());
-        "no_screening_indicator_detected"
     };
     Div7aScreening {
         outcome,
@@ -1889,9 +1928,96 @@ mod tests {
             d7.at("outcome")
                 .is_str("statutory_exception_review_required")
         );
-        assert_eq!(
-            d7.at("potential_tax_anomalies").as_array().unwrap().len(),
-            2
+        let anom = d7.at("potential_tax_anomalies").as_array().unwrap();
+        assert_eq!(anom.len(), 2);
+        let s0 = to_utf8_str(&anom[0]).unwrap();
+        let s1 = to_utf8_str(&anom[1]).unwrap();
+        assert!(s0.contains(ENT_A) && s0.contains("definite lending exposure"));
+        assert!(s1.contains(ENT_B) && s1.contains("definite lending exposure"));
+    }
+
+    #[test]
+    fn guards_upe_payable_with_loan_agreement_against_false_pass() {
+        let c1 = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                -1000,
+                -1000,
+                "",
+                r#","loan_agreement_on_file":true"#,
+            ),
+            &ent(
+                ENT_B,
+                ENT_A,
+                "trust",
+                1000,
+                1000,
+                "",
+                r#","is_upe_balance":true"#,
+            ),
+            "",
+        ))
+        .unwrap();
+        assert!(c1.json.at("status").is_str("REVIEW"));
+        assert!(
+            c1.json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("potential_div7a_review_required")
+        );
+    }
+
+    #[test]
+    fn retains_qualified_lending_exposure_when_upe_has_in_period_movements() {
+        let ma = r#"{"tx_id":"TX-001","date":"2026-06-15","amount_cents":5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let mb = r#"{"tx_id":"TX-002","date":"2026-06-15","amount_cents":-5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let c2 = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                0,
+                5000,
+                ma,
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "trust", 0, -5000, mb, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(c2.json.at("status").is_str("REVIEW"));
+        assert!(
+            c2.json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("potential_div7a_review_required")
+        );
+        assert!(c2.markdown.contains("qualified potential lending exposure"));
+        assert!(c2.markdown.contains("Bendel [2026] HCA 18"));
+        let c2b = run_from_str(&pair_doc(
+            &ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                0,
+                5000,
+                ma,
+                r#","is_upe_balance":true"#,
+            ),
+            &ent(ENT_B, ENT_A, "private_company", 0, -5000, mb, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(
+            c2b.json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("statutory_exception_review_required")
         );
     }
 }
