@@ -111,11 +111,30 @@ impl AccountKind {
     }
 }
 
+const EVIDENCE_REF_PREFIXES: &[&str] = &["REF", "BAS", "JNL", "PAY", "SG", "ATO", "INV", "DOC"];
+
 struct ReconcilingItem {
     item_id: String,
     category: String,
     description: String,
+    evidence_ref: Option<String>,
     amount_cents: i64,
+}
+
+impl ReconcilingItem {
+    fn review_reason(&self) -> Option<&'static str> {
+        if self.category == "rounding" {
+            return Some(
+                "Unsupported caller-coded 'rounding' plug cannot auto-pass; requires manager review and sign-off.",
+            );
+        }
+        if self.evidence_ref.is_none() {
+            return Some(
+                "Reconciling item lacks supporting evidence_ref; requires manager review and sign-off.",
+            );
+        }
+        None
+    }
 }
 
 struct AccountResult {
@@ -133,11 +152,29 @@ struct AccountResult {
 }
 
 impl AccountResult {
-    fn status_str(&self) -> &'static str {
+    fn arithmetic_status(&self) -> &'static str {
         if self.unexplained_variance_cents == 0 {
             "TIED"
         } else {
+            "UNRECONCILED"
+        }
+    }
+
+    fn has_review_items(&self) -> bool {
+        self.items.iter().any(|it| it.review_reason().is_some())
+    }
+
+    fn requires_manager_signoff(&self) -> bool {
+        self.unexplained_variance_cents != 0 || self.has_review_items()
+    }
+
+    fn status_str(&self) -> &'static str {
+        if self.unexplained_variance_cents != 0 {
             "EXCEPTION"
+        } else if self.has_review_items() {
+            "REVIEW"
+        } else {
+            "TIED"
         }
     }
 }
@@ -303,6 +340,28 @@ pub(crate) fn validate_account_code(value: &str) -> Result<()> {
     Ok(())
 }
 
+fn parse_evidence_ref(raw: &Json) -> Result<Option<String>> {
+    match raw.get("evidence_ref") {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => {
+            let s = to_utf8_str(v).ok_or("field 'evidence_ref' must be a string or null")?;
+            let ok = s.split_once('-').is_some_and(|(prefix, rest)| {
+                EVIDENCE_REF_PREFIXES.contains(&prefix)
+                    && (1..=32).contains(&rest.len())
+                    && rest.split('-').all(is_item_id_segment)
+                    && rest.bytes().any(|b| b.is_ascii_digit())
+            }) && !has_digit_run_pii(&s);
+            if !ok {
+                return Err(
+                    "field 'evidence_ref' must use a controlled prefix (REF/BAS/JNL/PAY/SG/ATO/INV/DOC) and coded numeric/period suffix"
+                        .into(),
+                );
+            }
+            Ok(Some(s))
+        }
+    }
+}
+
 fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem>, i64)> {
     let raw_items = match account.get("reconciling_items") {
         None => &[][..],
@@ -334,6 +393,7 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
             return Err("field 'description' must be 1..=240 non-blank characters".into());
         }
         reject_description_pii(&description)?;
+        let evidence_ref = parse_evidence_ref(raw)?;
         let amount_cents = req_i64(raw, "amount_cents")?;
         explained = explained
             .checked_add(amount_cents)
@@ -342,6 +402,7 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
             item_id,
             category,
             description,
+            evidence_ref,
             amount_cents,
         });
     }
@@ -439,23 +500,31 @@ pub fn format_cents(cents: i64) -> String {
     }
 }
 
+fn item_to_json(it: &ReconcilingItem) -> Json {
+    Json::object([
+        ("item_id", Json::str(&it.item_id)),
+        ("category", Json::str(&it.category)),
+        ("description", Json::str(&it.description)),
+        (
+            "evidence_ref",
+            it.evidence_ref.as_deref().map_or(Json::Null, Json::str),
+        ),
+        ("amount_cents", Json::int(it.amount_cents)),
+        (
+            "requires_manager_signoff",
+            Json::Bool(it.review_reason().is_some()),
+        ),
+    ])
+}
+
 fn account_to_json(a: &AccountResult) -> Json {
-    let items_json: Vec<Json> = a
-        .items
-        .iter()
-        .map(|it| {
-            Json::object([
-                ("item_id", Json::str(&it.item_id)),
-                ("category", Json::str(&it.category)),
-                ("description", Json::str(&it.description)),
-                ("amount_cents", Json::int(it.amount_cents)),
-            ])
-        })
-        .collect();
+    let items_json: Vec<Json> = a.items.iter().map(item_to_json).collect();
+    let signoff = a.requires_manager_signoff();
     let mut obj = Json::object([
         ("account_kind", Json::str(a.kind.as_str())),
         ("account_code", Json::str(&a.account_code)),
         ("rule_basis", Json::str(a.kind.rule_basis())),
+        ("arithmetic_status", Json::str(a.arithmetic_status())),
         ("status", Json::str(a.status_str())),
         ("gl_balance_cents", Json::int(a.gl_balance_cents)),
         ("source_balance_cents", Json::int(a.source_balance_cents)),
@@ -468,10 +537,8 @@ fn account_to_json(a: &AccountResult) -> Json {
             "unexplained_variance_cents",
             Json::int(a.unexplained_variance_cents),
         ),
-        (
-            "reviewer_signoff_required",
-            Json::Bool(a.unexplained_variance_cents != 0),
-        ),
+        ("reviewer_signoff_required", Json::Bool(signoff)),
+        ("requires_manager_signoff", Json::Bool(signoff)),
         ("reconciling_items", Json::Array(items_json)),
         (
             "notices",
@@ -483,6 +550,10 @@ fn account_to_json(a: &AccountResult) -> Json {
     }
     if let Some(stp) = a.stp_ytd_paygw_cents {
         obj.set("stp_ytd_paygw_cents", Json::int(stp));
+        obj.set(
+            "stp_ytd_paygw_role",
+            Json::str("evidence_only: not_numerically_cross_checked_and_not_payment_proof"),
+        );
     }
     obj
 }
@@ -492,6 +563,8 @@ struct WorkpaperMeta<'a> {
     period_end: &'a str,
     basis: &'a str,
     status: &'a str,
+    arithmetic_status: &'a str,
+    requires_manager_signoff: bool,
     input_sha256: &'a str,
     result_sha256: &'a str,
 }
@@ -505,15 +578,20 @@ fn render_account_details(md: &mut String, results: &[AccountResult]) {
             let _ = writeln!(md, "- GST accounting basis: `{gb}`");
         }
         if let Some(stp) = r.stp_ytd_paygw_cents {
-            let _ = writeln!(md, "- STP YTD PAYGW reported: {}", format_cents(stp));
+            let _ = writeln!(
+                md,
+                "- STP YTD PAYGW reported (`evidence_only` / `not_numerically_cross_checked_and_not_payment_proof`): {}",
+                format_cents(stp)
+            );
         }
         for notice in &r.notices {
             let _ = writeln!(md, "- **Notice:** {notice}");
         }
         for it in &r.items {
+            let ref_label = it.evidence_ref.as_deref().unwrap_or("none");
             let _ = writeln!(
                 md,
-                "- Explained item `{}` (`{}`): {} ({})",
+                "- Explained item `{}` (`{}`, ref `{ref_label}`): {} ({})",
                 it.item_id,
                 it.category,
                 format_cents(it.amount_cents),
@@ -525,29 +603,39 @@ fn render_account_details(md: &mut String, results: &[AccountResult]) {
 }
 
 fn render_exceptions(md: &mut String, results: &[AccountResult]) {
-    let exceptions: Vec<&AccountResult> = results
-        .iter()
-        .filter(|r| r.unexplained_variance_cents != 0)
-        .collect();
-    let _ = writeln!(
-        md,
-        "## Unexplained Exceptions Requiring Reviewer Sign-Off\n"
-    );
-    if exceptions.is_empty() {
-        let _ = writeln!(
-            md,
-            "None. All clearing accounts tied to zero unexplained variance."
-        );
-    } else {
-        for ex in exceptions {
+    let _ = writeln!(md, "## Exceptions and Manager Sign-Off Items\n");
+    let mut any = false;
+    for r in results {
+        if r.unexplained_variance_cents != 0 {
+            any = true;
             let _ = writeln!(
                 md,
                 "- `{}` (`{}`): unexplained variance of {} requires reviewer investigation and sign-off.",
-                ex.kind.as_str(),
-                ex.account_code,
-                format_cents(ex.unexplained_variance_cents)
+                r.kind.as_str(),
+                r.account_code,
+                format_cents(r.unexplained_variance_cents)
             );
         }
+        for it in &r.items {
+            if let Some(reason) = it.review_reason() {
+                any = true;
+                let _ = writeln!(
+                    md,
+                    "- `{}` (`{}`) item `{}` ({}, {}): {reason}",
+                    r.kind.as_str(),
+                    r.account_code,
+                    it.item_id,
+                    it.category,
+                    format_cents(it.amount_cents)
+                );
+            }
+        }
+    }
+    if !any {
+        let _ = writeln!(
+            md,
+            "None. All clearing accounts tied to zero unexplained variance with supported reconciling items."
+        );
     }
 }
 
@@ -558,7 +646,11 @@ fn render_markdown(
 ) -> String {
     let mut md = String::new();
     let _ = writeln!(md, "# Clearing-Account Tie-Out Workpaper\n");
-    let _ = writeln!(md, "**Overall status: {}**\n", meta.status);
+    let _ = writeln!(
+        md,
+        "**Overall status: {} | Arithmetic status: {} | Manager sign-off required: {}**\n",
+        meta.status, meta.arithmetic_status, meta.requires_manager_signoff
+    );
     let _ = writeln!(md, "{REVIEW_NOTICE}\n");
     let _ = writeln!(md, "## Scope and Evidence Digests\n");
     let _ = writeln!(md, "- Entity ID: `{}`", meta.entity_id);
@@ -572,19 +664,20 @@ fn render_markdown(
     let _ = writeln!(md, "\n## Account Reconciliation Summary\n");
     let _ = writeln!(
         md,
-        "| Account | Code | GL Balance | Source Balance | Explained Variance | Unexplained Variance | Status |"
+        "| Account | Code | GL Balance | Source Balance | Explained Variance | Unexplained Variance | Arithmetic | Status |"
     );
-    let _ = writeln!(md, "| --- | --- | ---: | ---: | ---: | ---: | --- |");
+    let _ = writeln!(md, "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |");
     for r in results {
         let _ = writeln!(
             md,
-            "| `{}` | `{}` | {} | {} | {} | {} | {} |",
+            "| `{}` | `{}` | {} | {} | {} | {} | {} | {} |",
             r.kind.as_str(),
             r.account_code,
             format_cents(r.gl_balance_cents),
             format_cents(r.source_balance_cents),
             format_cents(r.explained_variance_cents),
             format_cents(r.unexplained_variance_cents),
+            r.arithmetic_status(),
             r.status_str(),
         );
     }
@@ -596,12 +689,49 @@ fn render_markdown(
 struct Totals {
     explained: i64,
     unexplained: i64,
+    arithmetically_tied: i64,
+    review_clean: i64,
     exceptions: Vec<Json>,
+}
+
+fn push_account_exceptions(r: &AccountResult, exceptions: &mut Vec<Json>) {
+    if r.unexplained_variance_cents != 0 {
+        exceptions.push(Json::object([
+            ("kind", Json::str("unexplained_variance")),
+            ("account_kind", Json::str(r.kind.as_str())),
+            ("account_code", Json::str(&r.account_code)),
+            (
+                "unexplained_variance_cents",
+                Json::int(r.unexplained_variance_cents),
+            ),
+            (
+                "action_required",
+                Json::str(
+                    "Investigate unexplained clearing variance and obtain reviewer sign-off.",
+                ),
+            ),
+        ]));
+    }
+    for it in &r.items {
+        if let Some(reason) = it.review_reason() {
+            exceptions.push(Json::object([
+                ("kind", Json::str("reconciling_item_review_required")),
+                ("account_kind", Json::str(r.kind.as_str())),
+                ("account_code", Json::str(&r.account_code)),
+                ("item_id", Json::str(&it.item_id)),
+                ("category", Json::str(&it.category)),
+                ("amount_cents", Json::int(it.amount_cents)),
+                ("action_required", Json::str(reason)),
+            ]));
+        }
+    }
 }
 
 fn aggregate_totals(results: &[AccountResult]) -> Result<Totals> {
     let mut explained: i64 = 0;
     let mut unexplained: i64 = 0;
+    let mut arithmetically_tied: i64 = 0;
+    let mut review_clean: i64 = 0;
     let mut exceptions = Vec::new();
     for r in results {
         explained = explained
@@ -610,26 +740,19 @@ fn aggregate_totals(results: &[AccountResult]) -> Result<Totals> {
         unexplained = unexplained
             .checked_add(r.unexplained_variance_cents)
             .ok_or("total unexplained variance overflowed i64 cents")?;
-        if r.unexplained_variance_cents != 0 {
-            exceptions.push(Json::object([
-                ("account_kind", Json::str(r.kind.as_str())),
-                ("account_code", Json::str(&r.account_code)),
-                (
-                    "unexplained_variance_cents",
-                    Json::int(r.unexplained_variance_cents),
-                ),
-                (
-                    "action_required",
-                    Json::str(
-                        "Investigate unexplained clearing variance and obtain reviewer sign-off.",
-                    ),
-                ),
-            ]));
+        if r.unexplained_variance_cents == 0 {
+            arithmetically_tied += 1;
         }
+        if !r.requires_manager_signoff() {
+            review_clean += 1;
+        }
+        push_account_exceptions(r, &mut exceptions);
     }
     Ok(Totals {
         explained,
         unexplained,
+        arithmetically_tied,
+        review_clean,
         exceptions,
     })
 }
@@ -639,6 +762,7 @@ fn build_assumptions(results: &[AccountResult]) -> Vec<String> {
         "All amounts are computed in exact integer cents (i64) with checked arithmetic and zero floating-point drift.".to_string(),
         "Sign convention: liability-positive (credit clearing balances and liabilities are positive integer cents; debit/refundable balances are negative).".to_string(),
         "Equation: unexplained_variance_cents = gl_balance_cents - (source_balance_cents + sum(reconciling_items)).".to_string(),
+        "Arithmetic tie-out (arithmetic_status='TIED') is distinct from sign-off status: unsupported 'rounding' plugs or reconciling items without an evidence_ref require manager sign-off (status='REVIEW').".to_string(),
         "All caller-supplied identifiers and free-text descriptions undergo format and heuristic PII screening only; callers must sanitise source inputs upstream.".to_string(),
     ];
     if results.iter().any(|r| r.kind == AccountKind::PaygwPayable) {
@@ -648,11 +772,11 @@ fn build_assumptions(results: &[AccountResult]) -> Vec<String> {
 }
 
 fn build_summary(count: usize, totals: &Totals) -> Json {
-    let exception_count = totals.exceptions.len() as i64;
     Json::object([
         ("accounts_reconciled", Json::int(count as i64)),
-        ("accounts_tied", Json::int((count as i64) - exception_count)),
-        ("exception_count", Json::int(exception_count)),
+        ("accounts_tied", Json::int(totals.arithmetically_tied)),
+        ("accounts_review_clean", Json::int(totals.review_clean)),
+        ("exception_count", Json::int(totals.exceptions.len() as i64)),
         (
             "total_explained_variance_cents",
             Json::int(totals.explained),
@@ -664,6 +788,37 @@ fn build_summary(count: usize, totals: &Totals) -> Json {
     ])
 }
 
+fn build_output_json(
+    meta: &WorkpaperMeta<'_>,
+    assumptions: &[String],
+    summary_json: Json,
+    accounts_json: Json,
+    exceptions: Vec<Json>,
+) -> Json {
+    Json::object([
+        ("schema_version", Json::int(1)),
+        ("arithmetic_status", Json::str(meta.arithmetic_status)),
+        ("status", Json::str(meta.status)),
+        (
+            "requires_manager_signoff",
+            Json::Bool(meta.requires_manager_signoff),
+        ),
+        ("review_notice", Json::str(REVIEW_NOTICE)),
+        ("entity_id", Json::str(meta.entity_id)),
+        ("period_end", Json::str(meta.period_end)),
+        ("basis", Json::str(meta.basis)),
+        ("input_sha256", Json::str(meta.input_sha256)),
+        ("result_sha256", Json::str(meta.result_sha256)),
+        (
+            "assumptions",
+            Json::Array(assumptions.iter().map(|s| Json::str(s)).collect()),
+        ),
+        ("summary", summary_json),
+        ("accounts", accounts_json),
+        ("exceptions", Json::Array(exceptions)),
+    ])
+}
+
 fn build_output(
     entity_id: &str,
     period_end: &str,
@@ -672,10 +827,16 @@ fn build_output(
     results: &[AccountResult],
     totals: Totals,
 ) -> ClearingTieoutOutput {
-    let status = if totals.exceptions.is_empty() {
-        "PASS"
+    let arithmetic_status = if totals.arithmetically_tied as usize == results.len() {
+        "TIED"
     } else {
+        "UNRECONCILED"
+    };
+    let requires_manager_signoff = !totals.exceptions.is_empty();
+    let status = if requires_manager_signoff {
         "REVIEW"
+    } else {
+        "PASS"
     };
     let assumptions = build_assumptions(results);
     let accounts_json = Json::Array(results.iter().map(account_to_json).collect());
@@ -684,7 +845,12 @@ fn build_output(
         ("entity_id", Json::str(entity_id)),
         ("period_end", Json::str(period_end)),
         ("basis", Json::str(basis)),
+        ("arithmetic_status", Json::str(arithmetic_status)),
         ("status", Json::str(status)),
+        (
+            "requires_manager_signoff",
+            Json::Bool(requires_manager_signoff),
+        ),
         ("summary", summary_json.clone()),
         ("accounts", accounts_json.clone()),
         ("exceptions", Json::Array(totals.exceptions.clone())),
@@ -695,27 +861,19 @@ fn build_output(
         period_end,
         basis,
         status,
+        arithmetic_status,
+        requires_manager_signoff,
         input_sha256,
         result_sha256: &result_sha256,
     };
     let markdown = render_markdown(&meta, &assumptions, results);
-    let json = Json::object([
-        ("schema_version", Json::int(1)),
-        ("status", Json::str(status)),
-        ("review_notice", Json::str(REVIEW_NOTICE)),
-        ("entity_id", Json::str(entity_id)),
-        ("period_end", Json::str(period_end)),
-        ("basis", Json::str(basis)),
-        ("input_sha256", Json::str(input_sha256)),
-        ("result_sha256", Json::str(&result_sha256)),
-        (
-            "assumptions",
-            Json::Array(assumptions.iter().map(|s| Json::str(s)).collect()),
-        ),
-        ("summary", summary_json),
-        ("accounts", accounts_json),
-        ("exceptions", Json::Array(totals.exceptions)),
-    ]);
+    let json = build_output_json(
+        &meta,
+        &assumptions,
+        summary_json,
+        accounts_json,
+        totals.exceptions,
+    );
     ClearingTieoutOutput { json, markdown }
 }
 
@@ -975,37 +1133,48 @@ mod tests {
         format!(
             concat!(
                 r#"{{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"year_end","accounts":["#,
-                r#"{{"account_kind":"gst_control","account_code":"820","gl_balance_cents":125000,"source_balance_cents":110000,"gst_basis":"cash","reconciling_items":[{{"item_id":"GST-001","category":"cash_vs_accrual_basis","description":"unpaid debtor GST on cash basis","amount_cents":15000}}]}},"#,
-                r#"{{"account_kind":"paygw_payable","account_code":"2-1100","gl_balance_cents":450000,"source_balance_cents":450000,"stp_ytd_paygw_cents":1800000,"reconciling_items":[{{"item_id":"PAYGW-2026-Q2","category":"pay_run_cutoff","description":"zero net pay run cutoff timing","amount_cents":0}}]}},"#,
-                r#"{{"account_kind":"super_payable","account_code":"GL-826","gl_balance_cents":320000,"source_balance_cents":270000,"reconciling_items":[{{"item_id":"SG-01","category":"clearing_house_timing","description":"june SG batch awaiting fund receipt","amount_cents":50000}}]}},"#,
-                r#"{{"account_kind":"wages_payable","account_code":"804","gl_balance_cents":95000,"source_balance_cents":0,"reconciling_items":[{{"item_id":"PAY-01","category":"unpaid_pay_run","description":"fortnightly pay run settling 1 july","amount_cents":95000}}]}},"#,
-                r#"{{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":{},"source_balance_cents":500000,"reconciling_items":[{{"item_id":"ATO-01","category":"unallocated_payment","description":"bpay remittance in transit","amount_cents":-50000}}]}}]}}"#
+                r#"{{"account_kind":"gst_control","account_code":"820","gl_balance_cents":125000,"source_balance_cents":110000,"gst_basis":"cash","reconciling_items":[{{"item_id":"GST-001","category":"cash_vs_accrual_basis","description":"unpaid debtor GST on cash basis","amount_cents":15000,"evidence_ref":"BAS-2026-Q4"}}]}},"#,
+                r#"{{"account_kind":"paygw_payable","account_code":"2-1100","gl_balance_cents":450000,"source_balance_cents":450000,"stp_ytd_paygw_cents":1800000,"reconciling_items":[{{"item_id":"PAYGW-2026-Q2","category":"pay_run_cutoff","description":"zero net pay run cutoff timing","amount_cents":0,"evidence_ref":"PAY-2026-06"}}]}},"#,
+                r#"{{"account_kind":"super_payable","account_code":"GL-826","gl_balance_cents":320000,"source_balance_cents":270000,"reconciling_items":[{{"item_id":"SG-01","category":"clearing_house_timing","description":"june SG batch awaiting fund receipt","amount_cents":50000,"evidence_ref":"SG-2026-06"}}]}},"#,
+                r#"{{"account_kind":"wages_payable","account_code":"804","gl_balance_cents":95000,"source_balance_cents":0,"reconciling_items":[{{"item_id":"PAY-01","category":"unpaid_pay_run","description":"fortnightly pay run settling 1 july","amount_cents":95000,"evidence_ref":"PAY-2026-07"}}]}},"#,
+                r#"{{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":{},"source_balance_cents":500000,"reconciling_items":[{{"item_id":"ATO-01","category":"unallocated_payment","description":"bpay remittance in transit","amount_cents":-50000,"evidence_ref":"ATO-2026-06"}}]}}]}}"#
             ),
             ato_gl
         )
     }
 
+    fn summary_i64(out: &ClearingTieoutOutput, key: &str) -> Option<i64> {
+        out.json
+            .at("summary")
+            .at(key)
+            .as_plain_int()
+            .and_then(ToPrimitive::to_i64)
+    }
+
     #[test]
     fn reconciles_all_five_accounts_tied_and_flags_unexplained_exception() {
         let pass = run_from_str(&sample_five_accounts(450000)).unwrap();
+        assert!(pass.json.at("arithmetic_status").is_str("TIED"));
         assert!(pass.json.at("status").is_str("PASS"));
         assert_eq!(
-            pass.json
-                .at("summary")
-                .at("exception_count")
-                .as_plain_int()
-                .and_then(ToPrimitive::to_i64),
-            Some(0)
+            pass.json.at("requires_manager_signoff").as_bool(),
+            Some(false)
         );
+        assert!(
+            pass.json.at("accounts").as_array().unwrap()[1]
+                .at("stp_ytd_paygw_role")
+                .is_str("evidence_only: not_numerically_cross_checked_and_not_payment_proof")
+        );
+        assert_eq!(summary_i64(&pass, "exception_count"), Some(0));
         assert_eq!(
-            pass.json
-                .at("summary")
-                .at("total_explained_variance_cents")
-                .as_plain_int()
-                .and_then(ToPrimitive::to_i64),
+            summary_i64(&pass, "total_explained_variance_cents"),
             Some(110000)
         );
         assert!(pass.markdown.contains(STP_NOTICE));
+        assert!(
+            pass.markdown
+                .contains("`evidence_only` / `not_numerically_cross_checked_and_not_payment_proof`")
+        );
         assert!(pass.markdown.contains("None. All clearing accounts tied"));
         assert!(pass.markdown.contains("-$500.00"));
         assert_eq!(to_utf8_str(pass.json.at("input_sha256")).unwrap().len(), 64);
@@ -1015,21 +1184,15 @@ mod tests {
         );
 
         let rev = run_from_str(&sample_five_accounts(462500)).unwrap();
+        assert!(rev.json.at("arithmetic_status").is_str("UNRECONCILED"));
         assert!(rev.json.at("status").is_str("REVIEW"));
         assert_eq!(
-            rev.json
-                .at("summary")
-                .at("exception_count")
-                .as_plain_int()
-                .and_then(ToPrimitive::to_i64),
-            Some(1)
+            rev.json.at("requires_manager_signoff").as_bool(),
+            Some(true)
         );
+        assert_eq!(summary_i64(&rev, "exception_count"), Some(1));
         assert_eq!(
-            rev.json
-                .at("summary")
-                .at("total_unexplained_variance_cents")
-                .as_plain_int()
-                .and_then(ToPrimitive::to_i64),
+            summary_i64(&rev, "total_unexplained_variance_cents"),
             Some(12500)
         );
         assert!(
@@ -1037,6 +1200,59 @@ mod tests {
                 .contains("$125.00 requires reviewer investigation")
         );
         assert!(rev.markdown.contains("| EXCEPTION |"));
+    }
+
+    #[test]
+    fn requires_review_for_rounding_plug_and_unevidenced_reconciling_items() {
+        let rounding_doc = concat!(
+            r#"{"entity_id":"ent_000000000000000b","period_end":"2026-09-30","basis":"quarterly","accounts":["#,
+            r#"{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","#,
+            r#""gl_balance_cents":1450000,"source_balance_cents":1320000,"reconciling_items":["#,
+            r#"{"item_id":"GST-001","category":"timing","description":"bas timing adjustment","amount_cents":80000,"evidence_ref":"BAS-2026-Q3"},"#,
+            r#"{"item_id":"GST-002","category":"rounding","description":"unverified balance plug","amount_cents":50000}"#,
+            r#"]}]}"#
+        );
+        let out = run_from_str(rounding_doc).unwrap();
+        assert!(out.json.at("arithmetic_status").is_str("TIED"));
+        assert!(out.json.at("status").is_str("REVIEW"));
+        assert_eq!(
+            out.json.at("requires_manager_signoff").as_bool(),
+            Some(true)
+        );
+        let acc = &out.json.at("accounts").as_array().unwrap()[0];
+        assert!(acc.at("arithmetic_status").is_str("TIED"));
+        assert!(acc.at("status").is_str("REVIEW"));
+        assert_eq!(acc.at("requires_manager_signoff").as_bool(), Some(true));
+        let excs = out.json.at("exceptions").as_array().unwrap();
+        assert_eq!(excs.len(), 1);
+        assert!(
+            to_utf8_str(excs[0].at("action_required"))
+                .unwrap()
+                .contains("rounding")
+        );
+        assert!(out.markdown.contains("Arithmetic status: TIED"));
+        assert!(out.markdown.contains("Manager sign-off required: true"));
+        assert!(out.markdown.contains("| REVIEW |"));
+
+        let missing_ref = concat!(
+            r#"{"entity_id":"ent_000000000000000b","period_end":"2026-09-30","basis":"quarterly","accounts":["#,
+            r#"{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","#,
+            r#""gl_balance_cents":1400000,"source_balance_cents":1320000,"reconciling_items":["#,
+            r#"{"item_id":"GST-001","category":"timing","description":"timing without ref","amount_cents":80000}"#,
+            r#"]}]}"#
+        );
+        let out_missing = run_from_str(missing_ref).unwrap();
+        assert!(out_missing.json.at("arithmetic_status").is_str("TIED"));
+        assert!(out_missing.json.at("status").is_str("REVIEW"));
+        assert_eq!(
+            out_missing.json.at("requires_manager_signoff").as_bool(),
+            Some(true)
+        );
+        assert!(
+            out_missing
+                .markdown
+                .contains("lacks supporting evidence_ref")
+        );
     }
 
     #[test]
@@ -1075,6 +1291,8 @@ mod tests {
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":-9223372036854775807,"source_balance_cents":0,"reconciling_items":[{"item_id":"ITEM-01","category":"timing","description":"a","amount_cents":2}]}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":9223372036854775807,"source_balance_cents":0,"reconciling_items":[{"item_id":"ITEM-01","category":"timing","description":"a","amount_cents":9223372036854775807}]},{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":1,"source_balance_cents":0,"reconciling_items":[{"item_id":"ITEM-02","category":"timing","description":"b","amount_cents":1}]}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":9223372036854775807,"source_balance_cents":0},{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":1,"source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"ITEM-01","category":"timing","description":"a","amount_cents":0,"evidence_ref":123}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"ITEM-01","category":"timing","description":"a","amount_cents":0,"evidence_ref":"bad-ref!"}]}]}"#,
         ];
         for (i, case) in bad_cases.iter().enumerate() {
             assert!(run_from_str(case).is_err(), "case {i} should fail: {case}");
