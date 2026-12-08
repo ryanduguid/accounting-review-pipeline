@@ -1172,8 +1172,9 @@ mod tests {
         );
         assert!(pass.markdown.contains(STP_NOTICE));
         assert!(
-            pass.markdown
-                .contains("`evidence_only` / `not_numerically_cross_checked_and_not_payment_proof`")
+            pass.markdown.contains(
+                "`evidence_only` / `not_numerically_cross_checked_and_not_payment_proof`"
+            )
         );
         assert!(pass.markdown.contains("None. All clearing accounts tied"));
         assert!(pass.markdown.contains("-$500.00"));
