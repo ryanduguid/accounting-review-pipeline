@@ -53,7 +53,7 @@ fn cli_clearing_tieout_help_and_pass() {
         &pass_in,
         concat!(
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":["#,
-            r#"{"account_kind":"gst_control","account_code":"820","gl_balance_cents":10000,"source_balance_cents":10000,"reconciling_items":[]},"#,
+            r#"{"account_kind":"gst_control","account_code":"820","gl_balance_cents":10000,"source_balance_cents":10000,"gst_basis":"accrual","reconciling_items":[]},"#,
             r#"{"account_kind":"paygw_payable","account_code":"825","gl_balance_cents":25000,"source_balance_cents":25000,"stp_ytd_paygw_cents":100000,"reconciling_items":[]},"#,
             r#"{"account_kind":"super_payable","account_code":"826","gl_balance_cents":15000,"source_balance_cents":15000,"reconciling_items":[]},"#,
             r#"{"account_kind":"wages_payable","account_code":"804","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[]},"#,

@@ -11,7 +11,7 @@ use std::{
     collections::BTreeSet,
     fmt::Write as _,
     fs::{self, OpenOptions},
-    io::Write as _,
+    io::{Read as _, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -174,6 +174,72 @@ fn opt_i64(obj: &Json, key: &str) -> Result<Option<i64>> {
     }
 }
 
+const PII_WORDS: &[&str] = &[
+    "mobile", "phone", "tfn", "abn", "bsb", "dob", "alice", "bob", "john", "jane", "smith", "doe",
+    "jones",
+];
+
+fn has_spaced_digit_pii(value: &str) -> bool {
+    let (mut digits, mut has_space) = (0usize, false);
+    for b in value.bytes() {
+        if b.is_ascii_digit() {
+            digits += 1;
+        } else if b == b' ' {
+            has_space |= digits > 0;
+        } else if b != b'-' {
+            if digits >= 9 || (has_space && digits >= 8) {
+                return true;
+            }
+            (digits, has_space) = (0, false);
+        }
+    }
+    digits >= 9 || (has_space && digits >= 8)
+}
+
+fn has_name_or_pii_token(value: &str) -> bool {
+    for raw in value.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))) {
+        let lower = raw.to_ascii_lowercase();
+        if PII_WORDS.contains(&lower.as_str()) {
+            return true;
+        }
+        if raw.contains('_') {
+            let parts: Vec<&str> = raw.split('_').collect();
+            if parts.len() >= 2
+                && parts
+                    .iter()
+                    .all(|p| p.len() >= 2 && p.bytes().all(|b| b.is_ascii_alphabetic()))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn reject_clearing_pii(value: &str, field: &str) -> Result<()> {
+    audit_log::reject_text_pii(value, field)?;
+    if has_spaced_digit_pii(value) || has_name_or_pii_token(value) {
+        return Err(format!(
+            "field '{field}' must not contain personal names or numeric identifiers"
+        ));
+    }
+    Ok(())
+}
+
+fn escape_markdown(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(
+            ch,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '#' | '!' | '|'
+        ) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 fn validate_code(value: &str, field: &str, max_len: usize) -> Result<()> {
     let ok = !value.is_empty()
         && value.len() <= max_len
@@ -201,6 +267,7 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
     for raw in raw_items {
         let item_id = req_str(raw, "item_id")?;
         validate_code(&item_id, "item_id", 48)?;
+        reject_clearing_pii(&item_id, "item_id")?;
         if !seen_ids.insert(item_id.clone()) {
             return Err(format!(
                 "duplicate item_id '{item_id}' in '{}'",
@@ -218,7 +285,7 @@ fn parse_items(account: &Json, kind: AccountKind) -> Result<(Vec<ReconcilingItem
         if description.trim().is_empty() || description.len() > 240 {
             return Err("field 'description' must be 1..=240 non-blank characters".into());
         }
-        audit_log::reject_text_pii(&description, "description")?;
+        reject_clearing_pii(&description, "description")?;
         let amount_cents = req_i64(raw, "amount_cents")?;
         explained = explained
             .checked_add(amount_cents)
@@ -241,7 +308,9 @@ fn parse_gst_basis(account: &Json, kind: AccountKind) -> Result<Option<String>> 
         return Ok(None);
     }
     let basis = match account.get("gst_basis") {
-        None => "accrual".to_string(),
+        None => {
+            return Err("gst_control requires explicit 'gst_basis' ('accrual' or 'cash')".into());
+        }
         Some(v) => to_utf8_str(v).ok_or("gst_basis must be a string ('accrual' or 'cash')")?,
     };
     if !matches!(basis.as_str(), "accrual" | "cash") {
@@ -262,13 +331,20 @@ fn parse_stp_ytd(account: &Json, kind: AccountKind) -> Result<Option<i64>> {
     opt_i64(account, "stp_ytd_paygw_cents")
 }
 
-fn eval_account(account: &Json, seen: &mut BTreeSet<AccountKind>) -> Result<AccountResult> {
+fn eval_account(
+    account: &Json,
+    seen_kinds: &mut BTreeSet<AccountKind>,
+    seen_codes: &mut BTreeSet<String>,
+) -> Result<AccountResult> {
     let kind = AccountKind::parse(&req_str(account, "account_kind")?)?;
-    if !seen.insert(kind) {
+    if !seen_kinds.insert(kind) {
         return Err(format!("duplicate account_kind '{}'", kind.as_str()));
     }
     let account_code = req_str(account, "account_code")?;
     validate_code(&account_code, "account_code", 32)?;
+    if !seen_codes.insert(account_code.clone()) {
+        return Err(format!("duplicate account_code '{account_code}'"));
+    }
     let gl_balance_cents = req_i64(account, "gl_balance_cents")?;
     let source_balance_cents = req_i64(account, "source_balance_cents")?;
     let (items, explained_variance_cents) = parse_items(account, kind)?;
@@ -393,7 +469,7 @@ fn render_account_details(md: &mut String, results: &[AccountResult]) {
                 it.item_id,
                 it.category,
                 format_cents(it.amount_cents),
-                it.description
+                escape_markdown(&it.description)
             );
         }
         let _ = writeln!(md);
@@ -614,10 +690,11 @@ pub fn run_from_str(raw: &str) -> Result<ClearingTieoutOutput> {
     if accounts_arr.is_empty() {
         return Err("clearing-tieout input requires at least 1 account".into());
     }
-    let mut seen = BTreeSet::new();
+    let mut seen_kinds = BTreeSet::new();
+    let mut seen_codes = BTreeSet::new();
     let mut results = Vec::with_capacity(accounts_arr.len());
     for acc in accounts_arr {
-        results.push(eval_account(acc, &mut seen)?);
+        results.push(eval_account(acc, &mut seen_kinds, &mut seen_codes)?);
     }
     let totals = aggregate_totals(&results)?;
     let input_sha256 = crate::sha256(raw.as_bytes());
@@ -638,10 +715,84 @@ fn reject_symlink(path: &Path, label: &str) -> Result<()> {
     Ok(())
 }
 
+fn read_input_no_follow(path: &Path) -> Result<String> {
+    let io_err = |e: std::io::Error| format!("cannot read clearing-tieout input: {e}");
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = opts.open(path).map_err(io_err)?;
+    let meta = file.metadata().map_err(io_err)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("clearing-tieout input must be a regular non-symlink file".into());
+    }
+    let mut raw = String::new();
+    file.read_to_string(&mut raw).map_err(io_err)?;
+    Ok(raw)
+}
+
+struct TempFileGuard(Option<PathBuf>);
+
+impl TempFileGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+fn resolve_path_identity(path: &Path) -> Result<PathBuf> {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return Ok(canon);
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("invalid path '{}'", path.display()))?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let canon_parent = fs::canonicalize(parent)
+        .map_err(|e| format!("cannot resolve parent of '{}': {e}", path.display()))?;
+    Ok(canon_parent.join(name))
+}
+
+fn check_output_collisions(
+    input_path: &Path,
+    out_json: Option<&Path>,
+    out_md: Option<&Path>,
+) -> Result<()> {
+    let in_id = resolve_path_identity(input_path)?;
+    let json_id = out_json.map(resolve_path_identity).transpose()?;
+    let md_id = out_md.map(resolve_path_identity).transpose()?;
+    if json_id.as_ref() == Some(&in_id) || md_id.as_ref() == Some(&in_id) {
+        return Err("output path must not equal input path".into());
+    }
+    if json_id.is_some() && json_id == md_id {
+        return Err("out_json and out_md must be distinct paths".into());
+    }
+    Ok(())
+}
+
 fn write_atomic(path: &Path, content: &str, label: &str) -> Result<()> {
     reject_symlink(path, label)?;
     let mut rand_bytes = [0u8; 8];
-    let _ = getrandom::fill(&mut rand_bytes);
+    getrandom::fill(&mut rand_bytes).map_err(|e| format!("cannot generate temp suffix: {e}"))?;
     let suffix: String = rand_bytes.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = PathBuf::from(format!("{}.tmp.{suffix}", path.display()));
     let io_err = |e: std::io::Error| format!("cannot write {label}: {e}");
@@ -650,13 +801,13 @@ fn write_atomic(path: &Path, content: &str, label: &str) -> Result<()> {
         .create_new(true)
         .open(&tmp)
         .map_err(io_err)?;
+    let mut guard = TempFileGuard(Some(tmp.clone()));
     file.write_all(content.as_bytes()).map_err(io_err)?;
     file.sync_all().map_err(io_err)?;
     drop(file);
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        io_err(e)
-    })
+    fs::rename(&tmp, path).map_err(io_err)?;
+    guard.disarm();
+    Ok(())
 }
 
 pub fn run_file(
@@ -664,9 +815,8 @@ pub fn run_file(
     out_json: Option<&Path>,
     out_md: Option<&Path>,
 ) -> Result<ClearingTieoutOutput> {
-    reject_symlink(input_path, "clearing-tieout input")?;
-    let raw = fs::read_to_string(input_path)
-        .map_err(|e| format!("cannot read clearing-tieout input: {e}"))?;
+    let raw = read_input_no_follow(input_path)?;
+    check_output_collisions(input_path, out_json, out_md)?;
     let output = run_from_str(&raw)?;
     if let Some(p) = out_json {
         write_atomic(
@@ -765,31 +915,36 @@ mod tests {
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly"}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"unknown","account_code":"1","gl_balance_cents":0,"source_balance_cents":0}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0},{"account_kind":"gst_control","account_code":"821","gl_balance_cents":0,"source_balance_cents":0}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"bad code!","gl_balance_cents":0,"source_balance_cents":0}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":"bad","source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0},{"account_kind":"gst_control","account_code":"821","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0},{"account_kind":"ato_ica","account_code":"820","gl_balance_cents":0,"source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"bad code!","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":"bad","source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"gst_basis":"hybrid"}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"gst_basis":null}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":0,"source_balance_cents":0,"gst_basis":"cash"}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"stp_ytd_paygw_cents":100}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"dup","category":"timing","description":"a","amount_cents":1},{"item_id":"dup","category":"timing","description":"b","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"   ","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"line1\nline2","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"stp_ytd_paygw_cents":100}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"dup","category":"timing","description":"a","amount_cents":1},{"item_id":"dup","category":"timing","description":"b","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"   ","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"line1\nline2","amount_cents":1}]}]}"#,
             r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"paygw_payable","account_code":"825","gl_balance_cents":0,"source_balance_cents":0,"stp_ytd_paygw_cents":"bad"}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":"bad"}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"clearing_house_timing","description":"wrong cat","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"Contact Alice re BAS","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":9223372036854775807},{"item_id":"i2","category":"timing","description":"b","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":9223372036854775807,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":9223372036854775807,"source_balance_cents":-1}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":-9223372036854775807,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":2}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":9223372036854775807,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":9223372036854775807}]},{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":1,"source_balance_cents":0,"reconciling_items":[{"item_id":"i2","category":"timing","description":"b","amount_cents":1}]}]}"#,
-            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gl_balance_cents":9223372036854775807,"source_balance_cents":0},{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":1,"source_balance_cents":0}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":"bad"}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"clearing_house_timing","description":"wrong cat","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"Contact Alice re BAS","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":9223372036854775807},{"item_id":"i2","category":"timing","description":"b","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":9223372036854775807,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":9223372036854775807,"source_balance_cents":-1}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":-9223372036854775807,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":2}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":9223372036854775807,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"a","amount_cents":9223372036854775807}]},{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":1,"source_balance_cents":0,"reconciling_items":[{"item_id":"i2","category":"timing","description":"b","amount_cents":1}]}]}"#,
+            r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":9223372036854775807,"source_balance_cents":0},{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":1,"source_balance_cents":0}]}"#,
         ];
         for (i, case) in bad_cases.iter().enumerate() {
             assert!(run_from_str(case).is_err(), "case {i} should fail: {case}");
         }
-        // Optional stp_ytd_paygw_cents omitted (None) and non-PAYGW-only pack both work.
+    }
+
+    #[test]
+    fn rejects_spaced_pii_item_id_pii_and_escapes_markdown() {
         let minimal = r#"{"entity_id":"ent_000000000000000a","period_end":"2026-03-31","basis":"quarterly","accounts":[{"account_kind":"paygw_payable","account_code":"825","gl_balance_cents":100,"source_balance_cents":100}]}"#;
         assert!(
             run_from_str(minimal)
@@ -806,6 +961,28 @@ mod tests {
                 .at("status")
                 .is_str("PASS")
         );
+        let pii_cases = [
+            ("i1", "mobile 0412 345 678"),
+            ("i1", "123 456 789"),
+            ("i1", "ref 123 456 789 ok"),
+            ("i1", "alice_smith timing"),
+            ("i1", "john smith timing"),
+            ("0412345678", "timing difference"),
+            ("alice_smith", "timing difference"),
+        ];
+        for (id, desc) in pii_cases {
+            let doc = format!(
+                r#"{{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{{"item_id":"{id}","category":"timing","description":"{desc}","amount_cents":0}}]}}]}}"#
+            );
+            assert!(run_from_str(&doc).is_err(), "should reject ({id}, {desc})");
+        }
+        let md_doc = r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{"item_id":"i1","category":"timing","description":"year-end timing ![x](https://example.invalid/pixel) for june","amount_cents":0}]}]}"#;
+        let out = run_from_str(md_doc).unwrap();
+        assert!(
+            out.markdown
+                .contains(r"\!\[x\]\(https://example.invalid/pixel\)")
+        );
+        assert!(!out.markdown.contains("![x](https://example.invalid/pixel)"));
     }
 
     #[test]
@@ -824,11 +1001,16 @@ mod tests {
         );
         assert!(fs::read_to_string(&out_m).unwrap().contains(STP_NOTICE));
         assert!(run_file(&dir.join("missing.json"), None, None).is_err());
+        assert!(run_file(&dir.0, None, None).is_err());
+        assert!(run_file(&inp, Some(&out_j), Some(&out_j)).is_err());
+        assert!(run_file(&inp, Some(&inp), None).is_err());
+        assert!(run_file(&inp, None, Some(&inp)).is_err());
+        assert!(run_file(&inp, Some(Path::new("")), None).is_err());
         assert!(run_file(&inp, Some(&dir.join("no_parent/out.json")), None).is_err());
         assert!(run_file(&inp, Some(&dir.0), None).is_err());
         assert!(run_file(&inp, None, Some(&dir.0)).is_err());
         let long_desc = format!(
-            r#"{{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{{"account_kind":"gst_control","account_code":"820","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{{"item_id":"i1","category":"timing","description":"{}","amount_cents":1}}]}}]}}"#,
+            r#"{{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"quarterly","accounts":[{{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","gl_balance_cents":0,"source_balance_cents":0,"reconciling_items":[{{"item_id":"i1","category":"timing","description":"{}","amount_cents":1}}]}}]}}"#,
             "a".repeat(241)
         );
         assert!(run_from_str(&long_desc).is_err());
