@@ -5,6 +5,12 @@
 //! Deterministic quarterly and year-end clearing-account tie-out for Australian
 //! public practice (exact `i64` cents, structured identifiers and heuristic PII
 //! screening; callers must sanitise all supplied identifiers and descriptions upstream).
+//!
+//! Initial-release contract: `clearing_tieout` was introduced after
+//! `monthly-close-control-plane/v1.3.0` (`git tag --contains 9ca4f2cc` is empty)
+//! and first ships in `v1.4.0`. `schema_version: 1` is therefore the initial
+//! released schema with zero v1.3.x consumers, matching the
+//! `au-clearing-account-tieout` skill contract.
 
 use crate::{Result, audit_log, isodate, pyjson, pyjson::Json};
 use num_traits::ToPrimitive;
@@ -125,12 +131,12 @@ impl ReconcilingItem {
     fn review_reason(&self) -> Option<&'static str> {
         if self.category == "rounding" {
             return Some(
-                "Unsupported caller-coded 'rounding' plug cannot auto-pass; requires manager review and sign-off.",
+                "Caller-coded 'rounding' plug cannot auto-pass; requires manager review and sign-off.",
             );
         }
         if self.evidence_ref.is_none() {
             return Some(
-                "Reconciling item lacks supporting evidence_ref; requires manager review and sign-off.",
+                "Reconciling item lacks caller-supplied evidence_ref; requires manager review and sign-off.",
             );
         }
         None
@@ -588,10 +594,15 @@ fn render_account_details(md: &mut String, results: &[AccountResult]) {
             let _ = writeln!(md, "- **Notice:** {notice}");
         }
         for it in &r.items {
-            let ref_label = it.evidence_ref.as_deref().unwrap_or("none");
+            let ref_note = match it.evidence_ref.as_deref() {
+                Some(r) => format!(
+                    "ref `{r}` (caller-supplied reference syntax validated; underlying evidence authenticity and relevance must be verified by the practitioner)"
+                ),
+                None => "ref `none` (missing caller-supplied reference)".to_string(),
+            };
             let _ = writeln!(
                 md,
-                "- Explained item `{}` (`{}`, ref `{ref_label}`): {} ({})",
+                "- Explained item `{}` (`{}`, {ref_note}): {} ({})",
                 it.item_id,
                 it.category,
                 format_cents(it.amount_cents),
@@ -634,7 +645,7 @@ fn render_exceptions(md: &mut String, results: &[AccountResult]) {
     if !any {
         let _ = writeln!(
             md,
-            "None. All clearing accounts tied to zero unexplained variance with supported reconciling items."
+            "None. All clearing accounts tied to zero unexplained variance; every reconciling item carries a caller-supplied reference whose syntax was validated (underlying evidence authenticity and relevance must be verified by the practitioner)."
         );
     }
 }
@@ -656,7 +667,11 @@ fn render_markdown(
     let _ = writeln!(md, "- Entity ID: `{}`", meta.entity_id);
     let _ = writeln!(md, "- Period end: `{}` ({})", meta.period_end, meta.basis);
     let _ = writeln!(md, "- Input SHA-256: `{}`", meta.input_sha256);
-    let _ = writeln!(md, "- Result SHA-256: `{}`\n", meta.result_sha256);
+    let _ = writeln!(
+        md,
+        "- Result SHA-256 (deterministic output integrity only, not underlying evidence authenticity): `{}`\n",
+        meta.result_sha256
+    );
     let _ = writeln!(md, "## Assumptions\n");
     for a in assumptions {
         let _ = writeln!(md, "- {a}");
@@ -762,7 +777,8 @@ fn build_assumptions(results: &[AccountResult]) -> Vec<String> {
         "All amounts are computed in exact integer cents (i64) with checked arithmetic and zero floating-point drift.".to_string(),
         "Sign convention: liability-positive (credit clearing balances and liabilities are positive integer cents; debit/refundable balances are negative).".to_string(),
         "Equation: unexplained_variance_cents = gl_balance_cents - (source_balance_cents + sum(reconciling_items)).".to_string(),
-        "Arithmetic tie-out (arithmetic_status='TIED') is distinct from sign-off status: unsupported 'rounding' plugs or reconciling items without an evidence_ref require manager sign-off (status='REVIEW').".to_string(),
+        "Arithmetic tie-out (arithmetic_status='TIED') is distinct from sign-off status: caller-coded 'rounding' plugs or reconciling items without an evidence_ref require manager sign-off (status='REVIEW').".to_string(),
+        "Reconciling-item evidence_ref values are caller-supplied reference syntax validated (underlying evidence authenticity and relevance must be verified by the practitioner). result_sha256 establishes deterministic output integrity, not underlying evidence authenticity.".to_string(),
         "All caller-supplied identifiers and free-text descriptions undergo format and heuristic PII screening only; callers must sanitise source inputs upstream.".to_string(),
     ];
     if results.iter().any(|r| r.kind == AccountKind::PaygwPayable) {
@@ -1252,8 +1268,31 @@ mod tests {
         assert!(
             out_missing
                 .markdown
-                .contains("lacks supporting evidence_ref")
+                .contains("lacks caller-supplied evidence_ref")
         );
+    }
+
+    #[test]
+    fn rounding_plug_with_valid_evidence_ref_still_requires_review() {
+        let doc = concat!(
+            r#"{"entity_id":"ent_000000000000000b","period_end":"2026-09-30","basis":"quarterly","accounts":["#,
+            r#"{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","#,
+            r#""gl_balance_cents":1450000,"source_balance_cents":1400000,"reconciling_items":["#,
+            r#"{"item_id":"GST-002","category":"rounding","description":"caller coded rounding plug","amount_cents":50000,"evidence_ref":"REF-2026-01"}"#,
+            r#"]}]}"#
+        );
+        let out = run_from_str(doc).unwrap();
+        assert!(out.json.at("arithmetic_status").is_str("TIED"));
+        assert!(out.json.at("status").is_str("REVIEW"));
+        assert_eq!(
+            out.json.at("requires_manager_signoff").as_bool(),
+            Some(true)
+        );
+        assert!(
+            out.markdown
+                .contains("caller-supplied reference syntax validated")
+        );
+        assert!(out.markdown.contains("deterministic output integrity"));
     }
 
     #[test]

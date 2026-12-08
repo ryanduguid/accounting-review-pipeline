@@ -109,3 +109,27 @@ fn cli_clearing_tieout_review_and_error() {
     ]);
     assert_eq!(err.status.code(), Some(1), "{err:?}");
 }
+
+#[test]
+fn cli_clearing_tieout_tied_but_review_exits_two() {
+    let dir = TempDir::new();
+    let plug_in = dir.0.join("tied-rounding-plug.json");
+    fs::write(
+        &plug_in,
+        concat!(
+            r#"{"entity_id":"ent_000000000000000b","period_end":"2026-09-30","basis":"quarterly","accounts":["#,
+            r#"{"account_kind":"gst_control","account_code":"820","gst_basis":"accrual","#,
+            r#""gl_balance_cents":1450000,"source_balance_cents":1320000,"reconciling_items":["#,
+            r#"{"item_id":"GST-001","category":"timing","description":"bas timing adjustment","amount_cents":80000,"evidence_ref":"BAS-2026-Q3"},"#,
+            r#"{"item_id":"GST-002","category":"rounding","description":"balance plug","amount_cents":50000}"#,
+            r#"]}]}"#
+        ),
+    )
+    .unwrap();
+    let res = run_cli(&["clearing-tieout", "--input", plug_in.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let stdout = String::from_utf8(res.stdout).unwrap();
+    assert!(stdout.contains("\"arithmetic_status\": \"TIED\""));
+    assert!(stdout.contains("\"status\": \"REVIEW\""));
+    assert!(stdout.contains("\"requires_manager_signoff\": true"));
+}
