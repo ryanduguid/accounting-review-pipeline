@@ -612,36 +612,89 @@ fn classify_groups(
     Ok(items)
 }
 
-fn has_company_lending_exposure(e: &EntityLedger) -> bool {
-    e.entity_type == "private_company"
-        && (e.opening_balance_cents > 0
-            || e.closing_balance_cents > 0
-            || e.movements.iter().any(|m| m.amount_cents > 0))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LendingExposure {
+    None,
+    Definite,
+    AmbiguousSameDay,
+}
+
+fn company_lending_exposure(e: &EntityLedger) -> LendingExposure {
+    if e.entity_type != "private_company" {
+        return LendingExposure::None;
+    }
+    let mut definite = e.opening_balance_cents > 0 || e.closing_balance_cents > 0;
+    let mut ambiguous_same_day = false;
+    let mut by_date: BTreeMap<Date, (i128, i128)> = BTreeMap::new();
+    for m in &e.movements {
+        let entry = by_date.entry(m.date).or_default();
+        let amt = i128::from(m.amount_cents);
+        if amt > 0 {
+            entry.0 += amt;
+        }
+        entry.1 += amt;
+    }
+    let mut running = i128::from(e.opening_balance_cents);
+    for (day_pos, day_net) in by_date.into_values() {
+        let day_high = running + day_pos;
+        let day_end = running + day_net;
+        if day_end > 0 {
+            definite = true;
+        } else if day_high > 0 {
+            ambiguous_same_day = true;
+        }
+        running = day_end;
+    }
+    if definite {
+        LendingExposure::Definite
+    } else if ambiguous_same_day {
+        LendingExposure::AmbiguousSameDay
+    } else {
+        LendingExposure::None
+    }
 }
 
 fn find_company_lender<'a>(
     a: &'a EntityLedger,
     b: &'a EntityLedger,
-) -> Option<(&'a EntityLedger, &'a EntityLedger)> {
-    if has_company_lending_exposure(a) {
-        Some((a, b))
-    } else if has_company_lending_exposure(b) {
-        Some((b, a))
-    } else {
-        None
+) -> Option<(&'a EntityLedger, &'a EntityLedger, LendingExposure)> {
+    let ea = company_lending_exposure(a);
+    if ea != LendingExposure::None {
+        return Some((a, b, ea));
     }
+    let eb = company_lending_exposure(b);
+    if eb != LendingExposure::None {
+        return Some((b, a, eb));
+    }
+    None
 }
 
 fn classify_company_lender(
     company: &EntityLedger,
     borrower: &EntityLedger,
+    exposure: LendingExposure,
     has_evidence_gaps: bool,
+    anomalies: &mut Vec<String>,
     investigation: &mut Vec<String>,
 ) -> &'static str {
+    let ambig = exposure == LendingExposure::AmbiguousSameDay;
+    anomalies.push(format!(
+        "Private company '{}' shows {} lending exposure (opening {}, closing {}) with '{}' ({}).",
+        company.entity_id,
+        if ambig {
+            "ambiguous same-day"
+        } else {
+            "definite"
+        },
+        format_cents(company.opening_balance_cents),
+        format_cents(company.closing_balance_cents),
+        borrower.entity_id,
+        borrower.entity_type
+    ));
     if borrower.entity_type == "private_company" {
         investigation.push("Assess s 109K company-to-company exception, Subdivision E interposed-entity rules and distributable surplus.".into());
         "statutory_exception_review_required"
-    } else if has_evidence_gaps {
+    } else if has_evidence_gaps || ambig {
         investigation.push("Resolve unmatched, ambiguous or uncorroborated movements before practitioner Division 7A classification.".into());
         "insufficient_evidence_for_classification"
     } else if !company.loan_agreement_on_file {
@@ -697,13 +750,15 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
     let outcome = if a.entity_type == "unknown" || b.entity_type == "unknown" {
         investigation.push("Establish legal entity types and associate relationships before Division 7A assessment.".into());
         "entity_relationship_unknown"
-    } else if let Some((co, br)) = find_company_lender(a, b) {
-        anomalies.push(format!(
-            "Private company '{}' shows lending exposure (opening {}, closing {}, in-period advances={}) with '{}' ({}).",
-            co.entity_id, format_cents(co.opening_balance_cents), format_cents(co.closing_balance_cents),
-            co.movements.iter().any(|m| m.amount_cents > 0), br.entity_id, br.entity_type
-        ));
-        classify_company_lender(co, br, has_evidence_gaps, &mut investigation)
+    } else if let Some((co, br, exposure)) = find_company_lender(a, b) {
+        classify_company_lender(
+            co,
+            br,
+            exposure,
+            has_evidence_gaps,
+            &mut anomalies,
+            &mut investigation,
+        )
     } else if has_upe {
         classify_upe_only(a, b, &mut anomalies)
     } else {
@@ -1700,5 +1755,58 @@ mod tests {
         .err()
         .unwrap();
         assert!(!bad_cur.contains("SECRET_USD"));
+    }
+
+    #[test]
+    fn distinguishes_liability_repayment_from_company_lending() {
+        let rep_c = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":4000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let rep_i = r#"{"tx_id":"TX-002","date":"2026-06-10","amount_cents":-4000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let liab = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", -10000, -6000, rep_c, ""),
+            &ent(ENT_B, ENT_A, "individual_associate", 10000, 6000, rep_i, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(liab.json.at("status").is_str("PASS"));
+        assert!(
+            liab.json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("no_screening_indicator_detected")
+        );
+        let tmp_c = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-002","date":"2026-06-11","amount_cents":-8000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let tmp_i = r#"{"tx_id":"TX-011","date":"2026-06-10","amount_cents":-15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-012","date":"2026-06-11","amount_cents":8000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let temp_rec = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", -10000, -3000, tmp_c, ""),
+            &ent(ENT_B, ENT_A, "individual_associate", 10000, 3000, tmp_i, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(temp_rec.json.at("status").is_str("REVIEW"));
+        assert!(
+            temp_rec
+                .json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("loan_documentation_required")
+        );
+        let amb_c = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-002","date":"2026-06-10","amount_cents":-12000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let amb_i = r#"{"tx_id":"TX-011","date":"2026-06-10","amount_cents":-15000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},{"tx_id":"TX-012","date":"2026-06-10","amount_cents":12000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#;
+        let amb = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "private_company", -10000, -7000, amb_c, ""),
+            &ent(ENT_B, ENT_A, "individual_associate", 10000, 7000, amb_i, ""),
+            "",
+        ))
+        .unwrap();
+        assert!(amb.json.at("status").is_str("REVIEW"));
+        assert!(
+            amb.json
+                .at("evidence_payload")
+                .at("div7a_screening")
+                .at("outcome")
+                .is_str("insufficient_evidence_for_classification")
+        );
     }
 }
