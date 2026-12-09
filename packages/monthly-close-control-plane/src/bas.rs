@@ -9,11 +9,11 @@ use crate::{
     Result,
     decimal::{self, Decimal},
     duplicates, engine,
-    isodate::Date,
+    isodate::{self, Date},
     loader::{self, SourceSnapshot},
     models::{ExceptionItem, GstClass, GstSettlements, Status, TrialBalanceRow},
     payroll,
-    pyjson::Json,
+    pyjson::{self, Json},
     pytext, reconciliation,
 };
 use std::{
@@ -34,6 +34,8 @@ pub const COLUMNS: [&str; 9] = [
 ];
 pub const MAP_COLUMNS: [&str; 3] = ["TaxCode", "AccountID", "Treatment"];
 pub const BOUNDARY: &str = "A draft for a reviewer; it lodges nothing and is not a BAS. Each label is the sum of the rows it names, placed by the supplied tax-code map. The map, each row's coding, and anything the labels cannot show (adjustments, instalments, private use, the financial acquisitions threshold) are the reviewer's to confirm.";
+pub const HOLD_UNRECONCILED_BANK: &str = "HOLD_UNRECONCILED_BANK";
+pub const BANK_HOLD_CONTROL_NOTE: &str = "HOLD_UNRECONCILED_BANK is a conservative firm-level readiness control, not automatically a statutory prohibition on lodging a BAS. Exceptional lodgment decisions remain with the registered practitioner; any practitioner override must be separately evidenced and must not erase the original HOLD_UNRECONCILED_BANK finding.";
 /// The review heuristic `review --gst-mapping` applies by default.
 const GST_ABSOLUTE_TOLERANCE: &str = "1.00";
 const GST_PERCENTAGE_TOLERANCE: &str = "0.01";
@@ -272,6 +274,7 @@ pub struct BasConfig<'a> {
     pub ledger: &'a Path,
     pub tax_codes: &'a Path,
     pub payroll: Option<&'a Path>,
+    pub bank_reconciliation: Option<&'a Path>,
     pub currency: &'a str,
     pub period_start: &'a str,
     pub period_end: &'a str,
@@ -292,10 +295,15 @@ pub fn bas_workpaper(config: &BasConfig) -> Result<Json> {
         .payroll
         .map(|path| SourceSnapshot::capture(path, "Payroll register"))
         .transpose()?;
+    let bank_reconciliation = config
+        .bank_reconciliation
+        .map(|path| SourceSnapshot::capture(path, "Bank reconciliation"))
+        .transpose()?;
     let sources = Sources {
         ledger: &ledger,
         map: &map,
         payroll: payroll.as_ref(),
+        bank_reconciliation: bank_reconciliation.as_ref(),
     };
     decimal::with_precision(40, || draft(&sources, config.currency, (start, end), cash))
 }
@@ -304,6 +312,7 @@ struct Sources<'a> {
     ledger: &'a SourceSnapshot,
     map: &'a SourceSnapshot,
     payroll: Option<&'a SourceSnapshot>,
+    bank_reconciliation: Option<&'a SourceSnapshot>,
 }
 
 /// The labels one ledger fills, the rows that could not be placed, and the
@@ -470,20 +479,17 @@ fn draft(sources: &Sources, currency: &str, period: (Date, Date), cash: bool) ->
         ("ledger".into(), Json::str(&sources.ledger.sha256)),
         ("tax_codes".into(), Json::str(&sources.map.sha256)),
     ];
-    let mut not_drafted = Vec::new();
-    if let Some(source) = sources.payroll {
-        add_payroll(source, &tenant, period, &mut placed.labels)?;
-        digests.push(("payroll".into(), Json::str(&source.sha256)));
-    } else {
-        for label in ["W1", "W2"] {
-            not_drafted.push(Json::object([
-                ("label", Json::str(label)),
-                ("reason", Json::str("no --payroll register was supplied")),
-            ]));
-        }
-    }
+    let not_drafted = apply_payroll(sources.payroll, &tenant, period, &mut placed, &mut digests)?;
     let mut findings = reasonableness(&tenant, &placed)?;
     let drafted = label_entries(&placed.labels, sources.payroll.is_some(), &mut findings);
+    let bank = evaluate_bank_reconciliation(
+        sources.bank_reconciliation,
+        &tenant,
+        currency,
+        period,
+        &mut digests,
+        &mut findings,
+    )?;
     let status = if !placed.unplaced.is_empty() {
         Status::Blocked
     } else if placed.in_period == 0 || !findings.is_empty() {
@@ -491,9 +497,11 @@ fn draft(sources: &Sources, currency: &str, period: (Date, Date), cash: bool) ->
     } else {
         Status::Pass
     };
+    let ready_for_lodgment = status == Status::Pass && bank.verified_zero;
     let mut result = duplicates::period_result(false, &tenant, currency, period, BOUNDARY);
     for (key, value) in [
         ("status", Json::str(status.as_str())),
+        ("ready_for_lodgment", Json::Bool(ready_for_lodgment)),
         ("basis", Json::str(if cash { "cash" } else { "accruals" })),
         ("amounts_include_gst", Json::Bool(true)),
         ("source_sha256", Json::Object(digests)),
@@ -505,11 +513,439 @@ fn draft(sources: &Sources, currency: &str, period: (Date, Date), cash: bool) ->
         ("labels_not_drafted", Json::Array(not_drafted)),
         ("bas_excluded_rows", Json::Array(placed.excluded)),
         ("unplaced", Json::Array(placed.unplaced)),
+        ("bank_reconciliation", bank.summary),
         ("findings", Json::Array(findings)),
     ] {
         result.set(key, value);
     }
     Ok(result)
+}
+
+fn apply_payroll(
+    payroll: Option<&SourceSnapshot>,
+    tenant: &str,
+    period: (Date, Date),
+    placed: &mut Placed,
+    digests: &mut Vec<(pyjson::PyStr, Json)>,
+) -> Result<Vec<Json>> {
+    let mut not_drafted = Vec::new();
+    if let Some(source) = payroll {
+        add_payroll(source, tenant, period, &mut placed.labels)?;
+        digests.push(("payroll".into(), Json::str(&source.sha256)));
+    } else {
+        for label in ["W1", "W2"] {
+            not_drafted.push(Json::object([
+                ("label", Json::str(label)),
+                ("reason", Json::str("no --payroll register was supplied")),
+            ]));
+        }
+    }
+    Ok(not_drafted)
+}
+
+struct BankReconOutcome {
+    summary: Json,
+    verified_zero: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BankReconState {
+    Complete,
+    Missing,
+    Incomplete,
+}
+
+struct BankLine {
+    row_id: String,
+    bank_account: String,
+    abs_amount: Decimal,
+    timing_ref: Option<String>,
+}
+
+struct BankReconInput {
+    state: BankReconState,
+    period: (Date, Date),
+    expected: BTreeSet<String>,
+    reconciled: BTreeSet<String>,
+    lines: Vec<BankLine>,
+}
+
+fn bank_str(obj: &Json, key: &str, path: &str) -> Result<String> {
+    let text = obj
+        .get(key)
+        .and_then(|v| v.as_pystr().and_then(crate::pyjson::PyStr::to_utf8))
+        .ok_or_else(|| format!("{path}: bank reconciliation missing string '{key}'."))?;
+    if text.trim().is_empty() {
+        return Err(format!(
+            "{path}: bank reconciliation '{key}' must not be blank."
+        ));
+    }
+    Ok(text)
+}
+
+fn bank_str_set(obj: &Json, key: &str, path: &str) -> Result<BTreeSet<String>> {
+    let arr = obj
+        .get(key)
+        .and_then(Json::as_array)
+        .ok_or_else(|| format!("{path}: bank reconciliation missing array '{key}'."))?;
+    let mut set = BTreeSet::new();
+    for item in arr {
+        let text = item
+            .as_pystr()
+            .and_then(crate::pyjson::PyStr::to_utf8)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| format!("{path}: '{key}' entries must be non-blank strings."))?;
+        set.insert(text);
+    }
+    Ok(set)
+}
+
+fn parse_bank_line(
+    item: &Json,
+    index: usize,
+    path: &Path,
+    period: (Date, Date),
+    expected: &BTreeSet<String>,
+    seen: &mut BTreeSet<String>,
+) -> Result<BankLine> {
+    let label = crate::pypath::text(path);
+    let row_id = bank_str(item, "row_id", &label)?;
+    if !seen.insert(row_id.clone()) {
+        return Err(format!(
+            "{label}: bank reconciliation repeats row_id '{row_id}'."
+        ));
+    }
+    let bank_account = bank_str(item, "bank_account", &label)?;
+    if !expected.is_empty() && !expected.contains(&bank_account) {
+        return Err(format!(
+            "{label}: bank line '{row_id}' references account '{bank_account}' not in accounts_expected."
+        ));
+    }
+    let date_raw = bank_str(item, "date", &label)?;
+    let date = isodate::date_fromisoformat(&date_raw)
+        .ok_or_else(|| format!("{label}: bank line '{row_id}' has invalid date '{date_raw}'."))?;
+    if date < period.0 || date > period.1 {
+        return Err(format!(
+            "{label}: bank line '{row_id}' date '{date_raw}' falls outside the bank reconciliation period."
+        ));
+    }
+    let amount = reconciliation::money(
+        &bank_str(item, "amount", &label)?,
+        "amount",
+        path,
+        index + 1,
+    )?;
+    if amount.is_zero() {
+        return Err(format!(
+            "{label}: bank line '{row_id}' amount must be non-zero."
+        ));
+    }
+    let class = bank_str(item, "classification", &label)?;
+    let timing_ref = match class.as_str() {
+        "unreconciled" => None,
+        "timing_difference" => Some(bank_str(item, "reference", &label)?),
+        _ => {
+            return Err(format!(
+                "{label}: bank line '{row_id}' classification must be 'unreconciled' or 'timing_difference'."
+            ));
+        }
+    };
+    Ok(BankLine {
+        row_id,
+        bank_account,
+        abs_amount: amount.abs(),
+        timing_ref,
+    })
+}
+
+fn parse_bank_state(doc: &Json, label: &str) -> Result<BankReconState> {
+    match bank_str(doc, "reconciliation_state", label)?.as_str() {
+        "complete" => Ok(BankReconState::Complete),
+        "missing" => Ok(BankReconState::Missing),
+        "incomplete" => Ok(BankReconState::Incomplete),
+        other => Err(format!(
+            "{label}: reconciliation_state '{other}' must be 'complete', 'missing' or 'incomplete'."
+        )),
+    }
+}
+
+fn parse_bank_reconciliation(
+    source: &SourceSnapshot,
+    tenant: &str,
+    currency: &str,
+) -> Result<BankReconInput> {
+    let label = crate::pypath::text(&source.path);
+    let raw = std::str::from_utf8(&source.content)
+        .map_err(|_| format!("{label}: bank reconciliation must be UTF-8 JSON."))?;
+    let doc = pyjson::loads(raw)
+        .map_err(|e| format!("{label}: invalid bank reconciliation JSON: {e:?}"))?;
+    if bank_str(&doc, "tenant", &label)? != tenant {
+        return Err("The bank reconciliation belongs to another tenant than the ledger.".into());
+    }
+    if bank_str(&doc, "currency", &label)? != currency {
+        return Err(format!(
+            "{label}: bank reconciliation currency must match --currency '{currency}'."
+        ));
+    }
+    let period = duplicates::period_options(
+        currency,
+        &bank_str(&doc, "period_start", &label)?,
+        &bank_str(&doc, "period_end", &label)?,
+    )?;
+    let state = parse_bank_state(&doc, &label)?;
+    let expected = bank_str_set(&doc, "accounts_expected", &label)?;
+    let reconciled = bank_str_set(&doc, "accounts_reconciled", &label)?;
+    let raw_lines = doc
+        .get("unreconciled_lines")
+        .and_then(Json::as_array)
+        .ok_or_else(|| {
+            format!("{label}: bank reconciliation missing array 'unreconciled_lines'.")
+        })?;
+    validate_bank_consistency(&label, state, &expected, &reconciled, raw_lines.len())?;
+    let mut seen = BTreeSet::new();
+    let mut lines = Vec::with_capacity(raw_lines.len());
+    for (idx, item) in raw_lines.iter().enumerate() {
+        lines.push(parse_bank_line(
+            item,
+            idx,
+            &source.path,
+            period,
+            &expected,
+            &mut seen,
+        )?);
+    }
+    Ok(BankReconInput {
+        state,
+        period,
+        expected,
+        reconciled,
+        lines,
+    })
+}
+
+fn validate_bank_consistency(
+    label: &str,
+    state: BankReconState,
+    expected: &BTreeSet<String>,
+    reconciled: &BTreeSet<String>,
+    line_count: usize,
+) -> Result<()> {
+    if state == BankReconState::Missing && (!reconciled.is_empty() || line_count > 0) {
+        return Err(format!(
+            "{label}: contradictory bank reconciliation: state 'missing' cannot list reconciled accounts or unreconciled lines."
+        ));
+    }
+    if state == BankReconState::Complete && (expected.is_empty() || reconciled.is_empty()) {
+        return Err(format!(
+            "{label}: contradictory bank reconciliation: state 'complete' requires non-empty accounts_expected and accounts_reconciled."
+        ));
+    }
+    Ok(())
+}
+
+fn lines_exposure_json(lines: &[&BankLine]) -> Result<(Json, String)> {
+    let total = decimal_total(lines.iter().map(|l| &l.abs_amount))?;
+    let formatted = reconciliation::fixed(&total);
+    let row_ids: Vec<Json> = lines.iter().map(|l| Json::str(&l.row_id)).collect();
+    let accounts: BTreeSet<&str> = lines.iter().map(|l| l.bank_account.as_str()).collect();
+    let refs: Vec<Json> = lines
+        .iter()
+        .filter_map(|l| l.timing_ref.as_deref().map(Json::str))
+        .collect();
+    let mut obj = Json::object([
+        ("count", Json::int(lines.len() as i64)),
+        ("absolute_exposure", Json::str(&formatted)),
+        ("row_ids", Json::Array(row_ids)),
+        (
+            "affected_bank_accounts",
+            Json::Array(accounts.into_iter().map(Json::str).collect()),
+        ),
+    ]);
+    if !refs.is_empty() {
+        obj.set("references", Json::Array(refs));
+    }
+    Ok((obj, formatted))
+}
+
+fn push_bank_hold_finding(
+    findings: &mut Vec<Json>,
+    reason_code: &str,
+    reason: String,
+    extra: Vec<(&str, Json)>,
+) {
+    let mut obj = Json::object([
+        ("code", Json::str(HOLD_UNRECONCILED_BANK)),
+        ("reason_code", Json::str(reason_code)),
+        ("reason", Json::str(&reason)),
+        ("readiness_control_note", Json::str(BANK_HOLD_CONTROL_NOTE)),
+    ]);
+    for (k, v) in extra {
+        obj.set(k, v);
+    }
+    findings.push(obj);
+}
+
+fn evaluate_bank_reconciliation(
+    source: Option<&SourceSnapshot>,
+    tenant: &str,
+    currency: &str,
+    bas_period: (Date, Date),
+    digests: &mut Vec<(pyjson::PyStr, Json)>,
+    findings: &mut Vec<Json>,
+) -> Result<BankReconOutcome> {
+    let Some(source) = source else {
+        return Ok(BankReconOutcome {
+            summary: Json::object([
+                ("state", Json::str("missing_not_supplied")),
+                ("verified_zero_unreconciled", Json::Bool(false)),
+                ("hold_active", Json::Bool(false)),
+                (
+                    "note",
+                    Json::str(
+                        "Bank reconciliation export was not supplied; missing information is never interpreted as zero unreconciled transactions. Supply --bank-reconciliation to evaluate HOLD_UNRECONCILED_BANK.",
+                    ),
+                ),
+                ("readiness_control_note", Json::str(BANK_HOLD_CONTROL_NOTE)),
+            ]),
+            verified_zero: false,
+        });
+    };
+    digests.push(("bank_reconciliation".into(), Json::str(&source.sha256)));
+    let input = parse_bank_reconciliation(source, tenant, currency)?;
+    build_bank_outcome(&input, bas_period, findings)
+}
+
+fn fmt_period(period: (Date, Date)) -> String {
+    format!(
+        "{:04}-{:02}-{:02}..{:04}-{:02}-{:02}",
+        period.0.year, period.0.month, period.0.day, period.1.year, period.1.month, period.1.day
+    )
+}
+
+fn emit_bank_state_finding(
+    input: &BankReconInput,
+    is_incomplete: bool,
+    missing_accounts: &[Json],
+    findings: &mut Vec<Json>,
+) {
+    if input.state == BankReconState::Missing {
+        push_bank_hold_finding(
+            findings,
+            "missing_bank_reconciliation",
+            "Bank reconciliation export is missing; missing information is never interpreted as zero unreconciled transactions.".into(),
+            vec![],
+        );
+    } else if is_incomplete {
+        push_bank_hold_finding(
+            findings,
+            "incomplete_bank_reconciliation",
+            "Bank reconciliation evidence is incomplete for the BAS period or expected bank accounts.".into(),
+            vec![
+                ("missing_bank_accounts", Json::Array(missing_accounts.to_vec())),
+                ("period_covered", Json::str(&fmt_period(input.period))),
+            ],
+        );
+    }
+}
+
+fn emit_bank_line_findings(
+    unrec_count: usize,
+    unrec_exp: &str,
+    unrec_json: &Json,
+    timing_count: usize,
+    timing_exp: &str,
+    timing_json: &Json,
+    findings: &mut Vec<Json>,
+) {
+    if unrec_count > 0 {
+        push_bank_hold_finding(
+            findings,
+            "unreconciled_bank_lines",
+            format!(
+                "{unrec_count} unreconciled bank line(s) remain with non-netted absolute exposure of {unrec_exp}."
+            ),
+            vec![("unreconciled", unrec_json.clone())],
+        );
+    }
+    if timing_count > 0 {
+        push_bank_hold_finding(
+            findings,
+            "documented_timing_differences",
+            format!(
+                "{timing_count} documented timing difference(s) remain with non-netted absolute exposure of {timing_exp}; surfaced for practitioner review without erasing exposure."
+            ),
+            vec![("timing_differences", timing_json.clone())],
+        );
+    }
+}
+
+fn bank_state_label(
+    state: BankReconState,
+    is_incomplete: bool,
+    has_unreconciled: bool,
+    has_timing: bool,
+) -> &'static str {
+    if state == BankReconState::Missing {
+        "missing"
+    } else if is_incomplete {
+        "incomplete"
+    } else if has_unreconciled {
+        "unreconciled_lines"
+    } else if has_timing {
+        "timing_differences_only"
+    } else {
+        "complete"
+    }
+}
+
+fn build_bank_outcome(
+    input: &BankReconInput,
+    bas_period: (Date, Date),
+    findings: &mut Vec<Json>,
+) -> Result<BankReconOutcome> {
+    let missing_accounts: Vec<Json> = input
+        .expected
+        .difference(&input.reconciled)
+        .map(|a| Json::str(a))
+        .collect();
+    let partial_period = input.period.0 > bas_period.0 || input.period.1 < bas_period.1;
+    let (unreconciled, timing): (Vec<&BankLine>, Vec<&BankLine>) =
+        input.lines.iter().partition(|l| l.timing_ref.is_none());
+    let (unrec_json, unrec_exp) = lines_exposure_json(&unreconciled)?;
+    let (timing_json, timing_exp) = lines_exposure_json(&timing)?;
+    let is_incomplete = input.state == BankReconState::Incomplete
+        || (input.state == BankReconState::Complete
+            && (!missing_accounts.is_empty() || partial_period));
+    emit_bank_state_finding(input, is_incomplete, &missing_accounts, findings);
+    emit_bank_line_findings(
+        unreconciled.len(),
+        &unrec_exp,
+        &unrec_json,
+        timing.len(),
+        &timing_exp,
+        &timing_json,
+        findings,
+    );
+    let state_label = bank_state_label(
+        input.state,
+        is_incomplete,
+        !unreconciled.is_empty(),
+        !timing.is_empty(),
+    );
+    let verified_zero = state_label == "complete";
+    let summary = Json::object([
+        ("state", Json::str(state_label)),
+        ("verified_zero_unreconciled", Json::Bool(verified_zero)),
+        ("hold_active", Json::Bool(!verified_zero)),
+        ("missing_bank_accounts", Json::Array(missing_accounts)),
+        ("unreconciled", unrec_json),
+        ("timing_differences", timing_json),
+        ("readiness_control_note", Json::str(BANK_HOLD_CONTROL_NOTE)),
+    ]);
+    Ok(BankReconOutcome {
+        summary,
+        verified_zero,
+    })
 }
 
 /// The 4 trial-balance rows the GST reasonableness control reads: the
@@ -626,14 +1062,26 @@ mod tests {
     }
 
     fn run(ledger: &str, map: &str, payroll: Option<&str>, cash: bool) -> Result<Json> {
+        run_with_bank(ledger, map, payroll, None, cash)
+    }
+
+    fn run_with_bank(
+        ledger: &str,
+        map: &str,
+        payroll: Option<&str>,
+        bank: Option<&str>,
+        cash: bool,
+    ) -> Result<Json> {
         let snapshot =
             |name: &str, text: &str| SourceSnapshot::new(Path::new(name), text.as_bytes().to_vec());
         let (ledger, map) = (snapshot("ledger.csv", ledger), snapshot("map.csv", map));
         let payroll = payroll.map(|text| snapshot("payroll.csv", text));
+        let bank_reconciliation = bank.map(|text| snapshot("bank.json", text));
         let sources = Sources {
             ledger: &ledger,
             map: &map,
             payroll: payroll.as_ref(),
+            bank_reconciliation: bank_reconciliation.as_ref(),
         };
         let period = (
             Date::new(2026, 7, 1).unwrap(),
@@ -867,6 +1315,7 @@ mod tests {
                 ledger: missing,
                 tax_codes: missing,
                 payroll: Some(missing),
+                bank_reconciliation: None,
                 currency,
                 period_start: start,
                 period_end: "2026-09-30",
@@ -875,5 +1324,141 @@ mod tests {
             let error = bas_workpaper(&config).unwrap_err();
             assert!(error.contains(message), "{error}");
         }
+    }
+
+    #[test]
+    fn bank_hold_covers_omitted_complete_and_non_netting_unreconciled() {
+        let clean = ledger(&[SALE, BUY]);
+        let omitted = run(&clean, MAP, None, false).unwrap();
+        assert!(omitted.at("status").is_str("PASS"));
+        assert_eq!(omitted.at("ready_for_lodgment").as_bool(), Some(false));
+        assert!(
+            omitted
+                .at("bank_reconciliation")
+                .at("state")
+                .is_str("missing_not_supplied")
+        );
+        assert_eq!(
+            omitted
+                .at("bank_reconciliation")
+                .at("verified_zero_unreconciled")
+                .as_bool(),
+            Some(false)
+        );
+
+        let complete = r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01"],"accounts_reconciled":["BANK-01"],"unreconciled_lines":[]}"#;
+        let res1 = run_with_bank(&clean, MAP, None, Some(complete), false).unwrap();
+        assert!(res1.at("status").is_str("PASS"));
+        assert_eq!(res1.at("ready_for_lodgment").as_bool(), Some(true));
+        assert!(
+            res1.at("bank_reconciliation")
+                .at("state")
+                .is_str("complete")
+        );
+        assert!(
+            res1.at("source_sha256")
+                .get("bank_reconciliation")
+                .is_some()
+        );
+
+        let offsetting = r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01","BANK-02"],"accounts_reconciled":["BANK-01","BANK-02"],"unreconciled_lines":[{"row_id":"BNK-1","bank_account":"BANK-01","date":"2026-08-10","amount":"500.00","classification":"unreconciled"},{"row_id":"BNK-2","bank_account":"BANK-02","date":"2026-08-11","amount":"-500.00","classification":"unreconciled"}]}"#;
+        let res2 = run_with_bank(&clean, MAP, None, Some(offsetting), false).unwrap();
+        assert!(res2.at("status").is_str("REVIEW"));
+        assert_eq!(res2.at("ready_for_lodgment").as_bool(), Some(false));
+        assert_eq!(codes(&res2, "findings", "code"), [HOLD_UNRECONCILED_BANK]);
+        let unrec = res2.at("bank_reconciliation").at("unreconciled");
+        assert_eq!(text(unrec.at("absolute_exposure")), "1000.00");
+        assert_eq!(pyjson::canonical(unrec.at("count")), "2");
+        assert_eq!(labels(&res2)[0], "G1 1100.00 \"1100\" [A]");
+    }
+
+    #[test]
+    fn bank_hold_covers_missing_incomplete_and_timing_differences() {
+        let clean = ledger(&[SALE, BUY]);
+        let missing = r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"missing","accounts_expected":["BANK-01"],"accounts_reconciled":[],"unreconciled_lines":[]}"#;
+        let res3 = run_with_bank(&clean, MAP, None, Some(missing), false).unwrap();
+        assert!(res3.at("status").is_str("REVIEW"));
+        assert_eq!(res3.at("ready_for_lodgment").as_bool(), Some(false));
+        assert_eq!(
+            codes(&res3, "findings", "reason_code"),
+            ["missing_bank_reconciliation"]
+        );
+
+        let incomplete = r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-08-31","reconciliation_state":"incomplete","accounts_expected":["BANK-01","BANK-02"],"accounts_reconciled":["BANK-01"],"unreconciled_lines":[]}"#;
+        let res4 = run_with_bank(&clean, MAP, None, Some(incomplete), false).unwrap();
+        assert!(res4.at("status").is_str("REVIEW"));
+        assert_eq!(res4.at("ready_for_lodgment").as_bool(), Some(false));
+        assert_eq!(
+            codes(&res4, "findings", "reason_code"),
+            ["incomplete_bank_reconciliation"]
+        );
+        assert_eq!(
+            pyjson::canonical(res4.at("bank_reconciliation").at("missing_bank_accounts")),
+            "[\"BANK-02\"]"
+        );
+
+        let timing = r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01"],"accounts_reconciled":["BANK-01"],"unreconciled_lines":[{"row_id":"TIM-1","bank_account":"BANK-01","date":"2026-09-30","amount":"-250.00","classification":"timing_difference","reference":"CHQ-1042"}]}"#;
+        let res5 = run_with_bank(&clean, MAP, None, Some(timing), false).unwrap();
+        assert!(res5.at("status").is_str("REVIEW"));
+        assert_eq!(res5.at("ready_for_lodgment").as_bool(), Some(false));
+        assert_eq!(
+            codes(&res5, "findings", "reason_code"),
+            ["documented_timing_differences"]
+        );
+        assert_eq!(
+            text(
+                res5.at("bank_reconciliation")
+                    .at("timing_differences")
+                    .at("absolute_exposure")
+            ),
+            "250.00"
+        );
+    }
+
+    #[test]
+    fn bank_hold_rejects_malformed_and_contradictory_inputs() {
+        let clean = ledger(&[SALE, BUY]);
+        for bad in [
+            "not json",
+            r#"{"tenant":"OTHER","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"NZD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"bogus","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"missing","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":[],"accounts_reconciled":[],"unreconciled_lines":[]}"#,
+            r#"{"tenant":" ","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":[""],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-08-01","amount":"10.00","classification":"unreconciled"},{"row_id":"R1","bank_account":"B","date":"2026-08-02","amount":"10.00","classification":"unreconciled"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"UNKNOWN","date":"2026-08-01","amount":"10.00","classification":"unreconciled"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-99-99","amount":"10.00","classification":"unreconciled"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-10-05","amount":"10.00","classification":"unreconciled"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-08-01","amount":"0.00","classification":"unreconciled"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-08-01","amount":"10.00","classification":"timing_difference"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-08-01","amount":"10.00","classification":"other"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-10-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-08-01","amount":"10.005","classification":"unreconciled"}]}"#,
+        ] {
+            assert!(
+                run_with_bank(&clean, MAP, None, Some(bad), false).is_err(),
+                "should reject: {bad}"
+            );
+        }
+        let bad_utf8 = SourceSnapshot::new(Path::new("bank.json"), vec![0xff, 0xfe]);
+        let (l, m) = (
+            SourceSnapshot::new(Path::new("l.csv"), clean.as_bytes().to_vec()),
+            SourceSnapshot::new(Path::new("m.csv"), MAP.as_bytes().to_vec()),
+        );
+        let sources = Sources {
+            ledger: &l,
+            map: &m,
+            payroll: None,
+            bank_reconciliation: Some(&bad_utf8),
+        };
+        let period = (
+            Date::new(2026, 7, 1).unwrap(),
+            Date::new(2026, 9, 30).unwrap(),
+        );
+        assert!(decimal::with_precision(40, || draft(&sources, "AUD", period, false)).is_err());
     }
 }
