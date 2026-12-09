@@ -310,6 +310,12 @@ fn tools() -> Json {
                         "optional path, relative to the server's directory, of the payroll register CSV",
                     ),
                 ),
+                (
+                    "bank_reconciliation",
+                    path(
+                        "optional path, relative to the server's directory, of the bank reconciliation JSON export",
+                    ),
+                ),
                 ("currency", currency()),
                 ("period_start", period_start()),
                 ("period_end", period_end()),
@@ -546,6 +552,7 @@ fn run_tool(name: &str, args: &Arguments) -> Option<Result<String>> {
             let ledger = args.path("ledger")?;
             let tax_codes = args.path("tax_codes")?;
             let payroll = args.optional_path("payroll")?;
+            let bank_reconciliation = args.optional_path("bank_reconciliation")?;
             let currency = args.text("currency")?;
             let period_start = args.text("period_start")?;
             let period_end = args.text("period_end")?;
@@ -554,6 +561,7 @@ fn run_tool(name: &str, args: &Arguments) -> Option<Result<String>> {
                 ledger: &ledger,
                 tax_codes: &tax_codes,
                 payroll: payroll.as_deref(),
+                bank_reconciliation: bank_reconciliation.as_deref(),
                 currency: &currency,
                 period_start: &period_start,
                 period_end: &period_end,
@@ -1033,6 +1041,11 @@ mod tests {
             (
                 "bas",
                 r#"{"ledger":"a.csv","tax_codes":"b.csv","payroll":"/bad"}"#,
+                "/bad: give a path relative",
+            ),
+            (
+                "bas",
+                r#"{"ledger":"a.csv","tax_codes":"b.csv","bank_reconciliation":"/bad"}"#,
                 "/bad: give a path relative",
             ),
             (

@@ -128,6 +128,12 @@ fn a_bad_basis_or_missing_file_exits_1() {
     for args in [
         &["--basis", "payments"][..],
         &["--basis", "cash", "--payroll", "no-such-register.csv"],
+        &[
+            "--basis",
+            "cash",
+            "--bank-reconciliation",
+            "no-such-bank.json",
+        ],
     ] {
         let output = bas(args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -146,4 +152,82 @@ fn help_names_every_option() {
         .unwrap()
         .replace("\r\n", "\n");
     assert_eq!(help, include_str!("../src/help/bas-help.txt"));
+}
+
+fn run_bas_bank(ledger: &std::path::Path, bank: &std::path::Path) -> Output {
+    child_profile::command(BIN)
+        .args(["bas", "--ledger", ledger.to_str().unwrap(), "--tax-codes"])
+        .arg(example("bas_tax_codes.csv"))
+        .args(["--bank-reconciliation", bank.to_str().unwrap()])
+        .args(["--currency", "AUD", "--period-start", "2026-07-01"])
+        .args(["--period-end", "2026-09-30", "--basis", "cash"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn bank_reconciliation_flag_enforces_hold_and_exits_2_on_unreconciled_lines() {
+    let temp = std::env::temp_dir().join(format!("closecontrol-bas-bank-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let clean = temp.join("ledger.csv");
+    let source = std::fs::read_to_string(example("bas_ledger.csv")).unwrap();
+    let kept: Vec<_> = source.lines().filter(|l| !l.contains(",U-1,")).collect();
+    std::fs::write(&clean, kept.join("\n") + "\n").unwrap();
+
+    let complete = temp.join("bank-complete.json");
+    std::fs::write(
+        &complete,
+        r#"{"tenant":"Varrock Ventures Pty Ltd","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01"],"accounts_reconciled":["BANK-01"],"unreconciled_lines":[]}"#,
+    )
+    .unwrap();
+    let pass = run_bas_bank(&clean, &complete);
+    assert_eq!(pass.status.code(), Some(0), "{pass:?}");
+    let pass_json = pyjson::loads(&String::from_utf8(pass.stdout).unwrap()).unwrap();
+    assert!(pass_json.at("status").is_str("PASS"));
+    assert_eq!(pass_json.at("ready_for_lodgment").as_bool(), Some(true));
+
+    let hold = temp.join("bank-hold.json");
+    std::fs::write(
+        &hold,
+        r#"{"tenant":"Varrock Ventures Pty Ltd","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01"],"accounts_reconciled":["BANK-01"],"unreconciled_lines":[{"row_id":"BNK-1","bank_account":"BANK-01","date":"2026-09-10","amount":"500.00","classification":"unreconciled"},{"row_id":"BNK-2","bank_account":"BANK-01","date":"2026-09-11","amount":"-500.00","classification":"unreconciled"}]}"#,
+    )
+    .unwrap();
+    let rev = run_bas_bank(&clean, &hold);
+    std::fs::remove_dir_all(&temp).unwrap();
+    assert_eq!(rev.status.code(), Some(2), "{rev:?}");
+    let rev_json = pyjson::loads(&String::from_utf8(rev.stdout).unwrap()).unwrap();
+    assert!(rev_json.at("status").is_str("REVIEW"));
+    assert_eq!(rev_json.at("ready_for_lodgment").as_bool(), Some(false));
+    let unrec = rev_json.at("bank_reconciliation").at("unreconciled");
+    assert_eq!(text(unrec.at("absolute_exposure")), "1000.00");
+    assert!(!rev_json.at("labels").as_array().unwrap().is_empty());
+}
+
+#[test]
+fn bank_reconciliation_contradictory_accounts_exit_1() {
+    let temp =
+        std::env::temp_dir().join(format!("closecontrol-bas-bank-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let clean = temp.join("ledger.csv");
+    let source = std::fs::read_to_string(example("bas_ledger.csv")).unwrap();
+    let kept: Vec<_> = source.lines().filter(|l| !l.contains(",U-1,")).collect();
+    std::fs::write(&clean, kept.join("\n") + "\n").unwrap();
+
+    for (name, payload) in [
+        (
+            "unknown-reconciled.json",
+            r#"{"tenant":"Varrock Ventures Pty Ltd","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01"],"accounts_reconciled":["BANK-01","UNKNOWN"],"unreconciled_lines":[]}"#,
+        ),
+        (
+            "empty-expected-with-line.json",
+            r#"{"tenant":"Varrock Ventures Pty Ltd","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"incomplete","accounts_expected":[],"accounts_reconciled":[],"unreconciled_lines":[{"row_id":"BNK-1","bank_account":"BANK-01","date":"2026-09-10","amount":"500.00","classification":"unreconciled"}]}"#,
+        ),
+    ] {
+        let path = temp.join(name);
+        std::fs::write(&path, payload).unwrap();
+        let out = run_bas_bank(&clean, &path);
+        assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+        assert!(out.stdout.is_empty(), "{name}: {out:?}");
+    }
+    std::fs::remove_dir_all(&temp).unwrap();
 }
