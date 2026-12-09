@@ -1,3 +1,25 @@
+# v1.4.0
+
+## Added
+
+- `close-control clearing-tieout`: deterministic quarterly and year-end
+  clearing-account tie-out across GST control, PAYG withholding payable,
+  superannuation payable, wages payable and ATO integrated client account in
+  exact `i64` cents (#813, #815). Separates `arithmetic_status` (`TIED` or
+  `UNRECONCILED`) from overall sign-off `status` (`PASS` or `REVIEW`) and
+  `requires_manager_signoff`, validates caller-supplied `evidence_ref` syntax
+  (explicitly distinguishing syntax validation from underlying evidence
+  authenticity and relevance), forces `REVIEW` and exit code `2` on caller-coded
+  `rounding` plugs or unevidenced reconciling items, and labels
+  `stp_ytd_paygw_cents` as `evidence_only`
+  (`not_numerically_cross_checked_and_not_payment_proof`).
+- `close-control inter-entity-tieout`: deterministic reciprocal inter-entity
+  loan reconciliation in exact `i64` cents with chronological `i128`
+  running-balance Division 7A screening, *Commissioner of Taxation v Bendel*
+  `[2026] HCA 18` unpaid present entitlement (UPE) qualification, dual-company
+  exposure evaluation, reporting-period cutoff enforcement and
+  `period_start_date` evidence output (#814).
+
 # v1.3.0
 
 ## Added
