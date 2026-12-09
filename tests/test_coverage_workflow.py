@@ -184,6 +184,22 @@ class CoverageWorkflowTests(unittest.TestCase):
                                       COVERAGE_REQUIRED=required)
                 self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_macos_mccp_may_only_be_skipped_when_unselected(self):
+        gate = script("pipeline-gates", "Require the selected checks to complete")
+        for selected, macos, expected in (
+            ("true", "success", 0),
+            ("true", "skipped", 1),
+            ("true", "failure", 1),
+            ("false", "skipped", 0),
+            ("false", "failure", 1),
+            ("", "skipped", 1),
+        ):
+            with self.subTest(selected=selected, macos=macos):
+                results = {"changes": {"result": "success"}, "macos-mccp": {"result": macos}}
+                result = self.execute(gate, self.root, RESULTS=json.dumps(results),
+                                      COVERAGE_REQUIRED="true", MACOS_MCCP_SELECTED=selected)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_python_report_seeds_unexecuted_native_paths_once(self):
         first, second = self.component / "first.py", self.component / "second.py"
         first.write_text("executed = 1\n", encoding="utf-8")

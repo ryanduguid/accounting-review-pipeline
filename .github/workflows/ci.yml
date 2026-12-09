@@ -1,6 +1,7 @@
 name: tests
 # removed-jobs: component, test, package, lint, windows, codecov
-# Native component checks run on Linux and Windows. The dependency audit checks
+# Native component checks run on Linux and Windows, and
+# packages/monthly-close-control-plane also runs on macOS. The dependency audit checks
 # every tracked Cargo.lock, including fuzz tools; the Windows workspace keeps the joined
 # Python conformance consumers and runs tests/joined-conformance on Windows.
 # pipeline-gates reports for every pull request. A pull request runs the native legs
@@ -659,6 +660,37 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  macos-mccp:
+    # Release builds target macOS too, so run Monthly Close Controls' native checks
+    # on macos-latest whenever the component or its dependents are not skipped.
+    name: packages/monthly-close-control-plane / rust (macos-latest)
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.components), 'packages/monthly-close-control-plane')
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/monthly-close-control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: restore the dependency build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/monthly-close-control-plane
+          key: packages/monthly-close-control-plane
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: format
+        run: cargo fmt --check
+      - name: lint
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: test
+        run: cargo test --locked --all-features
+
   upload-coverage:
     needs: [changes, rust, python-coverage, windows-workspace]
     if: github.repository == 'ryanduguid/accounting-review-pipeline' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -873,7 +905,7 @@ jobs:
         run: cargo test --locked
 
   pipeline-gates:
-    needs: [dependency-audit, changes, rust, python-coverage, windows-workspace, upload-coverage]
+    needs: [dependency-audit, changes, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -888,13 +920,16 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           COVERAGE_REQUIRED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          MACOS_MCCP_SELECTED: ${{ contains(fromJSON(needs.changes.outputs.components), 'packages/monthly-close-control-plane') }}
         run: |
           import json, os
           results = json.loads(os.environ["RESULTS"])
           expected = "success"
           failed = [name for name, value in results.items() if value["result"] != expected
                     and not (name == "upload-coverage" and value["result"] == "skipped"
-                             and os.environ["COVERAGE_REQUIRED"] == "false")]
+                             and os.environ["COVERAGE_REQUIRED"] == "false")
+                    and not (name == "macos-mccp" and value["result"] == "skipped"
+                             and os.environ.get("MACOS_MCCP_SELECTED") == "false")]
           if failed:
               raise SystemExit("Checks did not complete as expected: " + ", ".join(failed))
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
