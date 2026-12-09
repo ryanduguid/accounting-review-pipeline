@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-//! Deterministic, TFN-free client-group entity-register reconciliation across
-//! two or more source exports (practice management, ledger and corporate
-//! registers). Validates ATO modulus-89 ABN and ASIC modulus-10 ACN check
-//! digits, rejects 9-digit TFNs in ACN fields, screens all string values
-//! fail-closed and never echoes raw PII or invalid identifiers.
+//! Deterministic client-group entity-register reconciliation across two or more
+//! source exports (practice management, ledger and corporate registers).
+//! Validates ATO modulus-89 ABN and ASIC modulus-10 ACN check digits, blocks
+//! uncorroborated 9-digit TFN patterns in ACN fields, runs fail-closed
+//! defence-in-depth TFN/PII screening across all string values and never echoes
+//! raw PII or invalid identifiers.
 
 use crate::{
     Result, audit_log,
@@ -26,12 +27,12 @@ use std::{
 pub const POLICY_VERSION: &str = "entity-register-v1";
 pub const REDACTED_INVALID_ID: &str = "<redacted-invalid-identifier>";
 pub const DIGEST_SCOPE_NOTICE: &str = "evidence_sha256 proves content integrity of evidence_payload only; it does not prove authorship, authorisation, ABR/ASIC registration accuracy or practitioner sign-off.";
-const REVIEW_NOTICE: &str = "This workpaper is a review aid only. It does not approve a close, update ASIC, ATO or Xero records, or confirm legal entity status.";
+const REVIEW_NOTICE: &str = "This workpaper is a review aid only. Automated TFN/PII checks are a fail-closed defence-in-depth screen rather than an unconditional proof of zero PII in caller-supplied coded tokens. It does not approve a close, update ASIC, ATO or Xero records, or confirm legal entity status.";
 
 const SCOPE_LIMITATIONS: &[&str] = &[
     "Offline register reconciliation only: validates ABN (ATO modulus-89) and ACN (ASIC modulus-10) check digits without querying ABR ABN Lookup, ASIC, ATO or Xero.",
     "Read-only review aid: never updates ASIC, ATO, Xero or practice-management records.",
-    "Caller-supplied coded identifiers undergo format and heuristic TFN/PII screening only; callers must sanitise source exports upstream.",
+    "Automated TFN/PII screening is a fail-closed defence-in-depth screen, not an unconditional proof of zero PII in caller-supplied coded tokens; callers must sanitise source exports upstream.",
 ];
 
 const ROOT_KEYS: &[&str] = &["schema_version", "as_of", "sources"];
@@ -244,6 +245,7 @@ impl Classification {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GstBasStatus {
     Drift,
+    PartiallyAssessed,
     NotAssessed,
     Reconciled,
 }
@@ -252,6 +254,7 @@ impl GstBasStatus {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Drift => "drift",
+            Self::PartiallyAssessed => "partially_assessed",
             Self::NotAssessed => "not_assessed",
             Self::Reconciled => "reconciled",
         }
@@ -297,7 +300,7 @@ impl EntityRecord {
 struct SourceRegister {
     source_id: String,
     source_kind: Option<SourceKind>,
-    source_fingerprint: Option<String>,
+    source_fingerprint_digest: Option<String>,
     tracks_tax_config: bool,
     entities: Vec<EntityRecord>,
 }
@@ -401,17 +404,28 @@ fn screen_token_string(text: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
+fn static_schema_label(parent_key: Option<&str>) -> (&'static str, bool) {
+    match parent_key {
+        Some("abn") => ("abn", true),
+        Some("acn") => ("acn", true),
+        Some("as_of") => ("as_of", true),
+        Some("source_fingerprint") => ("source_fingerprint", true),
+        Some(k) if ROOT_KEYS.contains(&k) => ("root field", false),
+        Some(k) if SOURCE_KEYS.contains(&k) => ("source field", false),
+        Some(k) if ENTITY_KEYS.contains(&k) => ("entity field", false),
+        Some(_) => ("object value", false),
+        None => ("array item", false),
+    }
+}
+
 fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
     match value {
         Json::Str(s) => {
             let text = s
                 .to_utf8()
                 .ok_or("entity-register input contains invalid UTF-8 surrogate")?;
-            let field = parent_key.unwrap_or("value");
-            if matches!(
-                parent_key,
-                Some("abn" | "acn" | "as_of" | "source_fingerprint")
-            ) {
+            let (field, schema_typed) = static_schema_label(parent_key);
+            if schema_typed {
                 screen_ascii_safe(&text, field)?;
             } else {
                 screen_token_string(&text, field)?;
@@ -431,6 +445,7 @@ fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
                 if DISALLOWED_PII_FIELDS.contains(&norm.as_str()) {
                     return Err("disallowed PII field rejected".into());
                 }
+                screen_token_string(&key, "object key")?;
                 reject_pii_tree(v, Some(norm.as_str()))?;
             }
         }
@@ -500,52 +515,121 @@ fn validate_coded_id(
     Ok(())
 }
 
-fn max_digit_run(value: &str) -> usize {
-    let (mut best, mut cur) = (0usize, 0usize);
-    for b in value.bytes() {
-        if b.is_ascii_digit() {
-            cur += 1;
-            best = best.max(cur);
-        } else {
-            cur = 0;
-        }
-    }
-    best
+const SOURCE_EXACT_TOKENS: &[&str] = &[
+    "xero",
+    "myob",
+    "qbo",
+    "ato",
+    "asic",
+    "xpm",
+    "bgl",
+    "class",
+    "sf360",
+    "practice_register",
+    "trust_register",
+    "corporate_register",
+    "tax_register",
+    "practice_management",
+    "ledger",
+];
+const SOURCE_HEX_PREFIXES: &[&str] = &[
+    "src_", "reg_", "sys_", "ato_", "asic_", "xero_", "myob_", "qbo_",
+];
+const SOURCE_CODED_PREFIXES: &[&str] = &[
+    "src_",
+    "reg_",
+    "sys_",
+    "ato_",
+    "asic_",
+    "xero_",
+    "myob_",
+    "qbo_",
+    "xpm_",
+    "bgl_",
+    "class_",
+    "sf360_",
+    "practice_register_",
+    "trust_register_",
+    "corporate_register_",
+    "tax_register_",
+];
+const SOURCE_SUFFIX_TAGS: &[&str] = &[
+    "pms",
+    "gl",
+    "ledger",
+    "register",
+    "main",
+    "primary",
+    "secondary",
+    "au",
+    "nz",
+    "prod",
+    "xero",
+    "myob",
+    "qbo",
+    "ato",
+    "asic",
+    "xpm",
+    "bgl",
+    "class",
+    "sf360",
+    "trust",
+    "tax",
+    "corp",
+    "corporate",
+    "practice",
+    "entity",
+    "group",
+];
+
+fn is_valid_source_suffix_seg(seg: &str) -> bool {
+    let single_alpha = seg.len() == 1 && seg.bytes().all(|b| b.is_ascii_lowercase());
+    let digits = (1..=5).contains(&seg.len()) && seg.bytes().all(|b| b.is_ascii_digit());
+    let fy = seg
+        .strip_prefix("fy")
+        .is_some_and(|y| matches!(y.len(), 2 | 4) && y.bytes().all(|b| b.is_ascii_digit()));
+    single_alpha || digits || fy || SOURCE_SUFFIX_TAGS.contains(&seg)
 }
 
 fn validate_source_id(value: &str) -> Result<()> {
-    let opaque = is_hex_opaque(value, "src_");
-    let chars_ok = (2..=32).contains(&value.len())
+    let lower_ok = (3..=48).contains(&value.len())
         && value
             .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_alphanumeric())
-        && value
-            .bytes()
-            .last()
-            .is_some_and(|b| b.is_ascii_alphanumeric())
-        && !value.contains("--")
-        && !value.contains("__")
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
-    if !(opaque || chars_ok) || max_digit_run(value) >= 6 {
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !value.starts_with('_')
+        && !value.ends_with('_')
+        && !value.contains("__");
+    let exact_ok = SOURCE_EXACT_TOKENS.contains(&value);
+    let hex_ok = SOURCE_HEX_PREFIXES.iter().any(|p| is_hex_opaque(value, p));
+    let coded_ok = SOURCE_CODED_PREFIXES.iter().any(|prefix| {
+        value.strip_prefix(prefix).is_some_and(|rest| {
+            let count = rest.split('_').count();
+            (1..=4).contains(&count) && rest.split('_').all(is_valid_source_suffix_seg)
+        })
+    });
+    if !lower_ok
+        || !(exact_ok || hex_ok || coded_ok)
+        || has_digit_run_pii(value)
+        || has_bsb_pattern(value)
+    {
         return Err("invalid source_id format".into());
     }
     Ok(())
 }
 
-fn validate_sha256_hex(value: &str, field: &str) -> Result<()> {
+fn derive_source_fingerprint_digest(value: &str, field: &str) -> Result<String> {
     let ok = value.len() == 64
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if !ok {
+    if !ok || has_digit_run_pii(value) || has_bsb_pattern(value) {
         return Err(format!(
-            "field '{field}' must be 64 lowercase hex characters"
+            "field '{field}' must be 64 lowercase hex characters without TFN/digit runs"
         ));
     }
-    Ok(())
+    Ok(crate::sha256(
+        format!("source-fingerprint:v1:{value}").as_bytes(),
+    ))
 }
 
 fn parse_digit_identifier(raw: &str, expected_len: usize, field: &str) -> Result<String> {
@@ -651,22 +735,34 @@ fn parse_entity_record(raw: &Json, tracks_tax_config: bool) -> Result<EntityReco
     let acn = opt_str(raw, "acn")?
         .map(|s| parse_digit_identifier(&s, 9, "acn"))
         .transpose()?;
+    let abn_valid = abn.as_deref().is_none_or(health_check::is_valid_abn);
+    let acn_valid = acn.as_deref().is_none_or(is_valid_acn);
     if let Some(acn_digits) = &acn {
         if entity_type != EntityType::PrivateCompany {
             return Err("only private_company entities may hold an ASIC ACN".into());
         }
-        if !is_valid_acn(acn_digits) && is_valid_tfn9(acn_digits) {
-            return Err(
-                "field 'acn' rejected: failed ASIC checksum and matched 9-digit TFN pattern".into(),
-            );
+        if is_valid_tfn9(acn_digits) {
+            if !acn_valid {
+                return Err(
+                    "field 'acn' rejected: failed ASIC checksum and matched 9-digit TFN pattern"
+                        .into(),
+                );
+            }
+            let abn_corroborates = abn
+                .as_deref()
+                .is_some_and(|a| abn_valid && &a[2..11] == acn_digits.as_str());
+            if !abn_corroborates {
+                return Err(
+                    "field 'acn' rejected: matched 9-digit TFN pattern without corroborating matching company ABN"
+                        .into(),
+                );
+            }
         }
     }
     let group_id = opt_str(raw, "group_id")?;
     if let Some(gid) = &group_id {
         validate_coded_id(gid, &["grp_", "org_"], "GRP", "group_id")?;
     }
-    let abn_valid = abn.as_deref().is_none_or(health_check::is_valid_abn);
-    let acn_valid = acn.as_deref().is_none_or(is_valid_acn);
     let (gst_basis, bas_frequency) = parse_tax_config(raw, tracks_tax_config)?;
     Ok(EntityRecord {
         entity_id,
@@ -689,10 +785,10 @@ fn parse_source(raw: &Json, src_idx: usize) -> Result<SourceRegister> {
         .as_deref()
         .map(SourceKind::parse)
         .transpose()?;
-    let source_fingerprint = opt_str(raw, "source_fingerprint")?;
-    if let Some(fp) = &source_fingerprint {
-        validate_sha256_hex(fp, "source_fingerprint")?;
-    }
+    let source_fingerprint_digest = opt_str(raw, "source_fingerprint")?
+        .as_deref()
+        .map(|fp| derive_source_fingerprint_digest(fp, "source_fingerprint"))
+        .transpose()?;
     let tracks_tax_config = opt_bool_default(raw, "tracks_tax_config", true)?;
     let arr = raw
         .get("entities")
@@ -707,7 +803,7 @@ fn parse_source(raw: &Json, src_idx: usize) -> Result<SourceRegister> {
     Ok(SourceRegister {
         source_id,
         source_kind,
-        source_fingerprint,
+        source_fingerprint_digest,
         tracks_tax_config,
         entities,
     })
@@ -1063,7 +1159,8 @@ fn check_gst_bas_drift(
         .iter()
         .filter(|r| r.record.gst_basis.is_some())
         .collect();
-    if tax_recs.len() < 2 {
+    let distinct_sources: BTreeSet<&str> = tax_recs.iter().map(|r| r.source_id).collect();
+    if distinct_sources.len() < 2 {
         return GstBasStatus::NotAssessed;
     }
     let bases: BTreeSet<Option<GstBasis>> = tax_recs.iter().map(|r| r.record.gst_basis).collect();
@@ -1218,8 +1315,8 @@ fn source_to_json(s: &SourceRegister) -> Json {
             s.source_kind.map_or(Json::Null, |k| Json::str(k.as_str())),
         ),
         (
-            "source_fingerprint",
-            s.source_fingerprint
+            "source_fingerprint_digest",
+            s.source_fingerprint_digest
                 .as_deref()
                 .map_or(Json::Null, Json::str),
         ),
@@ -1243,13 +1340,25 @@ fn count_gst_bas(entities: &[EntityResult], target: GstBasStatus) -> i64 {
 }
 
 fn overall_gst_bas_status(entities: &[EntityResult]) -> GstBasStatus {
-    if count_gst_bas(entities, GstBasStatus::Drift) > 0 {
+    let drift = count_gst_bas(entities, GstBasStatus::Drift);
+    let reconciled = count_gst_bas(entities, GstBasStatus::Reconciled);
+    let total = entities.len() as i64;
+    if drift > 0 {
         GstBasStatus::Drift
-    } else if count_gst_bas(entities, GstBasStatus::Reconciled) == 0 {
+    } else if reconciled == 0 {
         GstBasStatus::NotAssessed
-    } else {
+    } else if reconciled == total {
         GstBasStatus::Reconciled
+    } else {
+        GstBasStatus::PartiallyAssessed
     }
+}
+
+fn count_tax_reporting_sources(sources: &[SourceRegister]) -> usize {
+    sources
+        .iter()
+        .filter(|s| s.entities.iter().any(|e| e.gst_basis.is_some()))
+        .count()
 }
 
 fn build_summary(
@@ -1351,12 +1460,12 @@ fn render_sources_and_matrix(
     let _ = writeln!(md, "## Source Registers\n");
     let _ = writeln!(
         md,
-        "| Source ID | Kind | Tracks Tax Config | Entities | Fingerprint |"
+        "| Source ID | Kind | Tracks Tax Config | Entities | Fingerprint Digest |"
     );
     let _ = writeln!(md, "| --- | --- | --- | ---: | --- |");
     for s in sources {
         let kind = s.source_kind.map_or("unspecified", SourceKind::as_str);
-        let fp = s.source_fingerprint.as_deref().unwrap_or("none");
+        let fp = s.source_fingerprint_digest.as_deref().unwrap_or("none");
         let _ = writeln!(
             md,
             "| `{}` | `{kind}` | `{}` | {} | `{fp}` |",
@@ -1394,21 +1503,31 @@ struct WorkpaperMeta<'a> {
     as_of: &'a str,
     status: &'a str,
     gst_bas_status: GstBasStatus,
+    tax_sources: usize,
     signoff: bool,
     input_sha256: &'a str,
     evidence_sha256: &'a str,
 }
 
-fn gst_bas_summary_line(status: GstBasStatus) -> &'static str {
-    match status {
-        GstBasStatus::Reconciled => {
-            "GST/BAS configuration: reconciled (all assessed entities agree across reporting sources)"
+fn gst_bas_summary_line(status: GstBasStatus, tax_sources: usize) -> &'static str {
+    match (status, tax_sources) {
+        (GstBasStatus::Reconciled, _) => {
+            "GST/BAS configuration: reconciled (all entities reconciled across 2+ distinct reporting sources)"
         }
-        GstBasStatus::Drift => {
+        (GstBasStatus::Drift, _) => {
             "GST/BAS configuration: drift (GST basis or BAS frequency disagrees across reporting sources)"
         }
-        GstBasStatus::NotAssessed => {
+        (GstBasStatus::PartiallyAssessed, _) => {
+            "GST/BAS configuration: partially assessed (some entities were reconciled whilst others lacked GST/BAS fields from 2+ distinct sources)"
+        }
+        (GstBasStatus::NotAssessed, 0) => {
             "GST/BAS configuration: not assessed (no source provided GST/BAS fields)"
+        }
+        (GstBasStatus::NotAssessed, 1) => {
+            "GST/BAS configuration: not assessed (only 1 source provided GST/BAS fields; at least 2 distinct sources are required to reconcile)"
+        }
+        (GstBasStatus::NotAssessed, _) => {
+            "GST/BAS configuration: not assessed (no entity had GST/BAS fields in 2+ distinct sources)"
         }
     }
 }
@@ -1433,25 +1552,23 @@ fn render_markdown(
         "- As-of date: `{}` | Policy: `{POLICY_VERSION}`",
         meta.as_of
     );
-    let _ = writeln!(md, "- {}", gst_bas_summary_line(meta.gst_bas_status));
+    let gst_line = gst_bas_summary_line(meta.gst_bas_status, meta.tax_sources);
+    let _ = writeln!(md, "- {gst_line}");
     let _ = writeln!(md, "- Input SHA-256: `{}`", meta.input_sha256);
     let _ = writeln!(md, "- Evidence SHA-256: `{}`", meta.evidence_sha256);
     let _ = writeln!(md, "- Digest scope: {DIGEST_SCOPE_NOTICE}\n");
     render_sources_and_matrix(&mut md, sources, entities);
     let _ = writeln!(md, "\n## Exceptions Requiring Review\n");
     if exceptions.is_empty() {
-        let tail = match meta.gst_bas_status {
+        let msg = match meta.gst_bas_status {
             GstBasStatus::Reconciled => {
-                "with valid ABN/ACN check digits and consistent GST/BAS, entity type and group attributes."
+                "None. Core entity attributes and GST/BAS configuration reconciled across 2+ distinct sources with valid ABN/ACN check digits.".to_string()
             }
-            _ => {
-                "with valid ABN/ACN check digits and consistent entity type and group attributes. GST/BAS configuration: not assessed (no source provided GST/BAS fields)."
-            }
+            _ => format!(
+                "None. Supplied entity identity, entity type and group attributes matched with valid ABN/ACN check digits. {gst_line}."
+            ),
         };
-        let _ = writeln!(
-            md,
-            "None. All entities reconciled across all supplied registers {tail}"
-        );
+        let _ = writeln!(md, "{msg}");
     } else {
         for ex in exceptions {
             let _ = writeln!(
@@ -1503,6 +1620,7 @@ pub fn run_from_str(raw: &str) -> Result<EntityRegisterOutput> {
     let signoff = !exceptions.is_empty();
     let status = if signoff { "REVIEW" } else { "PASS" };
     let gst_bas_status = overall_gst_bas_status(&entities);
+    let tax_sources = count_tax_reporting_sources(&sources);
     let summary = build_summary(&sources, &entities, &exceptions, gst_bas_status);
     let payload = build_evidence_payload(
         &as_of,
@@ -1518,6 +1636,7 @@ pub fn run_from_str(raw: &str) -> Result<EntityRegisterOutput> {
         as_of: &as_of,
         status,
         gst_bas_status,
+        tax_sources,
         signoff,
         input_sha256: &input_sha256,
         evidence_sha256: &evidence_sha256,
@@ -1640,13 +1759,13 @@ mod tests {
             r#"{{"entity_id":"ENT-2026-M06","entity_type":"partnership","abn":"{part_abn}","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-FY26-01"}}"#
         );
         let s1 = src(
-            "SRC-PMS",
+            "src_pms",
             "practice_management",
             &format!("{co_a},{tr},{ind},{smsf},{part}"),
             "",
         );
         let s2 = src(
-            "SRC-XERO",
+            "xero",
             "ledger",
             &format!("{part},{smsf},{ind},{tr},{co_b}"),
             "",
@@ -1662,7 +1781,7 @@ mod tests {
         ]
         .join(",");
         let s3 = src(
-            "SRC-ASIC",
+            "asic",
             "corporate_register",
             &asic_ents,
             r#","tracks_tax_config":false"#,
@@ -1689,6 +1808,9 @@ mod tests {
                 .at("gst_bas_status")
                 .is_str("reconciled")
         );
+        let dumped = pyjson::dumps(&out1.json, true);
+        assert!(dumped.contains("source_fingerprint_digest"));
+        assert!(!dumped.contains(&fp('a')) && !out1.markdown.contains(&fp('a')));
         assert_eq!(
             pyjson::dumps(out1.json.at("evidence_payload").at("entities"), true),
             pyjson::dumps(out2.json.at("evidence_payload").at("entities"), true)
@@ -1698,7 +1820,10 @@ mod tests {
             pyjson::dumps(out2.json.at("evidence_payload").at("summary"), true)
         );
         assert!(out1.markdown.contains("GST/BAS configuration: reconciled"));
-        assert!(out1.markdown.contains("None. All entities reconciled"));
+        assert!(
+            out1.markdown
+                .contains("None. Core entity attributes and GST/BAS configuration reconciled")
+        );
         assert!(out1.markdown.contains(DIGEST_SCOPE_NOTICE));
         assert!(out1.markdown.contains(REVIEW_NOTICE));
     }
@@ -1725,8 +1850,8 @@ mod tests {
             abn_co = abn_co,
             abn_part = abn_part
         );
-        let s1 = src("SRC-PMS", "tax_register", &s1_ents, "");
-        let s2 = src("SRC-XERO", "other", &s2_ents, "");
+        let s1 = src("src_pms", "tax_register", &s1_ents, "");
+        let s2 = src("xero", "other", &s2_ents, "");
         let out = run_from_str(&doc(&format!("{s1},{s2}"), "")).unwrap();
         assert!(out.json.at("status").is_str("REVIEW"));
         let ev = out.json.at("evidence_payload");
@@ -1753,7 +1878,7 @@ mod tests {
         let abn_co = j3("53", "004085", "616");
         let s1 = format!(
             concat!(
-                r#"{{"source_id":"SRC-PMS","entities":["#,
+                r#"{{"source_id":"src_pms","entities":["#,
                 r#"{{"entity_id":"ENT-001","entity_type":"individual_associate","gst_basis":"not_registered"}},"#,
                 r#"{{"entity_id":"ENT-002","entity_type":"private_company","abn":"{abn_co}","gst_basis":"cash","bas_frequency":"quarterly"}},"#,
                 r#"{{"entity_id":"ENT-003","entity_type":"private_company","abn":"51824753556","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly"}}]}}"#
@@ -1762,7 +1887,7 @@ mod tests {
         );
         let s2 = format!(
             concat!(
-                r#"{{"source_id":"SRC-XERO","entities":["#,
+                r#"{{"source_id":"xero","entities":["#,
                 r#"{{"entity_id":"ENT-001","entity_type":"individual_associate","gst_basis":"not_registered"}},"#,
                 r#"{{"entity_id":"ENT-002","entity_type":"private_company","abn":"{abn_co}","gst_basis":"cash","bas_frequency":"quarterly"}},"#,
                 r#"{{"entity_id":"ENT-003","entity_type":"private_company","abn":"51824753556","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly"}}]}}"#
@@ -1788,13 +1913,13 @@ mod tests {
             r#"{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"004085616","group_id":"GRP-01"}}"#
         );
         let s1 = src(
-            "SRC-ASIC-A",
+            "asic_a",
             "corporate_register",
             &ent,
             r#","tracks_tax_config":false"#,
         );
         let s2 = src(
-            "SRC-ASIC-B",
+            "asic_b",
             "corporate_register",
             &ent,
             r#","tracks_tax_config":false"#,
@@ -1842,7 +1967,7 @@ mod tests {
         );
         let s2 = format!(
             concat!(
-                r#"{{"source_id":"SRC-XERO","entities":["#,
+                r#"{{"source_id":"xero","entities":["#,
                 r#"{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly"}},"#,
                 r#"{{"entity_id":"ENT-004","entity_type":"private_company","abn":"{abn_part}","acn":"123456780","gst_basis":"cash","bas_frequency":"quarterly"}}]}}"#
             ),
@@ -1851,7 +1976,7 @@ mod tests {
         );
         let s3 = format!(
             concat!(
-                r#"{{"source_id":"SRC-ASIC","entities":["#,
+                r#"{{"source_id":"asic","entities":["#,
                 r#"{{"entity_id":"ENT-005","entity_type":"private_company","abn":"{abn_part}","acn":"123456780","gst_basis":"cash","bas_frequency":"quarterly"}}]}}"#
             ),
             abn_part = abn_part
@@ -1881,23 +2006,26 @@ mod tests {
         let bsb_v = j3("062", "-", "000");
         let abn_co = j3("53", "004085", "616");
         let bad_cases = [
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), tfn_v.clone()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"trust","tfn":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), tfn_v.clone()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"trust","tax_file_number":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), tfn_v.clone()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"individual_associate","date_of_birth":"1980-01-01","gst_basis":"not_registered"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "1980-01-01".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"trust","bank_account":"12345678","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "12345678".to_string()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ent_0000000{tfn_v}","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), tfn_v.clone()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_0000000{tfn_v}","entities":[{{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), tfn_v.clone()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-{bsb_v}","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), bsb_v.clone()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"trust","abn":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), tfn_v.clone()),
-            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"trust","abn":"{bsb_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"SRC-XERO","entities":[]}}]}}"#), bsb_v),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"trust","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "004085616".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"individual_associate","acn":"004085616","gst_basis":"not_registered"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "004085616".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-Alice","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "Alice".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src-alice","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "alice".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC123456","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "123456".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"trust","group_id":"Alice@secret.test","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "Alice@secret.test".to_string()),
-            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"trust","group_id":"bad value","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "bad value".to_string()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), tfn_v.clone()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ENT-001","entity_type":"trust","tfn":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), tfn_v.clone()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ENT-001","entity_type":"trust","tax_file_number":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), tfn_v.clone()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"individual_associate","date_of_birth":"1980-01-01","gst_basis":"not_registered"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "1980-01-01".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"trust","bank_account":"12345678","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "12345678".to_string()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ent_0000000{tfn_v}","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), tfn_v.clone()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_0000000{tfn_v}","entities":[{{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), tfn_v.clone()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ENT-{bsb_v}","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), bsb_v.clone()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ENT-001","entity_type":"trust","abn":"{tfn_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), tfn_v.clone()),
+            (format!(r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_pms","entities":[{{"entity_id":"ENT-001","entity_type":"trust","abn":"{bsb_v}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"xero","entities":[]}}]}}"#), bsb_v),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"trust","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "004085616".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"individual_associate","acn":"004085616","gst_basis":"not_registered"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "004085616".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-Alice","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "Alice".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_alice","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "alice".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"xero_zebedee","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "zebedee".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"JohnSmith","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "JohnSmith".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC123456","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "123456".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "src".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"trust","group_id":"Alice@secret.test","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "Alice@secret.test".to_string()),
+            (r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"trust","group_id":"bad value","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#.to_string(), "bad value".to_string()),
         ];
         let pairs: Vec<(&str, &str)> = bad_cases
             .iter()
@@ -1922,44 +2050,62 @@ mod tests {
         let ok = doc(
             &format!(
                 "{},{}",
-                src("SRC-01", "other", v, ""),
-                src("SRC-02", "other", v, "")
+                src("src_01", "other", v, ""),
+                src("src_02", "other", v, "")
             ),
             "",
         );
         assert!(run_from_str(&ok).is_ok());
-        assert!(run_from_str(&doc(&src("SRC-01", "other", v, ""), "")).is_err());
+        assert!(run_from_str(&doc(&src("src_01", "other", v, ""), "")).is_err());
         assert_rejected_no_echo(&[
             ("not json", "not json"),
             ("[]", "[]"),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":["\uD800"]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":["\uD800"]},{"source_id":"src_b","entities":[]}]}"#,
                 "D800",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"\uD800":"x"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"\uD800":"x"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "D800",
             ),
             (
-                r#"{"as_of":"2026-06-30","secret_root_key":1,"sources":[{"source_id":"SRC-A","entities":[]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","secret_root_key":1,"sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
                 "secret_root_key",
             ),
             (
-                r#"{"schema_version":2,"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"schema_version":2,"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"sources":[{"source_id":"SRC-A","entities":[]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[]}]}"#,
                 "",
             ),
             (r#"{"as_of":"2026-06-30"}"#, ""),
             (
-                r#"{"as_of":"2026-99-99","sources":[{"source_id":"SRC-A","entities":[]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-99-99","sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
                 "2026-99-99",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn rejects_pii_or_unexpected_object_keys_without_echo() {
+        assert_rejected_no_echo(&[
+            (
+                r#"{"as_of":"2026-06-30","Alice_Payroll_99":1,"sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
+                "Alice_Payroll_99",
+            ),
+            (
+                r#"{"as_of":"2026-06-30","custom_key":"bad value","sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
+                "custom_key",
+            ),
+            (
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":["bad item"]},{"source_id":"src_b","entities":[]}]}"#,
+                "bad item",
             ),
         ]);
     }
@@ -1968,29 +2114,34 @@ mod tests {
     fn rejects_source_schema_without_echo() {
         let v = r#"{"entity_id":"ENT-001","entity_type":"trust","abn":"80000000001","gst_basis":"not_registered"}"#;
         let bad_kind = format!(
-            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-A","source_kind":"weird_src","entities":[{v}]}},{{"source_id":"SRC-B","entities":[]}}]}}"#
+            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_a","source_kind":"weird_src","entities":[{v}]}},{{"source_id":"src_b","entities":[]}}]}}"#
         );
         let bad_fp = format!(
-            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-A","source_fingerprint":"badfp","entities":[{v}]}},{{"source_id":"SRC-B","entities":[]}}]}}"#
+            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_a","source_fingerprint":"badfp","entities":[{v}]}},{{"source_id":"src_b","entities":[]}}]}}"#
+        );
+        let tfn_fp = format!("{}{}{}", "a".repeat(55), "123", "456782");
+        let pii_fp = format!(
+            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_a","source_fingerprint":"{tfn_fp}","entities":[{v}]}},{{"source_id":"src_b","entities":[]}}]}}"#
         );
         let bad_tax = format!(
-            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"SRC-A","tracks_tax_config":"yes","entities":[{v}]}},{{"source_id":"SRC-B","entities":[]}}]}}"#
+            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"src_a","tracks_tax_config":"yes","entities":[{v}]}},{{"source_id":"src_b","entities":[]}}]}}"#
         );
         assert_rejected_no_echo(&[
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-DUP","entities":[]},{"source_id":"SRC-DUP","entities":[]}]}"#,
-                "SRC-DUP",
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_01","entities":[]},{"source_id":"src_01","entities":[]}]}"#,
+                "src_01",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":"bad"},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":"bad"},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (&bad_kind, "weird_src"),
             (&bad_fp, "badfp"),
+            (&pii_fp, "456782"),
             (&bad_tax, ""),
         ]);
     }
@@ -1999,35 +2150,35 @@ mod tests {
     fn rejects_entity_enum_schema_without_echo() {
         assert_rejected_no_echo(&[
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"cash"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","tracks_tax_config":false,"entities":[{"entity_id":"ENT-001","entity_type":"trust","bas_frequency":"monthly"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","tracks_tax_config":false,"entities":[{"entity_id":"ENT-001","entity_type":"trust","bas_frequency":"monthly"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","tracks_tax_config":true,"entities":[{"entity_id":"ENT-001","entity_type":"trust"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","tracks_tax_config":true,"entities":[{"entity_id":"ENT-001","entity_type":"trust"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"weird_type","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"weird_type","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "weird_type",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"weird_gst"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"weird_gst"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "weird_gst",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"not_registered","bas_frequency":"weird_freq"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","gst_basis":"not_registered","bas_frequency":"weird_freq"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "weird_freq",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","secret_ent_key":1,"gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","secret_ent_key":1,"gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "secret_ent_key",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"BAD-ID","entity_type":"trust","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"BAD-ID","entity_type":"trust","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "BAD-ID",
             ),
         ]);
@@ -2037,31 +2188,31 @@ mod tests {
     fn rejects_identifier_schema_without_echo() {
         assert_rejected_no_echo(&[
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":"","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":"","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":"51  824753556","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":"51  824753556","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "824753556",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":"5182475355","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":"5182475355","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "5182475355",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":123,"gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"trust","abn":123,"gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"private_company","acn":"12345678","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"private_company","acn":"12345678","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "12345678",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-001","entity_type":"private_company","acn":"062-000","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-001","entity_type":"private_company","acn":"062-000","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "062-000",
             ),
             (
-                r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-A","entities":[{"entity_id":"ENT-BAD","entity_type":"trust","gst_basis":"not_registered"}]},{"source_id":"SRC-B","entities":[]}]}"#,
+                r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_a","entities":[{"entity_id":"ENT-BAD","entity_type":"trust","gst_basis":"not_registered"}]},{"source_id":"src_b","entities":[]}]}"#,
                 "ENT-BAD",
             ),
         ]);
@@ -2071,12 +2222,161 @@ mod tests {
     }
 
     #[test]
+    fn acn_tfn_overlap_requires_corroborating_company_abn() {
+        let overlap_acn = j3("004", "085", "063");
+        let abn_corrob = j3("26", "004085", "063");
+        let abn_mismatch = j3("53", "004085", "616");
+        assert!(is_valid_acn(&overlap_acn) && is_valid_tfn9(&overlap_acn));
+        let standalone = format!(
+            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"xero","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","acn":"{overlap_acn}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"asic","entities":[]}}]}}"#
+        );
+        let mismatched = format!(
+            r#"{{"as_of":"2026-06-30","sources":[{{"source_id":"xero","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_mismatch}","acn":"{overlap_acn}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},{{"source_id":"asic","entities":[]}}]}}"#
+        );
+        assert_rejected_no_echo(&[(&standalone, &overlap_acn), (&mismatched, &overlap_acn)]);
+        let ent = format!(
+            r#"{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_corrob}","acn":"{overlap_acn}","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-01"}}"#
+        );
+        let ok = doc(
+            &format!(
+                "{},{}",
+                src("xero", "ledger", &ent, ""),
+                src("asic", "corporate_register", &ent, "")
+            ),
+            "",
+        );
+        assert!(run_from_str(&ok).unwrap().json.at("status").is_str("PASS"));
+    }
+
+    #[test]
+    fn gst_bas_duplicate_from_one_source_is_not_assessed() {
+        let ent_t = r#"{"entity_id":"ENT-001","entity_type":"trust","abn":"80000000001","gst_basis":"cash","bas_frequency":"quarterly"}"#;
+        let ent_n = r#"{"entity_id":"ENT-001","entity_type":"trust","abn":"80000000001"}"#;
+        let dup_one = doc(
+            &format!(
+                "{},{}",
+                src(
+                    "xpm",
+                    "practice_management",
+                    &format!("{ent_t},{ent_t}"),
+                    ""
+                ),
+                src(
+                    "asic",
+                    "corporate_register",
+                    ent_n,
+                    r#","tracks_tax_config":false"#
+                ),
+            ),
+            "",
+        );
+        let r_dup = run_from_str(&dup_one).unwrap();
+        assert!(r_dup.json.at("status").is_str("REVIEW"));
+        assert!(
+            r_dup
+                .json
+                .at("evidence_payload")
+                .at("gst_bas_status")
+                .is_str("not_assessed")
+        );
+        assert!(r_dup.markdown.contains("only 1 source provided GST/BAS fields; at least 2 distinct sources are required to reconcile"));
+    }
+
+    #[test]
+    fn gst_bas_one_source_and_disjoint_sources_are_not_assessed() {
+        let ent_t = r#"{"entity_id":"ENT-001","entity_type":"trust","abn":"80000000001","gst_basis":"cash","bas_frequency":"quarterly"}"#;
+        let ent_n = r#"{"entity_id":"ENT-001","entity_type":"trust","abn":"80000000001"}"#;
+        let one_clean = doc(
+            &format!(
+                "{},{}",
+                src("xero_au", "ledger", ent_t, ""),
+                src(
+                    "trust_register_fy26",
+                    "corporate_register",
+                    ent_n,
+                    r#","tracks_tax_config":false"#
+                ),
+            ),
+            "",
+        );
+        let r_one = run_from_str(&one_clean).unwrap();
+        assert!(r_one.json.at("status").is_str("PASS"));
+        assert!(
+            r_one
+                .markdown
+                .contains("only 1 source provided GST/BAS fields")
+        );
+        assert!(!r_one.markdown.contains("no source provided GST/BAS fields"));
+
+        let ent2 = r#"{"entity_id":"ENT-002","entity_type":"trust","abn":"51824753556","gst_basis":"accrual","bas_frequency":"monthly"}"#;
+        let disjoint = doc(
+            &format!(
+                "{},{}",
+                src("src_01", "ledger", ent_t, ""),
+                src("src_02", "other", ent2, "")
+            ),
+            "",
+        );
+        let r_dis = run_from_str(&disjoint).unwrap();
+        assert!(
+            r_dis
+                .json
+                .at("evidence_payload")
+                .at("gst_bas_status")
+                .is_str("not_assessed")
+        );
+        assert!(
+            r_dis
+                .markdown
+                .contains("no entity had GST/BAS fields in 2+ distinct sources")
+        );
+    }
+
+    #[test]
+    fn gst_bas_mixed_reconciled_and_not_assessed_reports_partially_assessed() {
+        let e1 = r#"{"entity_id":"ENT-001","entity_type":"trust","abn":"80000000001","gst_basis":"cash","bas_frequency":"quarterly"}"#;
+        let e2 = r#"{"entity_id":"ENT-002","entity_type":"trust","abn":"51824753556"}"#;
+        let d = doc(
+            &format!(
+                "{},{}",
+                src(
+                    "practice_register_01",
+                    "practice_management",
+                    &format!("{e1},{e2}"),
+                    r#","tracks_tax_config":false"#
+                ),
+                src(
+                    "xero",
+                    "ledger",
+                    &format!("{e1},{e2}"),
+                    r#","tracks_tax_config":false"#
+                ),
+            ),
+            "",
+        );
+        let out = run_from_str(&d).unwrap();
+        assert!(out.json.at("status").is_str("PASS"));
+        assert!(
+            out.json
+                .at("evidence_payload")
+                .at("gst_bas_status")
+                .is_str("partially_assessed")
+        );
+        assert!(out.markdown.contains("partially assessed (some entities were reconciled whilst others lacked GST/BAS fields from 2+ distinct sources)"));
+        assert!(
+            out.markdown
+                .contains("Supplied entity identity, entity type and group attributes matched")
+        );
+        assert!(!out.markdown.contains("consistent GST/BAS"));
+    }
+
+    #[test]
     fn writes_json_and_markdown_workpapers_atomically() {
         let dir = TempDir::new();
         let inp = dir.join("register.json");
         let abn_co = j3("53", "004085", "616");
         let s1 = src(
-            "SRC-PMS",
+            "src_pms",
             "practice_management",
             &format!(
                 r#"{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-H1-01"}}"#
@@ -2084,7 +2384,7 @@ mod tests {
             "",
         );
         let s2 = src(
-            "SRC-XERO",
+            "xero",
             "ledger",
             &format!(
                 r#"{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-H1-01"}}"#

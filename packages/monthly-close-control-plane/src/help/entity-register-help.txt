@@ -2,9 +2,10 @@ usage: close-control entity-register [-h] --input INPUT [--out-json PATH]
                                      [--out-md PATH]
 
 Reconcile client-group entity registers across two or more source exports
-(practice management, ledger and corporate registers) deterministically with
-zero TFNs or PII, validating ATO modulus-89 ABN and ASIC modulus-10 ACN check
-digits and emitting JSON and Markdown workpaper evidence.
+(practice management, ledger and corporate registers), validating ATO
+modulus-89 ABN and ASIC modulus-10 ACN check digits, running fail-closed
+defence-in-depth TFN/PII screening (not an unconditional proof of zero PII in
+caller-supplied coded tokens) and emitting JSON and Markdown workpapers.
 
 options:
   -h, --help         show this help message and exit
