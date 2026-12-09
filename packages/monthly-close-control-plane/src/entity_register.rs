@@ -362,7 +362,7 @@ fn opt_bool_default(obj: &Json, key: &str, default: bool) -> Result<bool> {
     }
 }
 
-fn has_bsb_pattern(value: &str) -> bool {
+pub(crate) fn has_bsb_pattern(value: &str) -> bool {
     let b = value.as_bytes();
     (0..b.len()).any(|i| {
         i + 7 <= b.len()

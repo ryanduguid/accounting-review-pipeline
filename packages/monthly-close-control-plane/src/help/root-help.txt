@@ -1,11 +1,11 @@
 usage: close-control [-h]
-                     {review,workbench,view,queue,reconcile,drivers,compare,classify,schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,entity-register,payment-check} ...
+                     {review,workbench,view,queue,reconcile,drivers,compare,classify,schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,entity-register,payment-check,query-digest} ...
 
 Create a review-first monthly close control pack from validated trial-balance
 exports.
 
 positional arguments:
-  {review,workbench,view,queue,reconcile,drivers,compare,classify,schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,entity-register,payment-check}
+  {review,workbench,view,queue,reconcile,drivers,compare,classify,schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,entity-register,payment-check,query-digest}
     review (workbench)  run integrity, variance, mapping, and optional
                         reconciliation controls (as `workbench`, with the
                         local close-review banner)
@@ -60,6 +60,9 @@ positional arguments:
                         fail-closed defence-in-depth TFN/PII screening
     payment-check       validate an ABA batch and gate supplier bank-detail
                         changes
+    query-digest        aggregate open close queries into a draft-only,
+                        entity-grouped pack with fail-closed defence-in-depth
+                        TFN/PII screening
 
 options:
   -h, --help            show this help message and exit

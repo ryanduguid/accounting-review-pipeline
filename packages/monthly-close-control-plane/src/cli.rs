@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 32] = [
+const COMMANDS: [&str; 33] = [
     "review",
     "workbench",
     "view",
@@ -53,6 +53,7 @@ const COMMANDS: [&str; 32] = [
     "signoff",
     "entity-register",
     "payment-check",
+    "query-digest",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -102,6 +103,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "signoff" => saved!("signoff"),
         "entity-register" => saved!("entity-register"),
         "payment-check" => saved!("payment-check"),
+        "query-digest" => saved!("query-digest"),
         _ => saved!("root"),
     }
 }
@@ -410,6 +412,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             ],
             &["--aba", "--baseline"],
         ),
+        "query-digest" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         _ => return None,
     })
 }
@@ -666,7 +669,8 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
             "--result",
         ]
         .contains(&flag)
-            || command == "queue" && flag == "--pack-dir"
+            || (command == "queue" && flag == "--pack-dir")
+            || (command == "query-digest" && flag == "--input")
         {
             result.0.entry(flag.into()).or_default().push(value);
         } else {
@@ -1408,6 +1412,15 @@ fn run_payment_check(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&output.json))
 }
 
+fn run_query_digest(args: &Arguments) -> Result<i32> {
+    let inputs = args.paths("--input");
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let output = crate::query_digest::run_files(&inputs, out_json.as_deref(), out_md.as_deref())?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1445,6 +1458,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "payment-check" {
         return run_with_result(command, || run_payment_check(args));
+    }
+    if command == "query-digest" {
+        return run_with_result(command, || run_query_digest(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());
@@ -1722,6 +1738,9 @@ pub fn main(args: Vec<OsString>) -> i32 {
             return 0;
         }
         Err(error) => {
+            if command == "query-digest" {
+                return usage_error(command, "invalid or unrecognised query-digest arguments");
+            }
             return usage_error(
                 if error.starts_with("unrecognized arguments:") {
                     ""
@@ -1733,10 +1752,14 @@ pub fn main(args: Vec<OsString>) -> i32 {
         }
     };
     if !unknown.is_empty() {
-        return usage_error(
-            "",
-            &format!("unrecognized arguments: {}", unknown.join(" ")),
-        );
+        return if command == "query-digest" {
+            usage_error(command, "invalid or unrecognised query-digest arguments")
+        } else {
+            usage_error(
+                "",
+                &format!("unrecognized arguments: {}", unknown.join(" ")),
+            )
+        };
     }
     run(command, &parsed)
 }
