@@ -2187,7 +2187,7 @@ fn check_live_snapshot(
         .and_then(pyjson::PyStr::to_utf8)
         .unwrap_or_default();
     let art_snapshot_valid =
-        if parse_iso8601_utc(&art_as_of, "verification_as_of_utc", "artifact").is_ok() {
+        parse_iso8601_utc(&art_as_of, "verification_as_of_utc", "artifact").is_ok() && {
             let live_art = run_from_strs(
                 inp.aba_raw,
                 inp.baseline_raw,
@@ -2200,8 +2200,6 @@ fn check_live_snapshot(
                 .as_pystr()
                 .and_then(pyjson::PyStr::to_utf8)
                 .is_some_and(|h| inp.doc.get("result_sha256").is_some_and(|v| v.is_str(&h)))
-        } else {
-            art_as_of.contains("***") && live_eval_matches
         };
     Ok((art_snapshot_valid, live_eval_matches, callbacks_fresh))
 }
@@ -3334,6 +3332,48 @@ mod tests {
         assert!(f0.at("subcode").is_str(CODE_SUPPLIER_IDENTITY_MISMATCH));
     }
 
+    fn run_unknown_payee_with_cb(
+        ref_base: &str,
+        b1: &str,
+        a1: &str,
+        tb: &str,
+        ta: &str,
+        lodg: &str,
+    ) -> PaymentCheckOutput {
+        let d = dtl_line(
+            (b1, a1),
+            (" ", "50"),
+            100,
+            "UNKNOWN NEW SUPPLIER",
+            lodg,
+            (tb, ta),
+        );
+        let aba = [hdr_line("091226"), d, trl_line(100, 100, 0, 1)].join("\n");
+        let t = compute_destination_tuple_sha256(
+            "unknown new supplier",
+            b1,
+            a1,
+            "UNKNOWN NEW SUPPLIER",
+        );
+        let (b, bh) = (
+            crate::sha256(aba.as_bytes()),
+            crate::sha256(ref_base.as_bytes()),
+        );
+        let mut e = cb_item(
+            ("cb-ambig", "p1", false),
+            ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z"),
+            (&t, &b, &bh),
+        );
+        e.set("payee_key", Json::str("unknown new supplier"));
+        run_from_strs(
+            &aba,
+            ref_base,
+            Some(&mk_callbacks(vec![e])),
+            Some("2026-12-09T12:00:00Z"),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn holds_absent_payee_on_ambiguous_supplier_ref_even_with_callback() {
         let (_, b1, a1, tb, ta) = sample_aba();
@@ -3346,37 +3386,9 @@ mod tests {
                 Some("SUP-2"),
             ),
         ]);
-        let dtl = dtl_line(
-            (&b1, &a1),
-            (" ", "50"),
-            100,
-            "UNKNOWN NEW SUPPLIER",
-            "SUP-1 SUP-2",
-            (&tb, &ta),
-        );
-        let aba_ambig = [hdr_line("091226"), dtl, trl_line(100, 100, 0, 1)].join("\n");
-        let t = compute_destination_tuple_sha256(
-            "unknown new supplier",
-            &b1,
-            &a1,
-            "UNKNOWN NEW SUPPLIER",
-        );
-        let (b, bh) = (
-            crate::sha256(aba_ambig.as_bytes()),
-            crate::sha256(ref_base.as_bytes()),
-        );
-        let cb = mk_callbacks(vec![cb_item(
-            ("cb-ambig", "p1", false),
-            ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z"),
-            (&t, &b, &bh),
-        )]);
-        let out = run_from_strs(
-            &aba_ambig,
-            &ref_base,
-            Some(&cb),
-            Some("2026-12-09T12:00:00Z"),
-        )
-        .unwrap();
+        let rev = run_unknown_payee_with_cb(&ref_base, &b1, &a1, &tb, &ta, "INV-CLEAN");
+        assert!(rev.json.at("status").is_str("REVIEW"));
+        let out = run_unknown_payee_with_cb(&ref_base, &b1, &a1, &tb, &ta, "SUP-1 SUP-2");
         assert!(
             out.json.at("status").is_str("BLOCKED")
                 && out.json.at("hold_active").as_bool() == Some(true)
@@ -3677,17 +3689,19 @@ mod tests {
             res.json.at("live_evaluation_matches").as_bool() == Some(false)
                 && res.json.at("stale").as_bool() == Some(true)
         );
-        let mut bad_as_of = blocked.json.clone();
-        bad_as_of.set("verification_as_of_utc", Json::str("bad-ts"));
-        let (_, bad_res, _) = recompute_artifact_digests(&bad_as_of).unwrap();
-        bad_as_of.set("result_sha256", Json::str(&bad_res));
-        let bad_v =
-            verify_artifact_from_strs(&pyjson::pretty(&bad_as_of), &aba, &alt_base, None, None)
-                .unwrap();
-        assert!(
-            bad_v.json.at("artifact_integrity").is_str("INVALID")
-                && bad_v.json.at("status").is_str("BLOCKED")
-        );
+        for bad_ts in ["bad-ts", "2026-***T12:00:00Z"] {
+            let mut bad_as_of = blocked.json.clone();
+            bad_as_of.set("verification_as_of_utc", Json::str(bad_ts));
+            let (_, bad_res, _) = recompute_artifact_digests(&bad_as_of).unwrap();
+            bad_as_of.set("result_sha256", Json::str(&bad_res));
+            let bad_v =
+                verify_artifact_from_strs(&pyjson::pretty(&bad_as_of), &aba, &alt_base, None, None)
+                    .unwrap();
+            assert!(
+                bad_v.json.at("artifact_integrity").is_str("INVALID")
+                    && bad_v.json.at("status").is_str("BLOCKED")
+            );
+        }
     }
 
     #[test]
@@ -3699,8 +3713,8 @@ mod tests {
             "12-09",
             Some("INV-1042"),
         )]);
-        let art = run_from_strs(&aba, &tok_base, None, Some("2026-12-09T12:00:00Z")).unwrap();
-        let verified = verify_artifact_from_strs(
+        let art = run_from_strs(&aba, &tok_base, None, Some("2026-12-08T12:00:00Z")).unwrap();
+        let valid = verify_artifact_from_strs(
             &pyjson::pretty(&art.json),
             &aba,
             &tok_base,
@@ -3709,12 +3723,29 @@ mod tests {
         )
         .unwrap();
         assert!(
-            verified
+            valid
                 .json
                 .at("verification_as_of_utc")
                 .is_str("2026-***T12:00:00Z")
+                && valid.json.at("artifact_integrity").is_str("VALID")
         );
-        assert!(verified.json.at("artifact_integrity").is_str("VALID"));
-        assert!(!pyjson::dumps(&verified.json, false).contains("12-09"));
+        let art_masked =
+            run_from_strs(&aba, &tok_base, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        let fail_closed = verify_artifact_from_strs(
+            &pyjson::pretty(&art_masked.json),
+            &aba,
+            &tok_base,
+            None,
+            Some("2026-12-09T12:00:00Z"),
+        )
+        .unwrap();
+        assert!(
+            fail_closed.json.at("artifact_integrity").is_str("INVALID")
+                && fail_closed.json.at("status").is_str("BLOCKED")
+        );
+        assert!(
+            !pyjson::dumps(&valid.json, false).contains("12-09")
+                && !pyjson::dumps(&fail_closed.json, false).contains("12-09")
+        );
     }
 }

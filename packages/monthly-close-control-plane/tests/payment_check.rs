@@ -634,3 +634,25 @@ fn cli_verify_artifact_checks_callback_expiry_and_preserves_review() {
             && exp_s.contains("\"callbacks_fresh\": false")
     );
 }
+
+#[test]
+fn cli_verify_artifact_rejects_redacted_as_of_with_exit_2() {
+    let dir = TempDir::new();
+    let (aba_path, base_path, out_json, _, _) = setup_changed_fixture(&dir);
+    assert_eq!(
+        run_payment_cli(&aba_path, &base_path, None, &out_json)
+            .status
+            .code(),
+        Some(2)
+    );
+    let mut doc = pyjson::loads(&fs::read_to_string(&out_json).unwrap()).unwrap();
+    doc.set("verification_as_of_utc", Json::str("2026-***T12:00:00Z"));
+    fs::write(&out_json, pyjson::pretty(&doc)).unwrap();
+    let ver = verify_artifact_cli(&aba_path, &base_path, &out_json);
+    assert_eq!(ver.status.code(), Some(2), "{ver:?}");
+    let out = String::from_utf8_lossy(&ver.stdout);
+    assert!(
+        out.contains("\"artifact_integrity\": \"INVALID\"")
+            && out.contains("\"status\": \"BLOCKED\"")
+    );
+}
