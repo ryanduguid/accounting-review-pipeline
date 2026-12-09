@@ -557,7 +557,7 @@ enum BankReconState {
 
 struct BankLine {
     row_id: String,
-    bank_account: String,
+    account_code: String,
     abs_amount: Decimal,
     timing_ref: Option<String>,
 }
@@ -615,10 +615,10 @@ fn parse_bank_line(
             "{label}: bank reconciliation repeats row_id '{row_id}'."
         ));
     }
-    let bank_account = bank_str(item, "bank_account", &label)?;
-    if !expected.is_empty() && !expected.contains(&bank_account) {
+    let account_code = bank_str(item, "bank_account", &label)?;
+    if !expected.is_empty() && !expected.contains(&account_code) {
         return Err(format!(
-            "{label}: bank line '{row_id}' references account '{bank_account}' not in accounts_expected."
+            "{label}: bank line '{row_id}' references an account not in accounts_expected."
         ));
     }
     let date_raw = bank_str(item, "date", &label)?;
@@ -652,7 +652,7 @@ fn parse_bank_line(
     };
     Ok(BankLine {
         row_id,
-        bank_account,
+        account_code,
         abs_amount: amount.abs(),
         timing_ref,
     })
@@ -747,7 +747,7 @@ fn lines_exposure_json(lines: &[&BankLine]) -> Result<(Json, String)> {
     let total = decimal_total(lines.iter().map(|l| &l.abs_amount))?;
     let formatted = reconciliation::fixed(&total);
     let row_ids: Vec<Json> = lines.iter().map(|l| Json::str(&l.row_id)).collect();
-    let accounts: BTreeSet<&str> = lines.iter().map(|l| l.bank_account.as_str()).collect();
+    let accounts: BTreeSet<&str> = lines.iter().map(|l| l.account_code.as_str()).collect();
     let refs: Vec<Json> = lines
         .iter()
         .filter_map(|l| l.timing_ref.as_deref().map(Json::str))

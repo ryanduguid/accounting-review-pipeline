@@ -1045,6 +1045,11 @@ mod tests {
             ),
             (
                 "bas",
+                r#"{"ledger":"a.csv","tax_codes":"b.csv","bank_reconciliation":"/bad"}"#,
+                "/bad: give a path relative",
+            ),
+            (
+                "bas",
                 r#"{"ledger":"a.csv","tax_codes":"b.csv"}"#,
                 "currency is required.",
             ),

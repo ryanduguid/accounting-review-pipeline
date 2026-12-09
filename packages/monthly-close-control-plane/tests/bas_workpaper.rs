@@ -128,6 +128,12 @@ fn a_bad_basis_or_missing_file_exits_1() {
     for args in [
         &["--basis", "payments"][..],
         &["--basis", "cash", "--payroll", "no-such-register.csv"],
+        &[
+            "--basis",
+            "cash",
+            "--bank-reconciliation",
+            "no-such-bank.json",
+        ],
     ] {
         let output = bas(args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
