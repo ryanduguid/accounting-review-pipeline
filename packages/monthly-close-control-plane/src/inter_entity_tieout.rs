@@ -2693,8 +2693,11 @@ mod tests {
 
     fn assert_all_err(cases: &[String]) {
         let base_b = ent(ENT_B, ENT_A, "trust", 0, 0, "", "");
-        for bad in cases {
-            assert!(run_from_str(&pair_doc(bad, &base_b, "")).is_err(), "{bad}");
+        for (i, bad) in cases.iter().enumerate() {
+            assert!(
+                run_from_str(&pair_doc(bad, &base_b, "")).is_err(),
+                "case {i} should fail"
+            );
         }
     }
 
