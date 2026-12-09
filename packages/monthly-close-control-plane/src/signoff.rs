@@ -16,10 +16,12 @@
 //!   trusted checkpoint via `--expected-head-hash`.
 //! - Not a third-party WORM store or cryptographic notarisation against an
 //!   attacker with full local write access.
-//! - Persistence creates sibling temp files with `0o600` mode on POSIX and
-//!   preserves existing file permissions across replacement; POSIX performs atomic
-//!   rename plus parent-directory `sync_all`, whereas Windows file creation uses
-//!   inherited directory ACLs and replacement is subject to filesystem sharing.
+//! - Persistence creates sibling temp files strictly as single-owner `0o600` on
+//!   Unix, verifies the existing journal is owned by the same user before atomic
+//!   rename plus parent-directory `sync_all`, and never widens permissions or
+//!   copies group/other mode bits across replacement. On Windows, file creation
+//!   uses inherited directory ACLs and replacement is subject to filesystem
+//!   sharing rules.
 //! - Cooperative exclusive locking protects concurrent `close-control signoff`
 //!   writers; external processes mutating the artifact outside this CLI remain
 //!   outside local-lock control (artifact SHA-256 is re-checked before commit).
@@ -221,11 +223,18 @@ fn path_key(path: &Path, label: &str) -> Result<(PathBuf, String)> {
     Ok((canon_parent, name))
 }
 
-fn same_file_identity(a: &Path, b: &Path) -> bool {
-    matches!(
-        (crate::pypath::file_id(a), crate::pypath::file_id(b)),
-        (Ok(x), Ok(y)) if x == y
-    )
+fn optional_file_id(path: &Path, label: &str) -> Result<Option<(u64, u64)>> {
+    match crate::pypath::file_id(path) {
+        Ok(id) => Ok(Some(id)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot inspect {label} file identity: {e}")),
+    }
+}
+
+fn same_file_identity(a: &Path, a_label: &str, b: &Path, b_label: &str) -> Result<bool> {
+    let a_id = optional_file_id(a, a_label)?;
+    let b_id = optional_file_id(b, b_label)?;
+    Ok(matches!((a_id, b_id), (Some(x), Some(y)) if x == y))
 }
 
 fn validate_paths_isolated(journal: &Path, artifact: &Path) -> Result<()> {
@@ -244,9 +253,19 @@ fn validate_paths_isolated(journal: &Path, artifact: &Path) -> Result<()> {
     let a_key = path_key(artifact, "workpaper artifact")?;
     if j_key == a_key
         || l_key == a_key
-        || same_file_identity(journal, artifact)
-        || same_file_identity(&lock, artifact)
-        || same_file_identity(journal, &lock)
+        || same_file_identity(journal, "signoff journal", artifact, "workpaper artifact")?
+        || same_file_identity(
+            &lock,
+            "signoff journal lock file",
+            artifact,
+            "workpaper artifact",
+        )?
+        || same_file_identity(
+            journal,
+            "signoff journal",
+            &lock,
+            "signoff journal lock file",
+        )?
     {
         return Err("signoff journal, lock sidecar and artifact paths must be distinct".into());
     }
@@ -564,6 +583,24 @@ fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'s
     Ok((holds.into_iter().collect(), "structured_json_verified"))
 }
 
+#[cfg(unix)]
+fn existing_journal_uid(path: &Path) -> Result<Option<u32>> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some(meta.uid())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot inspect signoff journal metadata: {e}")),
+    }
+}
+
+#[cfg(unix)]
+fn ensure_same_owner(existing_uid: u32, temp_uid: u32) -> Result<()> {
+    if existing_uid != temp_uid {
+        return Err("refusing to replace signoff journal owned by another user".into());
+    }
+    Ok(())
+}
+
 fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     reject_symlink(path, "signoff journal")?;
     let io_err = |e: std::io::Error| format!("cannot write signoff journal: {e}");
@@ -575,11 +612,6 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .ok_or("signoff journal path must name a file")?
         .to_string_lossy();
-    let existing_perms = if path.exists() {
-        Some(fs::metadata(path).map_err(io_err)?.permissions())
-    } else {
-        None
-    };
     let mut rand_bytes = [0u8; 8];
     getrandom::fill(&mut rand_bytes)
         .map_err(std::io::Error::other)
@@ -595,8 +627,10 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     let mut file = open_opts.open(&tmp).map_err(io_err)?;
     let mut guard = TempFileGuard(Some(tmp.clone()));
-    if let Some(perms) = existing_perms {
-        fs::set_permissions(&tmp, perms).map_err(io_err)?;
+    #[cfg(unix)]
+    if let Some(existing_uid) = existing_journal_uid(path)? {
+        use std::os::unix::fs::MetadataExt;
+        ensure_same_owner(existing_uid, file.metadata().map_err(io_err)?.uid())?;
     }
     file.write_all(bytes).map_err(io_err)?;
     file.sync_all().map_err(io_err)?;
@@ -1084,9 +1118,15 @@ mod tests {
             );
             fs::set_permissions(&j, fs::Permissions::from_mode(0o640)).unwrap();
         }
-        let perms_before = fs::metadata(&j).unwrap().permissions();
         record_event(&req(&j, &art, "e2", SignoffStatus::Reviewed, None)).unwrap();
-        assert_eq!(fs::metadata(&j).unwrap().permissions(), perms_before);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&j).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         let journal_before = fs::read_to_string(&j).unwrap();
         let toctou =
             record_event_with_hook(&req(&j, &art, "e3", SignoffStatus::Approved, None), || {
@@ -1112,6 +1152,32 @@ mod tests {
         );
         let _lock = JournalLock::acquire(&j).unwrap();
         assert!(record_event(&req(&j, &art, "e4", SignoffStatus::Withdrawn, None)).is_err());
+    }
+
+    #[test]
+    fn rejects_hard_link_pairings_and_identity_errors() {
+        let dir = TempDir::new();
+        let art = dir.join("art.json");
+        fs::write(&art, "{}").unwrap();
+        let j_art = dir.join("j-art.jsonl");
+        fs::hard_link(&art, &j_art).unwrap();
+        assert!(validate_paths_isolated(&j_art, &art).is_err());
+        let j_lock = dir.join("j-lock.jsonl");
+        fs::write(&j_lock, "").unwrap();
+        fs::hard_link(&j_lock, lock_sidecar_path(&j_lock)).unwrap();
+        assert!(validate_paths_isolated(&j_lock, &art).is_err());
+        let j_with_art_lock = dir.join("j-art-lock.jsonl");
+        fs::hard_link(&art, lock_sidecar_path(&j_with_art_lock)).unwrap();
+        assert!(validate_paths_isolated(&j_with_art_lock, &art).is_err());
+        let bad = Path::new("bad\0path");
+        assert!(same_file_identity(bad, "journal", &art, "artifact").is_err());
+        assert!(same_file_identity(&art, "journal", bad, "artifact").is_err());
+        #[cfg(unix)]
+        {
+            assert!(existing_journal_uid(bad).is_err());
+            assert!(ensure_same_owner(1000, 1000).is_ok());
+            assert!(ensure_same_owner(1000, 1001).is_err());
+        }
     }
 
     #[test]
