@@ -1105,22 +1105,21 @@ pub fn run_from_inputs(raw_inputs: &[&str]) -> Result<QueryDigestOutput> {
     Ok(QueryDigestOutput { json, markdown })
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn is_macos_system_symlink_pair(anc: &Path, target: &Path) -> bool {
+    matches!(
+        (anc.to_str(), target.to_str()),
+        (Some("/var"), Some("private/var" | "/private/var"))
+            | (Some("/tmp"), Some("private/tmp" | "/private/tmp"))
+            | (Some("/etc"), Some("private/etc" | "/private/etc"))
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn is_macos_system_symlink(anc: &Path) -> bool {
-    matches!(anc.to_str(), Some("/var" | "/tmp" | "/etc"))
-        && fs::read_link(anc).ok().as_deref().is_some_and(|target| {
-            matches!(
-                target.to_str(),
-                Some(
-                    "private/var"
-                        | "private/tmp"
-                        | "private/etc"
-                        | "/private/var"
-                        | "/private/tmp"
-                        | "/private/etc"
-                )
-            )
-        })
+    fs::read_link(anc)
+        .ok()
+        .is_some_and(|target| is_macos_system_symlink_pair(anc, &target))
         && fs::metadata(anc).is_ok_and(|meta| meta.is_dir())
 }
 
@@ -1129,10 +1128,13 @@ fn is_macos_system_symlink(_anc: &Path) -> bool {
     false
 }
 
-fn check_no_symlink_ancestors(path: &Path) -> Result<()> {
+fn check_no_symlink_ancestors_with(
+    path: &Path,
+    allow_system_symlink: impl Fn(&Path) -> bool,
+) -> Result<()> {
     for anc in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         let bad = match fs::symlink_metadata(anc) {
-            Ok(m) if m.file_type().is_symlink() => !(anc != path && is_macos_system_symlink(anc)),
+            Ok(m) if m.file_type().is_symlink() => !(anc != path && allow_system_symlink(anc)),
             Ok(m) => anc != path && !m.file_type().is_dir(),
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
@@ -1141,6 +1143,10 @@ fn check_no_symlink_ancestors(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn check_no_symlink_ancestors(path: &Path) -> Result<()> {
+    check_no_symlink_ancestors_with(path, is_macos_system_symlink)
 }
 
 fn write_digest_outputs(
@@ -1642,12 +1648,52 @@ mod tests {
                 assert!(!sym_err.contains("sym_dir"));
                 assert!(sym_err.contains("symlink"));
             }
+            assert!(check_no_symlink_ancestors(&sym_dir).is_err());
+            assert!(
+                check_no_symlink_ancestors_with(&sym_dir.join("bundle.json"), |p| p == sym_dir)
+                    .is_ok()
+            );
+            assert!(check_no_symlink_ancestors_with(&sym_dir, |p| p == sym_dir).is_err());
         }
     }
 
     #[test]
-    fn macos_system_symlink_helper_rejects_nonexistent_path() {
+    fn macos_system_symlink_pair_matching_is_fail_closed() {
+        for (anc, target) in [
+            ("/var", "private/var"),
+            ("/var", "/private/var"),
+            ("/tmp", "private/tmp"),
+            ("/tmp", "/private/tmp"),
+            ("/etc", "private/etc"),
+            ("/etc", "/private/etc"),
+        ] {
+            assert!(is_macos_system_symlink_pair(
+                Path::new(anc),
+                Path::new(target)
+            ));
+        }
+        for (anc, target) in [
+            ("/var", "private/tmp"),
+            ("/var", "/private/etc"),
+            ("/tmp", "private/var"),
+            ("/tmp", "/private/etc"),
+            ("/etc", "private/var"),
+            ("/etc", "/private/tmp"),
+            ("/var", "var"),
+            ("/var/folders", "private/var"),
+            ("/opt", "private/var"),
+        ] {
+            assert!(!is_macos_system_symlink_pair(
+                Path::new(anc),
+                Path::new(target)
+            ));
+        }
         assert!(!is_macos_system_symlink(Path::new("nonexistent")));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(check_no_symlink_ancestors(Path::new("/var/nonexistent-child")).is_ok());
+            assert!(check_no_symlink_ancestors(Path::new("/var")).is_err());
+        }
     }
 
     #[test]
