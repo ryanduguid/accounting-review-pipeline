@@ -1,0 +1,33 @@
+usage: close-control signoff [-h] --action {record,verify} --journal JOURNAL
+                             --artifact ARTIFACT --artifact-id ARTIFACT_ID
+                             [--status {draft,reviewed,approved,rejected,withdrawn,superseded}]
+                             [--practitioner PRACTITIONER]
+                             [--timestamp TIMESTAMP] [--event-id EVENT_ID]
+                             [--note NOTE] [--supersedes EVENT_ID]
+                             [--expected-head-hash SHA256]
+
+options:
+  -h, --help            show this help message and exit
+  --action {record,verify}
+                        record a new append-only sign-off event or verify the
+                        journal chain and artifact SHA-256
+  --journal JOURNAL     path to the append-only hash-linked JSONL sign-off
+                        journal (human CLI only; never exposed to MCP)
+  --artifact ARTIFACT   path to the workpaper or artifact bound by SHA-256
+  --artifact-id ARTIFACT_ID
+                        identifier for the workpaper series
+  --status {draft,reviewed,approved,rejected,withdrawn,superseded}
+                        sign-off state to record (required for --action record)
+  --practitioner PRACTITIONER
+                        human practitioner identifier (required for record)
+  --timestamp TIMESTAMP
+                        ISO date (YYYY-MM-DD) or UTC timestamp
+                        (YYYY-MM-DDTHH:MM:SSZ)
+  --event-id EVENT_ID   unique event identifier (required for --action record)
+  --note NOTE           optional single-line practitioner note
+  --supersedes EVENT_ID
+                        prior approved event_id being superseded (required for
+                        --status superseded)
+  --expected-head-hash SHA256
+                        optional external trusted head_hash checkpoint to detect
+                        complete-event tail rollback during --action verify

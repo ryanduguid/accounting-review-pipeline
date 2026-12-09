@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 29] = [
+const COMMANDS: [&str; 30] = [
     "review",
     "workbench",
     "view",
@@ -50,6 +50,7 @@ const COMMANDS: [&str; 29] = [
     "bank-prep",
     "clearing-tieout",
     "inter-entity-tieout",
+    "signoff",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -96,6 +97,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "bank-prep" => saved!("bank-prep"),
         "clearing-tieout" => saved!("clearing-tieout"),
         "inter-entity-tieout" => saved!("inter-entity-tieout"),
+        "signoff" => saved!("signoff"),
         _ => saved!("root"),
     }
 }
@@ -375,6 +377,22 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
         ),
         "clearing-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         "inter-entity-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
+        "signoff" => (
+            &[
+                "--action",
+                "--journal",
+                "--artifact",
+                "--artifact-id",
+                "--status",
+                "--practitioner",
+                "--timestamp",
+                "--event-id",
+                "--note",
+                "--supersedes",
+                "--expected-head-hash",
+            ],
+            &["--action", "--journal", "--artifact", "--artifact-id"],
+        ),
         _ => return None,
     })
 }
@@ -588,7 +606,7 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
         };
         let choices: &[&str] = match flag {
             "--kind" => &schedules::KINDS,
-            "--status" => &["PASS", "REVIEW", "BLOCKED"],
+            "--status" if command == "queue" => &["PASS", "REVIEW", "BLOCKED"],
             "--audience" => &render::AUDIENCES,
             _ => &[],
         };
@@ -1297,6 +1315,48 @@ fn run_inter_entity_tieout(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&output.json))
 }
 
+fn run_signoff(args: &Arguments) -> Result<i32> {
+    let action = args.raw("--action");
+    let journal = args.path("--journal");
+    let artifact = args.path("--artifact");
+    let artifact_id = args.raw("--artifact-id");
+    match action {
+        "record" => {
+            if args.optional_literal("--expected-head-hash")?.is_some() {
+                return Err("--expected-head-hash is only supported with --action verify".into());
+            }
+            let status = crate::signoff::SignoffStatus::parse(args.raw("--status"))?;
+            let note = args.optional_literal("--note")?;
+            let supersedes = args.optional_literal("--supersedes")?;
+            let out = crate::signoff::record_event(&crate::signoff::RecordRequest {
+                journal: &journal,
+                artifact: &artifact,
+                artifact_id,
+                event_id: args.raw("--event-id"),
+                status,
+                practitioner: args.raw("--practitioner"),
+                timestamp: args.raw("--timestamp"),
+                note: note.as_deref(),
+                supersedes_event_id: supersedes.as_deref(),
+            })?;
+            crate::outln!("{}", pyjson::pretty(&out));
+            Ok(0)
+        }
+        "verify" => {
+            let expected = args.optional_literal("--expected-head-hash")?;
+            let (out, valid) = crate::signoff::verify_journal(
+                &journal,
+                &artifact,
+                artifact_id,
+                expected.as_deref(),
+            )?;
+            crate::outln!("{}", pyjson::pretty(&out));
+            Ok(if valid { 0 } else { 2 })
+        }
+        _ => Err("--action must be 'record' or 'verify'".into()),
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1325,6 +1385,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "inter-entity-tieout" {
         return run_with_result(command, || run_inter_entity_tieout(args));
+    }
+    if command == "signoff" {
+        return run_with_result(command, || run_signoff(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());
