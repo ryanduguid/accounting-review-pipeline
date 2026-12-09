@@ -55,6 +55,7 @@ pub mod rollforward;
 pub mod rules;
 pub mod schedules;
 pub mod scorecard;
+pub mod signoff;
 pub mod statement;
 #[allow(unused_macros)]
 pub mod stdio;
