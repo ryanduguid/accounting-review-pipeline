@@ -1649,16 +1649,11 @@ mod tests {
                 assert!(sym_err.contains("symlink"));
             }
             assert!(check_no_symlink_ancestors(&sym_dir).is_err());
+            let allow_sym = |p: &Path| is_macos_system_symlink(p) || p == sym_dir;
             assert!(
-                check_no_symlink_ancestors_with(&sym_dir.join("bundle.json"), |p| p == sym_dir
-                    || is_macos_system_symlink(p))
-                .is_ok()
+                check_no_symlink_ancestors_with(&sym_dir.join("bundle.json"), allow_sym).is_ok()
             );
-            assert!(
-                check_no_symlink_ancestors_with(&sym_dir, |p| p == sym_dir
-                    || is_macos_system_symlink(p))
-                .is_err()
-            );
+            assert!(check_no_symlink_ancestors_with(&sym_dir, allow_sym).is_err());
         }
     }
 
