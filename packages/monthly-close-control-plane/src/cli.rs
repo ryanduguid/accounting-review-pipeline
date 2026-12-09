@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 31] = [
+const COMMANDS: [&str; 32] = [
     "review",
     "workbench",
     "view",
@@ -52,6 +52,7 @@ const COMMANDS: [&str; 31] = [
     "inter-entity-tieout",
     "signoff",
     "entity-register",
+    "payment-check",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -100,6 +101,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "inter-entity-tieout" => saved!("inter-entity-tieout"),
         "signoff" => saved!("signoff"),
         "entity-register" => saved!("entity-register"),
+        "payment-check" => saved!("payment-check"),
         _ => saved!("root"),
     }
 }
@@ -396,6 +398,18 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             &["--action", "--journal", "--artifact", "--artifact-id"],
         ),
         "entity-register" => (&["--input", "--out-json", "--out-md"], &["--input"]),
+        "payment-check" => (
+            &[
+                "--aba",
+                "--baseline",
+                "--callbacks",
+                "--as-of",
+                "--verify-artifact",
+                "--out-json",
+                "--out-md",
+            ],
+            &["--aba", "--baseline"],
+        ),
         _ => return None,
     })
 }
@@ -1372,6 +1386,28 @@ fn run_entity_register(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&output.json))
 }
 
+fn run_payment_check(args: &Arguments) -> Result<i32> {
+    let callbacks = args.optional_path("--callbacks");
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let as_of = args.optional_literal("--as-of")?;
+    let verify_artifact = args.optional_path("--verify-artifact");
+    let aba_path = args.path("--aba");
+    let baseline_path = args.path("--baseline");
+    let cfg = crate::payment_check::RunConfig {
+        aba_path: &aba_path,
+        baseline_path: &baseline_path,
+        callbacks_path: callbacks.as_deref(),
+        out_json: out_json.as_deref(),
+        out_md: out_md.as_deref(),
+        as_of: as_of.as_deref(),
+        verify_artifact: verify_artifact.as_deref(),
+    };
+    let output = crate::payment_check::run_file(&cfg)?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1406,6 +1442,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "entity-register" {
         return run_with_result(command, || run_entity_register(args));
+    }
+    if command == "payment-check" {
+        return run_with_result(command, || run_payment_check(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());

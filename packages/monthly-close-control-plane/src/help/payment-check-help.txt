@@ -1,0 +1,20 @@
+usage: close-control payment-check [-h] --aba ABA --baseline BASELINE
+                                   [--callbacks CALLBACKS] [--as-of TIMESTAMP]
+                                   [--verify-artifact PATH] [--out-json PATH]
+                                   [--out-md PATH]
+
+Validate an Australian Direct Entry (ABA) batch file against a verified
+supplier bank-detail baseline, check out-of-band callback SHA-256 bindings and
+detect duplicate payments without exposing raw BSB or account numbers.
+
+options:
+  -h, --help            show this help message and exit
+  --aba ABA             120-character fixed-width ABA payment batch file path
+  --baseline BASELINE   verified supplier bank-detail baseline JSON path
+  --callbacks CALLBACKS
+                        optional out-of-band callback verification JSON path
+  --as-of TIMESTAMP     optional RFC3339 verification timestamp (default: now UTC)
+  --verify-artifact PATH
+                        verify an existing JSON workpaper against live inputs
+  --out-json PATH       optional path to write the JSON workpaper
+  --out-md PATH         optional path to write the Markdown workpaper
