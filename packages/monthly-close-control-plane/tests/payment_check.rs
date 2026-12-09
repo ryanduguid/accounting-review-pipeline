@@ -541,3 +541,96 @@ fn cli_payment_check_as_of_rejects_expired_and_future_callbacks() {
         );
     }
 }
+
+fn verify_artifact_cb_cli(aba: &Path, base: &Path, art: &Path, cb: &Path, as_of: &str) -> Output {
+    run_cli(&[
+        "payment-check",
+        "--aba",
+        aba.to_str().unwrap(),
+        "--baseline",
+        base.to_str().unwrap(),
+        "--callbacks",
+        cb.to_str().unwrap(),
+        "--as-of",
+        as_of,
+        "--verify-artifact",
+        art.to_str().unwrap(),
+    ])
+}
+
+#[test]
+fn cli_verify_artifact_preserves_blocked_status() {
+    let dir = TempDir::new();
+    let (aba_path, base_path, out_json, _, _) = setup_changed_fixture(&dir);
+    let run = run_payment_cli(&aba_path, &base_path, None, &out_json);
+    assert_eq!(run.status.code(), Some(2));
+    let blk = verify_artifact_cli(&aba_path, &base_path, &out_json);
+    assert_eq!(blk.status.code(), Some(2), "{blk:?}");
+    let out = String::from_utf8_lossy(&blk.stdout);
+    assert!(out.contains("\"status\": \"BLOCKED\"") && out.contains("\"verified\": false"));
+    assert!(out.contains("\"artifact_integrity\": \"VALID\""));
+    assert!(out.contains("\"payment_control_status\": \"BLOCKED\""));
+}
+
+fn setup_falador_cb(
+    dir: &TempDir,
+    base_path: &Path,
+    aba_bytes: &str,
+    secrets: &[String; 5],
+) -> std::path::PathBuf {
+    let cb_path = dir.join("cb.json");
+    let tuple_sha = compute_destination_tuple_sha256(
+        "falador freight pty ltd",
+        &secrets[1],
+        &secrets[2],
+        "FALADOR FREIGHT PTY LTD",
+    );
+    let base_sha = sha256(&fs::read(base_path).unwrap());
+    write_callback(
+        &cb_path,
+        "falador freight pty ltd",
+        &tuple_sha,
+        &sha256(aba_bytes.as_bytes()),
+        &base_sha,
+    );
+    cb_path
+}
+
+#[test]
+fn cli_verify_artifact_checks_callback_expiry_and_preserves_review() {
+    let dir = TempDir::new();
+    let (aba_path, base_path, out_json, aba_bytes, secrets) = setup_changed_fixture(&dir);
+    let cb = setup_falador_cb(&dir, &base_path, &aba_bytes, &secrets);
+    let rev = run_payment_cli(&aba_path, &base_path, Some(&cb), &out_json);
+    assert_eq!(rev.status.code(), Some(2));
+    let fresh = verify_artifact_cb_cli(
+        &aba_path,
+        &base_path,
+        &out_json,
+        &cb,
+        "2026-12-09T12:00:00Z",
+    );
+    assert_eq!(fresh.status.code(), Some(2), "{fresh:?}");
+    let fs_out = String::from_utf8_lossy(&fresh.stdout);
+    assert!(
+        fs_out.contains("\"status\": \"REVIEW\"") && fs_out.contains("\"callbacks_fresh\": true")
+    );
+    assert!(
+        fs_out.contains("\"payment_control_status\": \"REVIEW\"")
+            && fs_out.contains("\"verified\": false")
+    );
+    let exp = verify_artifact_cb_cli(
+        &aba_path,
+        &base_path,
+        &out_json,
+        &cb,
+        "2026-12-11T00:00:00Z",
+    );
+    assert_eq!(exp.status.code(), Some(2), "{exp:?}");
+    let exp_s = String::from_utf8_lossy(&exp.stdout);
+    assert!(
+        exp_s.contains("\"status\": \"BLOCKED\"")
+            && exp_s.contains("\"stale\": true")
+            && exp_s.contains("\"callbacks_fresh\": false")
+    );
+}
