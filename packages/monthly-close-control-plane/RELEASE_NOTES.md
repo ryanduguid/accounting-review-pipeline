@@ -1,3 +1,62 @@
+# v1.5.0
+
+## Added
+
+- `close-control signoff`: append-only hash-linked local JSONL practitioner
+  sign-off journal (`--action record|verify`) binding every event to the
+  referenced workpaper or artefact SHA-256 and chaining canonical hashes
+  (`prev_hash` to `event_hash`) under an exclusive OS-kernel file lock (#819).
+  Enforces validated state transitions (`draft`, `reviewed`, `approved`,
+  `rejected`, `withdrawn`, `superseded`), blocks `approved` on unresolved
+  `HOLD_*` or `BLOCKED` workpapers, detects stale artefacts when bytes change
+  after review or approval (`stale: true`, `approval_valid: false`, exit `2`)
+  and supports `--expected-head-hash` tail-rollback checkpoints whilst remaining
+  human-CLI-only (excluded from `mcp`).
+- `close-control entity-register`: offline client-group entity-register
+  reconciliation across 2 or more source exports with ATO 11-digit mod-89 ABN
+  and ASIC 9-digit mod-10 ACN check-digit validation, private-company
+  ABN-derived ACN matching and fail-closed defence-in-depth TFN/PII screening
+  (#822). Emits 7 deterministic classifications (`matched`, `missing_in_source`,
+  `abn_acn_mismatch`, `invalid_abn_acn_checksum`, `gst_bas_config_drift`,
+  `entity_type_or_group_drift`, `duplicate_entity_key`) and explicit GST/BAS
+  assessment states (`reconciled`, `drift`, `partially_assessed`,
+  `not_assessed`) so unassessed sources are never reported as reconciled.
+- `close-control payment-check`: 120-byte fixed-width Australian Direct Entry
+  (ABA) validator and supplier bank-detail change gate (`HOLD_BANK_DETAIL_CHANGE`,
+  `BLOCKED`, exit `2`) against `--baseline` (#823). Verifies out-of-band
+  `--callbacks` via `destination_tuple_sha256` and `batch_sha256` bindings,
+  freshness (`--as-of` and expiry) and non-revocation (downgrading verified
+  holds to `CALLBACK_VERIFIED`, `REVIEW`, exit `2`), checks supplier identity
+  (`SUPPLIER_IDENTITY_MISMATCH` holds and mutable-title warnings) and flags
+  duplicate payments (`DUPLICATE_PAYMENT`, `DUPLICATE_SUPPLIER_AMOUNT`). Redacts
+  raw BSB and account numbers across JSON, Markdown, stdout and stderr; adds
+  `--verify-artifact` live re-evaluation against current inputs and callback
+  freshness.
+- `close-control query-digest`: draft-only, entity-grouped practitioner query
+  digest aggregating open queries and exceptions across one or more monthly-close
+  workpaper JSONs or a structured query-bundle JSON (#824). Enforces root-level
+  and item-level `entity_id`, `tenant_id` and `period` isolation with
+  deterministic severity ordering, canonical `evidence_sha256` JSON, escaped
+  Australian-English Markdown output and fail-closed defence-in-depth TFN/PII
+  screening.
+
+## Changed
+
+- `close-control bas`: added optional `--bank-reconciliation` evaluation and the
+  `HOLD_UNRECONCILED_BANK` readiness control (`REVIEW`, exit `2`) across 6
+  non-netting states, separating verified zero unreconciled items from missing
+  or incomplete evidence and documented timing differences (#818). Surfaces
+  non-netted `absolute_exposure`, `row_ids` and `affected_bank_accounts` whilst
+  retaining drafted G1..1B and W1..W2 labels with `ready_for_lodgment: false`.
+- `close-control inter-entity-tieout`: added multi-account loan mappings per
+  entity side (`accounts`, `account_codes` and per-movement `account_code`
+  provenance) whilst preserving compatibility with legacy single-account
+  `account_code` inputs (#820). Aggregates signed balances and movements in
+  checked `i64` cents with order-independent `i128` accumulation, preserves
+  per-account rollforward variances so offsetting sub-accounts cannot conceal
+  breaks and enforces optional `tenant_id`, `entity_id`, `counterparty_id` and
+  `trustee_capacity` boundaries.
+
 # v1.4.0
 
 ## Added
