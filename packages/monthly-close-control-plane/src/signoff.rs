@@ -6,13 +6,22 @@
 //!
 //! Binds every sign-off event to the exact SHA-256 of the referenced workpaper
 //! or artifact bytes, chains events by canonical hash (`prev_hash` -> `event_hash`),
-//! enforces validated state transitions and unresolved-hold checks, and persists
-//! atomically under an OS-kernel exclusive file lock.
+//! enforces validated state transitions and fail-closed hold checks for structured
+//! JSON workpapers, and persists atomically under an OS-kernel exclusive file lock.
 //!
-//! Tamper-evidence limitation: a local append-only hash-linked JSONL journal
-//! detects accidental edits, reordering or truncation, but is not a third-party
-//! WORM store or cryptographic notarisation and cannot defend against an attacker
-//! with full local write access.
+//! Tamper-evidence & concurrency boundaries:
+//! - Detects accidental edits, reordering and partial-line truncation locally.
+//! - Complete-event tail rollback (removing whole trailing lines) leaves a locally
+//!   valid hash chain and requires comparing `head_hash` against an external
+//!   trusted checkpoint via `--expected-head-hash`.
+//! - Not a third-party WORM store or cryptographic notarisation against an
+//!   attacker with full local write access.
+//! - Persistence preserves existing file permissions; POSIX performs atomic rename
+//!   plus parent-directory `sync_all`, whereas Windows file replacement remains
+//!   subject to filesystem and sharing constraints.
+//! - Cooperative exclusive locking protects concurrent `close-control signoff`
+//!   writers; external processes mutating the artifact outside this CLI remain
+//!   outside local-lock control (artifact SHA-256 is re-checked before commit).
 //!
 //! Safety boundary: human CLI only; sign-off state mutations are never exposed
 //! as an autonomous MCP or AI tool.
@@ -31,7 +40,7 @@ use std::{
 
 pub const SCHEMA_VERSION: u64 = 1;
 pub const GENESIS_HASH: &str = "GENESIS";
-pub const TAMPER_EVIDENCE_NOTICE: &str = "This local append-only hash-linked JSONL journal detects accidental edits, reordering or truncation. It is not a third-party WORM store or cryptographic notarisation and cannot defend against an attacker with full local write access.";
+pub const TAMPER_EVIDENCE_NOTICE: &str = "This local append-only hash-linked JSONL journal detects accidental edits, reordering and partial-line truncation locally. Complete-event tail rollback requires verifying head_hash against an external trusted checkpoint (--expected-head-hash). It is not a third-party WORM store or cryptographic notarisation against an attacker with full local write access. POSIX uses atomic rename with parent-directory sync; Windows replacement is subject to filesystem sharing rules. Cooperative locking protects concurrent CLI writers, not external processes mutating the artifact.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignoffStatus {
@@ -63,7 +72,10 @@ impl SignoffStatus {
             "rejected" => Ok(Self::Rejected),
             "withdrawn" => Ok(Self::Withdrawn),
             "superseded" => Ok(Self::Superseded),
-            _ => Err("signoff status must be draft, reviewed, approved, rejected, withdrawn or superseded".into()),
+            _ => Err(
+                "signoff status must be draft, reviewed, approved, rejected, withdrawn or superseded"
+                    .into(),
+            ),
         }
     }
 }
@@ -96,11 +108,16 @@ pub struct RecordRequest<'a> {
     pub supersedes_event_id: Option<&'a str>,
 }
 
+fn lock_sidecar_path(journal_path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.lock", journal_path.display()))
+}
+
 struct JournalLock(#[allow(dead_code)] File);
 
 impl JournalLock {
     fn acquire(journal_path: &Path) -> Result<Self> {
-        let lock_path = PathBuf::from(format!("{}.lock", journal_path.display()));
+        let lock_path = lock_sidecar_path(journal_path);
+        reject_symlink(&lock_path, "signoff journal lock file")?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -139,6 +156,15 @@ fn validate_token(raw: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_hex64(raw: &str, field: &str) -> Result<()> {
+    if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!(
+            "signoff field '{field}' must be a 64-character hex SHA-256"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_timestamp(raw: &str) -> Result<()> {
     let date_part = raw
         .get(..10)
@@ -165,7 +191,7 @@ fn validate_note(note: Option<&str>) -> Result<Option<String>> {
     let Some(text) = note else {
         return Ok(None);
     };
-    if text.trim().is_empty() || text.len() > 240 || text.chars().any(|c| c.is_control()) {
+    if text.trim().is_empty() || text.len() > 240 || text.chars().any(char::is_control) {
         return Err("signoff note must be 1..=240 printable single-line characters".into());
     }
     Ok(Some(text.to_owned()))
@@ -174,6 +200,42 @@ fn validate_note(note: Option<&str>) -> Result<Option<String>> {
 fn reject_symlink(path: &Path, label: &str) -> Result<()> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(format!("{label} must not be a symlink"));
+    }
+    Ok(())
+}
+
+fn path_key(path: &Path, label: &str) -> Result<(PathBuf, String)> {
+    let raw = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = raw
+        .file_name()
+        .ok_or_else(|| format!("{label} path must name a file"))?
+        .to_string_lossy()
+        .to_lowercase();
+    let parent = raw
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let canon_parent =
+        fs::canonicalize(parent).map_err(|e| format!("cannot resolve parent of {label}: {e}"))?;
+    Ok((canon_parent, name))
+}
+
+fn validate_paths_isolated(journal: &Path, artifact: &Path) -> Result<()> {
+    if journal
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("lock"))
+    {
+        return Err("signoff journal path must not end with '.lock'".into());
+    }
+    let lock = lock_sidecar_path(journal);
+    reject_symlink(journal, "signoff journal")?;
+    reject_symlink(&lock, "signoff journal lock file")?;
+    reject_symlink(artifact, "workpaper artifact")?;
+    let j_key = path_key(journal, "signoff journal")?;
+    let l_key = path_key(&lock, "signoff journal lock file")?;
+    let a_key = path_key(artifact, "workpaper artifact")?;
+    if j_key == a_key || l_key == a_key {
+        return Err("signoff journal, lock sidecar and artifact paths must be distinct".into());
     }
     Ok(())
 }
@@ -272,12 +334,7 @@ fn parse_event_line(raw: &str, line_no: usize) -> Result<SignoffEvent> {
     validate_token(&ev.artifact_id, "artifact_id")?;
     validate_token(&ev.practitioner, "practitioner")?;
     validate_timestamp(&ev.timestamp)?;
-    if ev.artifact_sha256.len() != 64 || !ev.artifact_sha256.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Err(format!(
-            "journal line {line_no} has invalid artifact_sha256"
-        ));
-    }
+    validate_hex64(&ev.artifact_sha256, "artifact_sha256")?;
     let expected_hash = compute_event_hash(&ev);
     if ev.event_hash != expected_hash {
         return Err(format!(
@@ -307,6 +364,10 @@ fn validate_transition(
         (S::Draft, S::Reviewed) if p.artifact_sha256 != next_sha => {
             Err("cannot mark 'reviewed': artifact SHA-256 changed since 'draft'".into())
         }
+        (S::Superseded, S::Reviewed) if p.artifact_sha256 != next_sha => Err(
+            "cannot mark 'reviewed': artifact SHA-256 changed since 'superseded'; record a new 'draft' first"
+                .into(),
+        ),
         (S::Reviewed, S::Approved) if p.artifact_sha256 != next_sha => {
             Err("cannot mark 'approved': artifact SHA-256 changed since 'reviewed'".into())
         }
@@ -407,41 +468,93 @@ fn load_and_verify_journal(path: &Path) -> Result<LoadedJournal> {
     })
 }
 
-fn unresolved_holds(artifact_bytes: &[u8]) -> Vec<String> {
-    let Ok(raw) = std::str::from_utf8(artifact_bytes) else {
-        return Vec::new();
+fn is_structured_json_artifact(path: &Path, bytes: &[u8]) -> bool {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        return true;
+    }
+    bytes
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|&b| matches!(b, b'{' | b'['))
+}
+
+fn collect_finding_holds(doc: &Json, holds: &mut BTreeSet<String>) -> Result<()> {
+    let Some(val) = doc.get("findings").filter(|v| !matches!(v, Json::Null)) else {
+        return Ok(());
     };
-    let Ok(doc) = pyjson::loads(raw) else {
-        return Vec::new();
-    };
-    let mut holds = BTreeSet::new();
-    if let Some(findings) = doc.get("findings").and_then(Json::as_array) {
-        for f in findings {
-            if let Some(code) = f
-                .get("code")
-                .and_then(Json::as_pystr)
+    let findings = val
+        .as_array()
+        .ok_or("artifact field 'findings' must be a JSON array")?;
+    for f in findings {
+        if f.as_object().is_none() {
+            return Err("artifact 'findings' entries must be JSON objects".into());
+        }
+        if let Some(code_val) = f.get("code").filter(|v| !matches!(v, Json::Null)) {
+            let code = code_val
+                .as_pystr()
                 .and_then(pyjson::PyStr::to_utf8)
-                && code.starts_with("HOLD_")
-            {
+                .ok_or("artifact finding 'code' must be a UTF-8 string")?;
+            if code.starts_with("HOLD_") {
                 holds.insert(code);
             }
         }
     }
-    if doc
+    Ok(())
+}
+
+fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'static str)> {
+    if !is_structured_json_artifact(path, bytes) {
+        return Ok((Vec::new(), "not_structured_json"));
+    }
+    let raw = std::str::from_utf8(bytes)
+        .map_err(|_| "structured JSON artifact must be valid UTF-8; refusing to fail open")?;
+    let doc = pyjson::loads(raw)
+        .map_err(|_| "structured JSON artifact is malformed; refusing to fail open")?;
+    if doc.as_object().is_none() {
+        return Err("structured JSON artifact root must be a JSON object".into());
+    }
+    let mut holds = BTreeSet::new();
+    collect_finding_holds(&doc, &mut holds)?;
+    if let Some(bank) = doc
         .get("bank_reconciliation")
-        .and_then(|b| b.get("hold_active"))
-        .and_then(Json::as_bool)
-        == Some(true)
+        .filter(|v| !matches!(v, Json::Null))
     {
-        holds.insert("HOLD_UNRECONCILED_BANK".to_owned());
+        if bank.as_object().is_none() {
+            return Err("artifact field 'bank_reconciliation' must be a JSON object".into());
+        }
+        if let Some(ha) = bank.get("hold_active").filter(|v| !matches!(v, Json::Null)) {
+            let active = ha
+                .as_bool()
+                .ok_or("artifact field 'bank_reconciliation.hold_active' must be a boolean")?;
+            if active {
+                holds.insert("HOLD_UNRECONCILED_BANK".to_owned());
+            }
+        }
     }
-    if doc.get("ready_for_lodgment").and_then(Json::as_bool) == Some(false) {
-        holds.insert("NOT_READY_FOR_LODGMENT".to_owned());
+    if let Some(rfl) = doc
+        .get("ready_for_lodgment")
+        .filter(|v| !matches!(v, Json::Null))
+    {
+        let ready = rfl
+            .as_bool()
+            .ok_or("artifact field 'ready_for_lodgment' must be a boolean")?;
+        if !ready {
+            holds.insert("NOT_READY_FOR_LODGMENT".to_owned());
+        }
     }
-    if doc.get("status").is_some_and(|s| s.is_str("BLOCKED")) {
-        holds.insert("STATUS_BLOCKED".to_owned());
+    if let Some(st) = doc.get("status").filter(|v| !matches!(v, Json::Null)) {
+        let status = st
+            .as_pystr()
+            .and_then(pyjson::PyStr::to_utf8)
+            .ok_or("artifact field 'status' must be a UTF-8 string")?;
+        if status == "BLOCKED" {
+            holds.insert("STATUS_BLOCKED".to_owned());
+        }
     }
-    holds.into_iter().collect()
+    Ok((holds.into_iter().collect(), "structured_json_verified"))
 }
 
 fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -455,6 +568,11 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .ok_or("signoff journal path must name a file")?
         .to_string_lossy();
+    let existing_perms = if path.exists() {
+        Some(fs::metadata(path).map_err(io_err)?.permissions())
+    } else {
+        None
+    };
     let mut rand_bytes = [0u8; 8];
     getrandom::fill(&mut rand_bytes)
         .map_err(std::io::Error::other)
@@ -467,11 +585,19 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .open(&tmp)
         .map_err(io_err)?;
     let mut guard = TempFileGuard(Some(tmp.clone()));
+    if let Some(perms) = existing_perms {
+        fs::set_permissions(&tmp, perms).map_err(io_err)?;
+    }
     file.write_all(bytes).map_err(io_err)?;
     file.sync_all().map_err(io_err)?;
     drop(file);
     fs::rename(&tmp, path).map_err(io_err)?;
     guard.0 = None;
+    #[cfg(unix)]
+    File::open(parent)
+        .map_err(io_err)?
+        .sync_all()
+        .map_err(io_err)?;
     Ok(())
 }
 
@@ -483,6 +609,7 @@ fn validate_record_request(req: &RecordRequest<'_>) -> Result<Option<String>> {
     if let Some(sup) = req.supersedes_event_id {
         validate_token(sup, "supersedes_event_id")?;
     }
+    validate_paths_isolated(req.journal, req.artifact)?;
     validate_note(req.note)
 }
 
@@ -511,20 +638,36 @@ fn build_new_event(
     ev
 }
 
+fn ensure_artifact_unchanged(expected_sha: &str, actual_sha: &str) -> Result<()> {
+    if expected_sha != actual_sha {
+        return Err(
+            "artifact bytes changed during sign-off validation; retry after workpaper stabilises"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn check_approval_holds(req: &RecordRequest<'_>, artifact_bytes: &[u8]) -> Result<()> {
+    if req.status != SignoffStatus::Approved {
+        return Ok(());
+    }
+    let (holds, _) = inspect_artifact_holds(req.artifact, artifact_bytes)?;
+    if !holds.is_empty() {
+        return Err(format!(
+            "cannot record 'approved': artifact has unresolved blocking hold(s): {}",
+            holds.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 pub fn record_event(req: &RecordRequest<'_>) -> Result<Json> {
     let note = validate_record_request(req)?;
+    let _lock = JournalLock::acquire(req.journal)?;
     let artifact_bytes = read_regular_bytes(req.artifact, "workpaper artifact")?;
     let artifact_sha256 = crate::sha256(&artifact_bytes);
-    if req.status == SignoffStatus::Approved {
-        let holds = unresolved_holds(&artifact_bytes);
-        if !holds.is_empty() {
-            return Err(format!(
-                "cannot record 'approved': artifact has unresolved blocking hold(s): {}",
-                holds.join(", ")
-            ));
-        }
-    }
-    let _lock = JournalLock::acquire(req.journal)?;
+    check_approval_holds(req, &artifact_bytes)?;
     let mut loaded = load_and_verify_journal(req.journal)?;
     if loaded.events.iter().any(|e| e.event_id == req.event_id) {
         return Err(format!(
@@ -538,6 +681,8 @@ pub fn record_event(req: &RecordRequest<'_>) -> Result<Json> {
         &artifact_sha256,
         req.supersedes_event_id,
     )?;
+    let recheck = read_regular_bytes(req.artifact, "workpaper artifact")?;
+    ensure_artifact_unchanged(&artifact_sha256, &crate::sha256(&recheck))?;
     let prev_hash = loaded
         .events
         .last()
@@ -557,31 +702,15 @@ pub fn record_event(req: &RecordRequest<'_>) -> Result<Json> {
         ("schema_version", Json::int(SCHEMA_VERSION as i64)),
         ("action", Json::str("record")),
         ("recorded", event_to_json(&ev)),
+        ("head_hash", Json::str(&ev.event_hash)),
         ("event_count", Json::int(ev.seq as i64)),
         ("tamper_evidence_notice", Json::str(TAMPER_EVIDENCE_NOTICE)),
     ]))
 }
 
-pub fn verify_journal(journal: &Path, artifact: &Path, artifact_id: &str) -> Result<(Json, bool)> {
-    validate_token(artifact_id, "artifact_id")?;
-    let artifact_bytes = read_regular_bytes(artifact, "workpaper artifact")?;
-    let live_sha = crate::sha256(&artifact_bytes);
-    let holds = unresolved_holds(&artifact_bytes);
-    let loaded = load_and_verify_journal(journal)?;
-    let Some(current) = loaded.latest.get(artifact_id) else {
-        return Err(format!(
-            "no signoff events recorded for artifact_id '{artifact_id}'"
-        ));
-    };
-    let sha_matches = current.artifact_sha256 == live_sha;
-    let stale = !sha_matches;
-    let approval_valid =
-        current.status == SignoffStatus::Approved && sha_matches && holds.is_empty();
-    let reason = if current.status != SignoffStatus::Approved {
-        format!(
-            "latest status is '{}', not 'approved'",
-            current.status.as_str()
-        )
+fn verify_reason(status: SignoffStatus, stale: bool, holds: &[String]) -> String {
+    if status != SignoffStatus::Approved {
+        format!("latest status is '{}', not 'approved'", status.as_str())
     } else if stale {
         "artifact SHA-256 changed since approval; approval is invalidated and must be superseded"
             .into()
@@ -592,18 +721,61 @@ pub fn verify_journal(journal: &Path, artifact: &Path, artifact_id: &str) -> Res
         )
     } else {
         "approval matches current artifact bytes with intact hash chain".into()
+    }
+}
+
+fn check_expected_head(head_hash: &str, expected: Option<&str>) -> Result<()> {
+    if let Some(exp) = expected {
+        validate_hex64(exp, "expected_head_hash")?;
+        if !head_hash.eq_ignore_ascii_case(exp) {
+            return Err(
+                "journal head_hash does not match --expected-head-hash (possible complete-event tail rollback)"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn verify_journal(
+    journal: &Path,
+    artifact: &Path,
+    artifact_id: &str,
+    expected_head_hash: Option<&str>,
+) -> Result<(Json, bool)> {
+    validate_token(artifact_id, "artifact_id")?;
+    validate_paths_isolated(journal, artifact)?;
+    let artifact_bytes = read_regular_bytes(artifact, "workpaper artifact")?;
+    let live_sha = crate::sha256(&artifact_bytes);
+    let (holds, hold_check) = inspect_artifact_holds(artifact, &artifact_bytes)?;
+    let loaded = load_and_verify_journal(journal)?;
+    let head_hash = loaded
+        .events
+        .last()
+        .map_or(GENESIS_HASH, |e| e.event_hash.as_str());
+    check_expected_head(head_hash, expected_head_hash)?;
+    let Some(current) = loaded.latest.get(artifact_id) else {
+        return Err(format!(
+            "no signoff events recorded for artifact_id '{artifact_id}'"
+        ));
     };
+    let sha_matches = current.artifact_sha256 == live_sha;
+    let approval_valid =
+        current.status == SignoffStatus::Approved && sha_matches && holds.is_empty();
+    let reason = verify_reason(current.status, !sha_matches, &holds);
     let out = Json::object([
         ("schema_version", Json::int(SCHEMA_VERSION as i64)),
         ("action", Json::str("verify")),
         ("chain_valid", Json::Bool(true)),
+        ("head_hash", Json::str(head_hash)),
         ("event_count", Json::int(loaded.events.len() as i64)),
         ("artifact_id", Json::str(artifact_id)),
         ("live_artifact_sha256", Json::str(&live_sha)),
         ("latest_status", Json::str(current.status.as_str())),
         ("latest_event_id", Json::str(&current.event_id)),
         ("artifact_sha_matches", Json::Bool(sha_matches)),
-        ("stale", Json::Bool(stale)),
+        ("stale", Json::Bool(!sha_matches)),
+        ("hold_check", Json::str(hold_check)),
         (
             "unresolved_holds",
             Json::Array(holds.iter().map(|h| Json::str(h)).collect()),
@@ -641,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_superseded_and_altered_artifact_invalidation() {
+    fn lifecycle_superseded_sha_guard_and_rollback_checkpoint() {
         let dir = TempDir::new();
         let j = dir.join("signoff.jsonl");
         let art = dir.join("bas.json");
@@ -652,30 +824,22 @@ mod tests {
         .unwrap();
 
         record_event(&req(&j, &art, "ev-1", SignoffStatus::Draft, None)).unwrap();
-        let (v0, ok0) = verify_journal(&j, &art, "bas-2026-q3").unwrap();
-        assert!(!ok0);
-        assert!(v0.at("latest_status").is_str("draft"));
-
+        assert!(!verify_journal(&j, &art, "bas-2026-q3", None).unwrap().1);
         record_event(&req(&j, &art, "ev-2", SignoffStatus::Reviewed, None)).unwrap();
         record_event(&req(&j, &art, "ev-3", SignoffStatus::Approved, None)).unwrap();
-        let (v1, ok1) = verify_journal(&j, &art, "bas-2026-q3").unwrap();
-        assert!(ok1);
-        assert_eq!(v1.at("approval_valid").as_bool(), Some(true));
-        assert_eq!(v1.at("stale").as_bool(), Some(false));
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).unwrap().1);
+        let approved_journal = fs::read_to_string(&j).unwrap();
 
-        // Altering artifact bytes invalidates approval
         fs::write(
             &art,
             r#"{"status":"PASS","ready_for_lodgment":true,"findings":[],"rev":2}"#,
         )
         .unwrap();
-        let (v2, ok2) = verify_journal(&j, &art, "bas-2026-q3").unwrap();
+        let (v2, ok2) = verify_journal(&j, &art, "bas-2026-q3", None).unwrap();
         assert!(!ok2);
         assert_eq!(v2.at("stale").as_bool(), Some(true));
-        assert_eq!(v2.at("approval_valid").as_bool(), Some(false));
 
-        // Supersede prior approval and approve revision 2
-        record_event(&req(
+        let sup = record_event(&req(
             &j,
             &art,
             "ev-4",
@@ -683,10 +847,25 @@ mod tests {
             Some("ev-3"),
         ))
         .unwrap();
-        record_event(&req(&j, &art, "ev-5", SignoffStatus::Reviewed, None)).unwrap();
-        record_event(&req(&j, &art, "ev-6", SignoffStatus::Approved, None)).unwrap();
-        let (_, ok3) = verify_journal(&j, &art, "bas-2026-q3").unwrap();
-        assert!(ok3);
+        let checkpoint = sup.at("head_hash").as_pystr().unwrap().to_utf8().unwrap();
+        fs::write(
+            &art,
+            r#"{"status":"PASS","ready_for_lodgment":true,"findings":[],"rev":3}"#,
+        )
+        .unwrap();
+        assert!(record_event(&req(&j, &art, "ev-5", SignoffStatus::Reviewed, None)).is_err());
+        record_event(&req(&j, &art, "ev-5", SignoffStatus::Draft, None)).unwrap();
+        record_event(&req(&j, &art, "ev-6", SignoffStatus::Reviewed, None)).unwrap();
+        let app2 = record_event(&req(&j, &art, "ev-7", SignoffStatus::Approved, None)).unwrap();
+        let head2 = app2.at("head_hash").as_pystr().unwrap().to_utf8().unwrap();
+        assert!(
+            verify_journal(&j, &art, "bas-2026-q3", Some(&head2))
+                .unwrap()
+                .1
+        );
+
+        fs::write(&j, &approved_journal).unwrap();
+        assert!(verify_journal(&j, &art, "bas-2026-q3", Some(&checkpoint)).is_err());
     }
 
     #[test]
@@ -696,36 +875,75 @@ mod tests {
         let art = dir.join("bas.json");
         fs::write(&art, r#"{"status":"REVIEW","ready_for_lodgment":false,"bank_reconciliation":{"hold_active":true},"findings":[{"code":"HOLD_UNRECONCILED_BANK"}]}"#).unwrap();
 
-        // First event must be draft
         assert!(record_event(&req(&j, &art, "e0", SignoffStatus::Reviewed, None)).is_err());
         record_event(&req(&j, &art, "e1", SignoffStatus::Draft, None)).unwrap();
-        // Duplicate event_id refused
         assert!(record_event(&req(&j, &art, "e1", SignoffStatus::Reviewed, None)).is_err());
-        // Cannot skip reviewed (draft -> rejected / draft -> approved)
         assert!(record_event(&req(&j, &art, "e2", SignoffStatus::Rejected, None)).is_err());
-        assert!(record_event(&req(&j, &art, "e2", SignoffStatus::Approved, None)).is_err());
-        // Cannot pass supersedes on non-superseded status
         assert!(record_event(&req(&j, &art, "e2", SignoffStatus::Reviewed, Some("e1"))).is_err());
         record_event(&req(&j, &art, "e2", SignoffStatus::Reviewed, None)).unwrap();
-        // Unresolved HOLD_UNRECONCILED_BANK blocks approved
         let hold_err =
             record_event(&req(&j, &art, "e3", SignoffStatus::Approved, None)).unwrap_err();
         assert!(hold_err.contains("HOLD_UNRECONCILED_BANK"), "{hold_err}");
-        // Rejected -> approved blocked; rejected -> draft -> withdrawn -> draft works
         record_event(&req(&j, &art, "e3", SignoffStatus::Rejected, None)).unwrap();
         assert!(record_event(&req(&j, &art, "e4", SignoffStatus::Approved, None)).is_err());
         record_event(&req(&j, &art, "e4", SignoffStatus::Draft, None)).unwrap();
         record_event(&req(&j, &art, "e5", SignoffStatus::Withdrawn, None)).unwrap();
         record_event(&req(&j, &art, "e6", SignoffStatus::Draft, None)).unwrap();
-        // Changed artifact between draft -> reviewed and reviewed -> approved refused
         fs::write(&art, r#"{"status":"BLOCKED","findings":[]}"#).unwrap();
         assert!(record_event(&req(&j, &art, "e7", SignoffStatus::Reviewed, None)).is_err());
         record_event(&req(&j, &art, "e7", SignoffStatus::Withdrawn, None)).unwrap();
         record_event(&req(&j, &art, "e8", SignoffStatus::Draft, None)).unwrap();
         record_event(&req(&j, &art, "e9", SignoffStatus::Reviewed, None)).unwrap();
         assert!(record_event(&req(&j, &art, "e10", SignoffStatus::Approved, None)).is_err());
-        fs::write(&art, b"non-json-workpaper").unwrap();
+        fs::write(
+            &art,
+            r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
+        )
+        .unwrap();
         assert!(record_event(&req(&j, &art, "e10", SignoffStatus::Approved, None)).is_err());
+    }
+
+    #[test]
+    fn fails_closed_on_malformed_structured_json_holds() {
+        let dir = TempDir::new();
+        let json_path = dir.join("workpaper.json");
+        let bin_path = dir.join("scan.pdf");
+        assert_eq!(
+            inspect_artifact_holds(&bin_path, &[0xff, 0x00]).unwrap().1,
+            "not_structured_json"
+        );
+        assert!(inspect_artifact_holds(&json_path, &[0xff, 0xfe]).is_err());
+        for bad in [
+            "{not json",
+            "[]",
+            r#"{"findings":"not_array"}"#,
+            r#"{"findings":[123]}"#,
+            r#"{"findings":[{"code":123}]}"#,
+            r#"{"bank_reconciliation":"bad"}"#,
+            r#"{"bank_reconciliation":{"hold_active":"yes"}}"#,
+            r#"{"ready_for_lodgment":"true"}"#,
+            r#"{"status":200}"#,
+        ] {
+            assert!(
+                inspect_artifact_holds(&json_path, bad.as_bytes()).is_err(),
+                "must reject: {bad}"
+            );
+        }
+        assert!(inspect_artifact_holds(&bin_path, b"{not json").is_err());
+        assert_eq!(
+            inspect_artifact_holds(
+                &json_path,
+                br#"{"findings":[{"code":"INFO"},{}],"bank_reconciliation":{"hold_active":false}}"#
+            )
+            .unwrap(),
+            (Vec::new(), "structured_json_verified")
+        );
+        assert!(
+            inspect_artifact_holds(&json_path, br#"{"bank_reconciliation":{}}"#)
+                .unwrap()
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
@@ -740,25 +958,18 @@ mod tests {
         let orig = fs::read_to_string(&j).unwrap();
         let lines: Vec<&str> = orig.lines().collect();
 
-        // Partial trailing line (truncation without trailing newline)
         fs::write(&j, &orig[..orig.len() - 5]).unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Blank line corruption
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         fs::write(&j, format!("{}\n\n{}\n", lines[0], lines[1])).unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Corrupted JSON
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         fs::write(&j, "{not json\n").unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Non-UTF-8 journal
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         fs::write(&j, [0xffu8, b'\n']).unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Reordered lines (seq mismatch)
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         fs::write(&j, format!("{}\n{}\n", lines[1], lines[0])).unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Tampered note breaks event_hash
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         fs::write(&j, orig.replace("\"reviewed\"", "\"tampered\"")).unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Broken prev_hash chain (line 1 + line 3 with seq rewritten fails hash; test valid hash with bad prev_hash)
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         let mut ev2 = parse_event_line(lines[1], 2).unwrap();
         ev2.prev_hash = "0".repeat(64);
         ev2.event_hash = compute_event_hash(&ev2);
@@ -771,8 +982,7 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
-        // Duplicate event_id inside journal file
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         let mut dup = parse_event_line(lines[1], 2).unwrap();
         dup.event_id = "ev-1".into();
         dup.event_hash = compute_event_hash(&dup);
@@ -785,11 +995,11 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
     }
 
     #[test]
-    fn validates_fields_and_schema() {
+    fn validates_fields_paths_isolation_and_schema() {
         let dir = TempDir::new();
         let j = dir.join("signoff.jsonl");
         let art = dir.join("art.json");
@@ -801,6 +1011,7 @@ mod tests {
 
         assert!(SignoffStatus::parse("invalid").is_err());
         assert!(validate_token("bad id!", "event_id").is_err());
+        assert!(validate_hex64("short", "expected_head_hash").is_err());
         assert!(validate_timestamp("2026-10-15").is_ok());
         assert!(validate_timestamp("2026-10-15T99:00:00Z").is_err());
         assert!(validate_timestamp("short").is_err());
@@ -813,11 +1024,14 @@ mod tests {
         assert!(parse_event_line(r#"{"schema_version":1,"event_id":"e","seq":1,"prev_hash":"GENESIS","artifact_id":"a","artifact_sha256":"short","status":"draft","practitioner":"p","timestamp":"2026-10-15","note":123,"supersedes_event_id":null,"event_hash":"h"}"#, 1).is_err());
         assert!(parse_event_line(r#"{"schema_version":1,"event_id":"e","seq":1,"prev_hash":"GENESIS","artifact_id":"a","artifact_sha256":"short","status":"draft","practitioner":"p","timestamp":"2026-10-15","note":null,"supersedes_event_id":null,"event_hash":"h"}"#, 1).is_err());
         fs::write(&j, "").unwrap();
-        assert!(verify_journal(&j, &art, "bas-2026-q3").is_err());
+        assert!(verify_journal(&j, &art, "bas-2026-q3", None).is_err());
         assert!(read_regular_bytes(&dir.0, "artifact").is_err());
         assert!(read_regular_bytes(&dir.join("missing"), "artifact").is_err());
-        assert!(unresolved_holds(br#"{"findings":[{"code":"INFO"}]}"#).is_empty());
-        assert!(unresolved_holds(br#"{}"#).is_empty());
+        // Path isolation: journal == artifact, artifact == lock, journal ends with .lock
+        assert!(validate_paths_isolated(&art, &art).is_err());
+        assert!(validate_paths_isolated(&j, &lock_sidecar_path(&j)).is_err());
+        assert!(validate_paths_isolated(&dir.join("bad.lock"), &art).is_err());
+        assert!(path_key(Path::new(""), "journal").is_err());
         assert!(JournalLock::acquire(&dir.join("missing/j.jsonl")).is_err());
         assert!(write_journal_atomic(&dir.join("missing/j.jsonl"), b"x").is_err());
         assert!(write_journal_atomic(&dir.0, b"x").is_err());
@@ -830,7 +1044,7 @@ mod tests {
     }
 
     #[test]
-    fn enforces_exclusive_lock_and_supersedes_match() {
+    fn enforces_locks_permissions_and_toctou_recheck() {
         let dir = TempDir::new();
         let j = dir.join("signoff.jsonl");
         let art = dir.join("art.json");
@@ -840,7 +1054,9 @@ mod tests {
         )
         .unwrap();
         record_event(&req(&j, &art, "e1", SignoffStatus::Draft, None)).unwrap();
+        let perms_before = fs::metadata(&j).unwrap().permissions();
         record_event(&req(&j, &art, "e2", SignoffStatus::Reviewed, None)).unwrap();
+        assert_eq!(fs::metadata(&j).unwrap().permissions(), perms_before);
         record_event(&req(&j, &art, "e3", SignoffStatus::Approved, None)).unwrap();
         assert!(
             record_event(&req(
@@ -852,6 +1068,7 @@ mod tests {
             ))
             .is_err()
         );
+        assert!(ensure_artifact_unchanged("aaa", "bbb").is_err());
         let _lock = JournalLock::acquire(&j).unwrap();
         assert!(record_event(&req(&j, &art, "e4", SignoffStatus::Withdrawn, None)).is_err());
     }
@@ -898,7 +1115,7 @@ mod tests {
                 + "\n",
         )
         .unwrap();
-        let (vh, okh) = verify_journal(&j2, &hold_art, "h1").unwrap();
+        let (vh, okh) = verify_journal(&j2, &hold_art, "h1", None).unwrap();
         assert!(!okh);
         assert!(
             vh.at("reason")

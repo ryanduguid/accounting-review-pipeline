@@ -4,6 +4,7 @@ usage: close-control signoff [-h] --action {record,verify} --journal JOURNAL
                              [--practitioner PRACTITIONER]
                              [--timestamp TIMESTAMP] [--event-id EVENT_ID]
                              [--note NOTE] [--supersedes EVENT_ID]
+                             [--expected-head-hash SHA256]
 
 options:
   -h, --help            show this help message and exit
@@ -27,3 +28,6 @@ options:
   --supersedes EVENT_ID
                         prior approved event_id being superseded (required for
                         --status superseded)
+  --expected-head-hash SHA256
+                        optional external trusted head_hash checkpoint to detect
+                        complete-event tail rollback during --action verify

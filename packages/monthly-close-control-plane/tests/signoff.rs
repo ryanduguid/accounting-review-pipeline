@@ -160,4 +160,25 @@ fn cli_signoff_blocks_hold_unreconciled_bank_and_invalid_action() {
         "bas-q3",
     ]);
     assert_eq!(bad_action.status.code(), Some(1), "{bad_action:?}");
+
+    // --expected-head-hash mismatch detects complete-event rollback
+    let rollback = run_cli(&[
+        "signoff",
+        "--action",
+        "verify",
+        "--journal",
+        j.to_str().unwrap(),
+        "--artifact",
+        art.to_str().unwrap(),
+        "--artifact-id",
+        "bas-q3",
+        "--expected-head-hash",
+        &"0".repeat(64),
+    ]);
+    assert_eq!(rollback.status.code(), Some(1), "{rollback:?}");
+    assert!(
+        String::from_utf8(rollback.stderr)
+            .unwrap()
+            .contains("expected-head-hash")
+    );
 }

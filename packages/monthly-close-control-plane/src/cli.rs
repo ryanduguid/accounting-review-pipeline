@@ -389,6 +389,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--event-id",
                 "--note",
                 "--supersedes",
+                "--expected-head-hash",
             ],
             &["--action", "--journal", "--artifact", "--artifact-id"],
         ),
@@ -1339,7 +1340,13 @@ fn run_signoff(args: &Arguments) -> Result<i32> {
             Ok(0)
         }
         "verify" => {
-            let (out, valid) = crate::signoff::verify_journal(&journal, &artifact, artifact_id)?;
+            let expected = args.optional_literal("--expected-head-hash")?;
+            let (out, valid) = crate::signoff::verify_journal(
+                &journal,
+                &artifact,
+                artifact_id,
+                expected.as_deref(),
+            )?;
             crate::outln!("{}", pyjson::pretty(&out));
             Ok(if valid { 0 } else { 2 })
         }
