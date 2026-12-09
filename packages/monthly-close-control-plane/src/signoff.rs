@@ -16,9 +16,10 @@
 //!   trusted checkpoint via `--expected-head-hash`.
 //! - Not a third-party WORM store or cryptographic notarisation against an
 //!   attacker with full local write access.
-//! - Persistence preserves existing file permissions; POSIX performs atomic rename
-//!   plus parent-directory `sync_all`, whereas Windows file replacement remains
-//!   subject to filesystem and sharing constraints.
+//! - Persistence creates sibling temp files with `0o600` mode on POSIX and
+//!   preserves existing file permissions across replacement; POSIX performs atomic
+//!   rename plus parent-directory `sync_all`, whereas Windows file creation uses
+//!   inherited directory ACLs and replacement is subject to filesystem sharing.
 //! - Cooperative exclusive locking protects concurrent `close-control signoff`
 //!   writers; external processes mutating the artifact outside this CLI remain
 //!   outside local-lock control (artifact SHA-256 is re-checked before commit).
@@ -220,6 +221,35 @@ fn path_key(path: &Path, label: &str) -> Result<(PathBuf, String)> {
     Ok((canon_parent, name))
 }
 
+fn same_file_identity(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!(
+            (fs::metadata(a), fs::metadata(b)),
+            (Ok(m1), Ok(m2)) if (m1.dev(), m1.ino()) == (m2.dev(), m2.ino())
+        )
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let file_id = |p: &Path| -> Option<(u32, u32, u32)> {
+            let f = File::open(p).ok()?;
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &raw mut info) };
+            (ok != 0).then_some((
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            ))
+        };
+        matches!((file_id(a), file_id(b)), (Some(x), Some(y)) if x == y)
+    }
+}
+
 fn validate_paths_isolated(journal: &Path, artifact: &Path) -> Result<()> {
     if journal
         .extension()
@@ -234,7 +264,12 @@ fn validate_paths_isolated(journal: &Path, artifact: &Path) -> Result<()> {
     let j_key = path_key(journal, "signoff journal")?;
     let l_key = path_key(&lock, "signoff journal lock file")?;
     let a_key = path_key(artifact, "workpaper artifact")?;
-    if j_key == a_key || l_key == a_key {
+    if j_key == a_key
+        || l_key == a_key
+        || same_file_identity(journal, artifact)
+        || same_file_identity(&lock, artifact)
+        || same_file_identity(journal, &lock)
+    {
         return Err("signoff journal, lock sidecar and artifact paths must be distinct".into());
     }
     Ok(())
@@ -482,7 +517,7 @@ fn is_structured_json_artifact(path: &Path, bytes: &[u8]) -> bool {
 }
 
 fn collect_finding_holds(doc: &Json, holds: &mut BTreeSet<String>) -> Result<()> {
-    let Some(val) = doc.get("findings").filter(|v| !matches!(v, Json::Null)) else {
+    let Some(val) = doc.get("findings") else {
         return Ok(());
     };
     let findings = val
@@ -492,7 +527,7 @@ fn collect_finding_holds(doc: &Json, holds: &mut BTreeSet<String>) -> Result<()>
         if f.as_object().is_none() {
             return Err("artifact 'findings' entries must be JSON objects".into());
         }
-        if let Some(code_val) = f.get("code").filter(|v| !matches!(v, Json::Null)) {
+        if let Some(code_val) = f.get("code") {
             let code = code_val
                 .as_pystr()
                 .and_then(pyjson::PyStr::to_utf8)
@@ -518,14 +553,11 @@ fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'s
     }
     let mut holds = BTreeSet::new();
     collect_finding_holds(&doc, &mut holds)?;
-    if let Some(bank) = doc
-        .get("bank_reconciliation")
-        .filter(|v| !matches!(v, Json::Null))
-    {
+    if let Some(bank) = doc.get("bank_reconciliation") {
         if bank.as_object().is_none() {
             return Err("artifact field 'bank_reconciliation' must be a JSON object".into());
         }
-        if let Some(ha) = bank.get("hold_active").filter(|v| !matches!(v, Json::Null)) {
+        if let Some(ha) = bank.get("hold_active") {
             let active = ha
                 .as_bool()
                 .ok_or("artifact field 'bank_reconciliation.hold_active' must be a boolean")?;
@@ -534,10 +566,7 @@ fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'s
             }
         }
     }
-    if let Some(rfl) = doc
-        .get("ready_for_lodgment")
-        .filter(|v| !matches!(v, Json::Null))
-    {
+    if let Some(rfl) = doc.get("ready_for_lodgment") {
         let ready = rfl
             .as_bool()
             .ok_or("artifact field 'ready_for_lodgment' must be a boolean")?;
@@ -545,7 +574,7 @@ fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'s
             holds.insert("NOT_READY_FOR_LODGMENT".to_owned());
         }
     }
-    if let Some(st) = doc.get("status").filter(|v| !matches!(v, Json::Null)) {
+    if let Some(st) = doc.get("status") {
         let status = st
             .as_pystr()
             .and_then(pyjson::PyStr::to_utf8)
@@ -579,11 +608,14 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(io_err)?;
     let suffix: String = rand_bytes.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = parent.join(format!("{file_name}.tmp.{suffix}"));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(io_err)?;
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.mode(0o600);
+    }
+    let mut file = open_opts.open(&tmp).map_err(io_err)?;
     let mut guard = TempFileGuard(Some(tmp.clone()));
     if let Some(perms) = existing_perms {
         fs::set_permissions(&tmp, perms).map_err(io_err)?;
@@ -663,6 +695,10 @@ fn check_approval_holds(req: &RecordRequest<'_>, artifact_bytes: &[u8]) -> Resul
 }
 
 pub fn record_event(req: &RecordRequest<'_>) -> Result<Json> {
+    record_event_with_hook(req, || {})
+}
+
+fn record_event_with_hook(req: &RecordRequest<'_>, before_recheck: impl FnOnce()) -> Result<Json> {
     let note = validate_record_request(req)?;
     let _lock = JournalLock::acquire(req.journal)?;
     let artifact_bytes = read_regular_bytes(req.artifact, "workpaper artifact")?;
@@ -681,6 +717,7 @@ pub fn record_event(req: &RecordRequest<'_>) -> Result<Json> {
         &artifact_sha256,
         req.supersedes_event_id,
     )?;
+    before_recheck();
     let recheck = read_regular_bytes(req.artifact, "workpaper artifact")?;
     ensure_artifact_unchanged(&artifact_sha256, &crate::sha256(&recheck))?;
     let prev_hash = loaded
@@ -917,12 +954,18 @@ mod tests {
             "{not json",
             "[]",
             r#"{"findings":"not_array"}"#,
+            r#"{"findings":null}"#,
             r#"{"findings":[123]}"#,
             r#"{"findings":[{"code":123}]}"#,
+            r#"{"findings":[{"code":null}]}"#,
             r#"{"bank_reconciliation":"bad"}"#,
+            r#"{"bank_reconciliation":null}"#,
             r#"{"bank_reconciliation":{"hold_active":"yes"}}"#,
+            r#"{"bank_reconciliation":{"hold_active":null}}"#,
             r#"{"ready_for_lodgment":"true"}"#,
+            r#"{"ready_for_lodgment":null}"#,
             r#"{"status":200}"#,
+            r#"{"status":null}"#,
         ] {
             assert!(
                 inspect_artifact_holds(&json_path, bad.as_bytes()).is_err(),
@@ -1031,6 +1074,9 @@ mod tests {
         assert!(validate_paths_isolated(&art, &art).is_err());
         assert!(validate_paths_isolated(&j, &lock_sidecar_path(&j)).is_err());
         assert!(validate_paths_isolated(&dir.join("bad.lock"), &art).is_err());
+        let alias = dir.join("art-hardlink.jsonl");
+        fs::hard_link(&art, &alias).unwrap();
+        assert!(validate_paths_isolated(&alias, &art).is_err());
         assert!(path_key(Path::new(""), "journal").is_err());
         assert!(JournalLock::acquire(&dir.join("missing/j.jsonl")).is_err());
         assert!(write_journal_atomic(&dir.join("missing/j.jsonl"), b"x").is_err());
@@ -1048,15 +1094,33 @@ mod tests {
         let dir = TempDir::new();
         let j = dir.join("signoff.jsonl");
         let art = dir.join("art.json");
-        fs::write(
-            &art,
-            r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
-        )
-        .unwrap();
+        let ok_json = r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#;
+        fs::write(&art, ok_json).unwrap();
         record_event(&req(&j, &art, "e1", SignoffStatus::Draft, None)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&j).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            fs::set_permissions(&j, fs::Permissions::from_mode(0o640)).unwrap();
+        }
         let perms_before = fs::metadata(&j).unwrap().permissions();
         record_event(&req(&j, &art, "e2", SignoffStatus::Reviewed, None)).unwrap();
         assert_eq!(fs::metadata(&j).unwrap().permissions(), perms_before);
+        let journal_before = fs::read_to_string(&j).unwrap();
+        let toctou =
+            record_event_with_hook(&req(&j, &art, "e3", SignoffStatus::Approved, None), || {
+                fs::write(
+                    &art,
+                    r#"{"status":"PASS","ready_for_lodgment":true,"findings":[],"mut":1}"#,
+                )
+                .unwrap();
+            });
+        assert!(toctou.is_err());
+        assert_eq!(fs::read_to_string(&j).unwrap(), journal_before);
+        fs::write(&art, ok_json).unwrap();
         record_event(&req(&j, &art, "e3", SignoffStatus::Approved, None)).unwrap();
         assert!(
             record_event(&req(
@@ -1068,7 +1132,6 @@ mod tests {
             ))
             .is_err()
         );
-        assert!(ensure_artifact_unchanged("aaa", "bbb").is_err());
         let _lock = JournalLock::acquire(&j).unwrap();
         assert!(record_event(&req(&j, &art, "e4", SignoffStatus::Withdrawn, None)).is_err());
     }

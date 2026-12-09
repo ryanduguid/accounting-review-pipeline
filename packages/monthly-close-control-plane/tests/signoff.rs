@@ -160,9 +160,78 @@ fn cli_signoff_blocks_hold_unreconciled_bank_and_invalid_action() {
         "bas-q3",
     ]);
     assert_eq!(bad_action.status.code(), Some(1), "{bad_action:?}");
+}
 
-    // --expected-head-hash mismatch detects complete-event rollback
-    let rollback = run_cli(&[
+#[test]
+fn cli_signoff_rejects_expected_head_hash_on_record() {
+    let dir = TempDir::new();
+    let j = dir.0.join("signoff.jsonl");
+    let art = dir.0.join("bas.json");
+    fs::write(
+        &art,
+        r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
+    )
+    .unwrap();
+    let bad_rec = run_cli(&[
+        "signoff",
+        "--action",
+        "record",
+        "--journal",
+        j.to_str().unwrap(),
+        "--artifact",
+        art.to_str().unwrap(),
+        "--artifact-id",
+        "bas-q3",
+        "--status",
+        "draft",
+        "--practitioner",
+        "prac_01",
+        "--timestamp",
+        "2026-10-15T10:00:00Z",
+        "--event-id",
+        "ev-bad",
+        "--expected-head-hash",
+        &"0".repeat(64),
+    ]);
+    assert_eq!(bad_rec.status.code(), Some(1), "{bad_rec:?}");
+    assert!(
+        String::from_utf8(bad_rec.stderr)
+            .unwrap()
+            .contains("--expected-head-hash is only supported with --action verify")
+    );
+}
+
+#[test]
+fn cli_signoff_detects_real_complete_event_tail_rollback() {
+    let dir = TempDir::new();
+    let j = dir.0.join("signoff.jsonl");
+    let art = dir.0.join("bas.json");
+    fs::write(
+        &art,
+        r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
+    )
+    .unwrap();
+
+    for (ev, st) in [("e1", "draft"), ("e2", "reviewed"), ("e3", "approved")] {
+        assert_eq!(record_cli(&j, &art, ev, st).status.code(), Some(0));
+    }
+    let withdrawn = record_cli(&j, &art, "e4", "withdrawn");
+    assert_eq!(withdrawn.status.code(), Some(0), "{withdrawn:?}");
+    let out_str = String::from_utf8(withdrawn.stdout).unwrap();
+    let saved_head = out_str
+        .lines()
+        .find(|l| l.contains("\"head_hash\""))
+        .unwrap()
+        .split('"')
+        .nth(3)
+        .unwrap();
+
+    // Truncate the last complete line ('withdrawn') to simulate tail rollback resurrecting 'approved'
+    let full = fs::read_to_string(&j).unwrap();
+    let rolled_back: String = full.lines().take(3).collect::<Vec<_>>().join("\n") + "\n";
+    fs::write(&j, rolled_back).unwrap();
+
+    let res = run_cli(&[
         "signoff",
         "--action",
         "verify",
@@ -173,11 +242,11 @@ fn cli_signoff_blocks_hold_unreconciled_bank_and_invalid_action() {
         "--artifact-id",
         "bas-q3",
         "--expected-head-hash",
-        &"0".repeat(64),
+        saved_head,
     ]);
-    assert_eq!(rollback.status.code(), Some(1), "{rollback:?}");
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
     assert!(
-        String::from_utf8(rollback.stderr)
+        String::from_utf8(res.stderr)
             .unwrap()
             .contains("expected-head-hash")
     );

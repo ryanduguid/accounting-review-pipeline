@@ -1322,6 +1322,9 @@ fn run_signoff(args: &Arguments) -> Result<i32> {
     let artifact_id = args.raw("--artifact-id");
     match action {
         "record" => {
+            if args.optional_literal("--expected-head-hash")?.is_some() {
+                return Err("--expected-head-hash is only supported with --action verify".into());
+            }
             let status = crate::signoff::SignoffStatus::parse(args.raw("--status"))?;
             let note = args.optional_literal("--note")?;
             let supersedes = args.optional_literal("--supersedes")?;
