@@ -1650,10 +1650,15 @@ mod tests {
             }
             assert!(check_no_symlink_ancestors(&sym_dir).is_err());
             assert!(
-                check_no_symlink_ancestors_with(&sym_dir.join("bundle.json"), |p| p == sym_dir)
-                    .is_ok()
+                check_no_symlink_ancestors_with(&sym_dir.join("bundle.json"), |p| p == sym_dir
+                    || is_macos_system_symlink(p))
+                .is_ok()
             );
-            assert!(check_no_symlink_ancestors_with(&sym_dir, |p| p == sym_dir).is_err());
+            assert!(
+                check_no_symlink_ancestors_with(&sym_dir, |p| p == sym_dir
+                    || is_macos_system_symlink(p))
+                .is_err()
+            );
         }
     }
 
