@@ -46,6 +46,7 @@ pub mod pyjson;
 pub mod pypath;
 pub mod pytext;
 pub mod queries;
+pub mod query_digest;
 pub mod queue;
 pub mod reconciliation;
 pub mod reconciliation_report;

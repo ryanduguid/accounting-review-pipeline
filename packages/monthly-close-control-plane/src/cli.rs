@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 31] = [
+const COMMANDS: [&str; 32] = [
     "review",
     "workbench",
     "view",
@@ -52,6 +52,7 @@ const COMMANDS: [&str; 31] = [
     "inter-entity-tieout",
     "signoff",
     "entity-register",
+    "query-digest",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -100,6 +101,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "inter-entity-tieout" => saved!("inter-entity-tieout"),
         "signoff" => saved!("signoff"),
         "entity-register" => saved!("entity-register"),
+        "query-digest" => saved!("query-digest"),
         _ => saved!("root"),
     }
 }
@@ -396,6 +398,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             &["--action", "--journal", "--artifact", "--artifact-id"],
         ),
         "entity-register" => (&["--input", "--out-json", "--out-md"], &["--input"]),
+        "query-digest" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         _ => return None,
     })
 }
@@ -652,7 +655,8 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
             "--result",
         ]
         .contains(&flag)
-            || command == "queue" && flag == "--pack-dir"
+            || (command == "queue" && flag == "--pack-dir")
+            || (command == "query-digest" && flag == "--input")
         {
             result.0.entry(flag.into()).or_default().push(value);
         } else {
@@ -1372,6 +1376,15 @@ fn run_entity_register(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&output.json))
 }
 
+fn run_query_digest(args: &Arguments) -> Result<i32> {
+    let inputs = args.paths("--input");
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let output = crate::query_digest::run_files(&inputs, out_json.as_deref(), out_md.as_deref())?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1406,6 +1419,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "entity-register" {
         return run_with_result(command, || run_entity_register(args));
+    }
+    if command == "query-digest" {
+        return run_with_result(command, || run_query_digest(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());

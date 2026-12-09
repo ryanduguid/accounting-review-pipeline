@@ -1,0 +1,15 @@
+usage: close-control query-digest [-h] --input INPUT [--out-json PATH]
+                                  [--out-md PATH]
+
+Aggregate open monthly-close review queries and exceptions across one or more
+workpaper JSONs or a structured query-bundle JSON into a draft-only,
+entity-grouped practitioner query pack, running fail-closed defence-in-depth
+TFN/PII screening (not an unconditional proof of zero PII in caller-supplied
+text) and emitting JSON and Australian-English Markdown outputs.
+
+options:
+  -h, --help         show this help message and exit
+  --input INPUT      workpaper or query-bundle JSON input path (repeat to
+                     aggregate multiple files)
+  --out-json PATH    optional path to write the draft JSON query digest
+  --out-md PATH      optional path to write the draft Markdown client-query pack
