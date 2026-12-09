@@ -581,7 +581,7 @@ fn unknown_review_arguments_preserve_sources_and_existing_output() {
         assert_eq!(
             stderr,
             format!(
-                "usage: close-control [-h]\n                     {{review,workbench,view,queue,reconcile,drivers,compare,classify,schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff}} ...\nclose-control: error: unrecognized arguments: {diagnostic}\n"
+                "usage: close-control [-h]\n                     {{review,workbench,view,queue,reconcile,drivers,compare,classify,schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,payment-check}} ...\nclose-control: error: unrecognized arguments: {diagnostic}\n"
             )
         );
         assert_eq!(snapshot(&inputs.0), before, "{diagnostic}");

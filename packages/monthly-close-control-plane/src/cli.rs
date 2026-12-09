@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 30] = [
+const COMMANDS: [&str; 31] = [
     "review",
     "workbench",
     "view",
@@ -51,6 +51,7 @@ const COMMANDS: [&str; 30] = [
     "clearing-tieout",
     "inter-entity-tieout",
     "signoff",
+    "payment-check",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -98,6 +99,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "clearing-tieout" => saved!("clearing-tieout"),
         "inter-entity-tieout" => saved!("inter-entity-tieout"),
         "signoff" => saved!("signoff"),
+        "payment-check" => saved!("payment-check"),
         _ => saved!("root"),
     }
 }
@@ -392,6 +394,16 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--expected-head-hash",
             ],
             &["--action", "--journal", "--artifact", "--artifact-id"],
+        ),
+        "payment-check" => (
+            &[
+                "--aba",
+                "--baseline",
+                "--callbacks",
+                "--out-json",
+                "--out-md",
+            ],
+            &["--aba", "--baseline"],
         ),
         _ => return None,
     })
@@ -1357,6 +1369,21 @@ fn run_signoff(args: &Arguments) -> Result<i32> {
     }
 }
 
+fn run_payment_check(args: &Arguments) -> Result<i32> {
+    let callbacks = args.optional_path("--callbacks");
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let output = crate::payment_check::run_file(
+        &args.path("--aba"),
+        &args.path("--baseline"),
+        callbacks.as_deref(),
+        out_json.as_deref(),
+        out_md.as_deref(),
+    )?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1388,6 +1415,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "signoff" {
         return run_with_result(command, || run_signoff(args));
+    }
+    if command == "payment-check" {
+        return run_with_result(command, || run_payment_check(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());

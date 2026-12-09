@@ -34,6 +34,7 @@ pub mod loader;
 pub mod mcp;
 pub mod models;
 pub mod overdue;
+pub mod payment_check;
 pub mod payroll;
 pub mod prepayments;
 pub mod prepost;
