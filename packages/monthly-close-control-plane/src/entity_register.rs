@@ -5,9 +5,10 @@
 //! Deterministic client-group entity-register reconciliation across two or more
 //! source exports (practice management, ledger and corporate registers).
 //! Validates ATO modulus-89 ABN and ASIC modulus-10 ACN check digits, blocks
-//! uncorroborated 9-digit TFN patterns in ACN fields, runs fail-closed
-//! defence-in-depth TFN/PII screening across all string values and never echoes
-//! raw PII or invalid identifiers.
+//! uncorroborated 9-digit TFN patterns in ACN fields and uses sanitised
+//! diagnostics, redacted invalid identifiers and fail-closed defence-in-depth
+//! TFN/PII screening (not an unconditional proof of zero PII in
+//! caller-supplied coded tokens).
 
 use crate::{
     Result, audit_log,

@@ -56,7 +56,8 @@ positional arguments:
     clearing-tieout     reconcile Australian clearing accounts in integer cents
     inter-entity-tieout reconcile two-entity reciprocal loans with Div 7A screening
     signoff             record or verify a human practitioner sign-off journal
-    entity-register     reconcile client-group entity registers without TFNs/PII
+    entity-register     reconcile client-group entity registers with
+                        fail-closed defence-in-depth TFN/PII screening
 
 options:
   -h, --help            show this help message and exit

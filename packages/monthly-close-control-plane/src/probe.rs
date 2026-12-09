@@ -285,7 +285,8 @@ const DEMO_COMMAND: &str = concat!(
     "    clearing-tieout     reconcile Australian clearing accounts in integer cents\n",
     "    inter-entity-tieout reconcile two-entity reciprocal loans with Div 7A screening\n",
     "    signoff             record or verify a human practitioner sign-off journal\n",
-    "    entity-register     reconcile client-group entity registers without TFNs/PII\n",
+    "    entity-register     reconcile client-group entity registers with\n",
+    "                        fail-closed defence-in-depth TFN/PII screening\n",
 );
 /// The root help line for `schedule` once it took the `prepayments` kind, and
 /// the line the frozen baseline printed.
