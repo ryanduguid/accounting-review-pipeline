@@ -1899,21 +1899,19 @@ mod tests {
             (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"trust","group_id":"Alice@secret.test","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "Alice@secret.test".to_string()),
             (r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"trust","group_id":"bad value","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#.to_string(), "bad value".to_string()),
         ];
-        for (case, secret) in &bad_cases {
-            let err = run_from_str(case).unwrap_err();
-            assert!(
-                !err.contains(secret.as_str()),
-                "leaked '{secret}' in '{err}'"
-            );
-        }
+        let pairs: Vec<(&str, &str)> = bad_cases
+            .iter()
+            .map(|(case, needle)| (case.as_str(), needle.as_str()))
+            .collect();
+        assert_rejected_no_echo(&pairs);
     }
 
     fn assert_rejected_no_echo(cases: &[(&str, &str)]) {
-        for (i, (case, forbidden)) in cases.iter().enumerate() {
+        for (i, (case, needle)) in cases.iter().enumerate() {
             let err = run_from_str(case).unwrap_err();
             assert!(
-                forbidden.is_empty() || !err.contains(forbidden),
-                "case {i} leaked '{forbidden}' in '{err}'"
+                needle.is_empty() || !err.contains(needle),
+                "case {i} echoed rejected token in '{err}'"
             );
         }
     }
