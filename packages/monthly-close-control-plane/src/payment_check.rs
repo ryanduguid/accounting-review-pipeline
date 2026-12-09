@@ -31,8 +31,8 @@ pub const CODE_CALLBACK_VERIFIED: &str = "CALLBACK_VERIFIED";
 pub const CODE_SUPPLIER_IDENTITY_MISMATCH: &str = "SUPPLIER_IDENTITY_MISMATCH";
 pub const CODE_DUPLICATE_PAYMENT: &str = "DUPLICATE_PAYMENT";
 pub const CODE_DUPLICATE_SUPPLIER_AMOUNT: &str = "DUPLICATE_SUPPLIER_AMOUNT";
-pub const REVIEW_NOTICE: &str = "This payment check is a review aid only. It never auto-releases, approves or posts payments. Offline JSON callback files record structured practitioner attestation only (not cryptographic authentication); CALLBACK_VERIFIED exits 2 (REVIEW, never 0 PASS) and requires independent practitioner review, sign-off and bank-portal authorisation before any payment release.";
-pub const CALLBACK_ATTESTATION_NOTICE: &str = "Offline JSON callback files record structured practitioner attestation only (not cryptographic authentication); CALLBACK_VERIFIED exits 2 (REVIEW, never 0 PASS) and requires practitioner review and sign-off before any payment release.";
+pub const REVIEW_NOTICE: &str = "This payment check is a review aid only. It never auto-releases, approves or posts payments. Offline JSON callback files record structured practitioner attestation only (not cryptographic authentication, and callback_id uniqueness is file-local rather than cross-run replay protection); CALLBACK_VERIFIED exits 2 (REVIEW, never 0 PASS) and requires independent practitioner review, sign-off and bank-portal authorisation before any payment release.";
+pub const CALLBACK_ATTESTATION_NOTICE: &str = "Offline JSON callback files record structured practitioner attestation only (not cryptographic authentication); callback_id uniqueness is file-local (not cross-run replay protection); CALLBACK_VERIFIED exits 2 (REVIEW, never 0 PASS) and requires independent practitioner verification, sign-off and bank-portal authorisation before payment release.";
 pub const MUTABLE_TITLE_WARNING: &str = "ABA account_title is mutable and not proof of supplier identity; verify against the underlying supplier invoice before payment release unless an independent baseline supplier reference matched.";
 pub const DIGEST_SCOPE_NOTICE: &str = "SHA-256 hashes prove evidence integrity only, not payment authorisation or bank-account ownership; never auto-release or auto-post payments.";
 
@@ -300,9 +300,9 @@ fn has_alnum_boundary(text: &str, start: usize, end: usize) -> bool {
     prev_ok && next_ok
 }
 
-fn replace_ascii_ci(text: &str, needle: &str, boundary_only: bool) -> String {
+fn replace_ascii_ci(text: &str, needle: &str) -> String {
     let lower_needle = needle.to_ascii_lowercase();
-    if lower_needle.is_empty() || text.len() < lower_needle.len() {
+    if lower_needle.is_empty() || !lower_needle.is_ascii() || text.len() < lower_needle.len() {
         return text.to_string();
     }
     let lower_text = text.to_ascii_lowercase();
@@ -310,19 +310,9 @@ fn replace_ascii_ci(text: &str, needle: &str, boundary_only: bool) -> String {
     let mut cursor = 0usize;
     while let Some(rel) = lower_text[cursor..].find(&lower_needle) {
         let start = cursor + rel;
-        let end = start + lower_needle.len();
-        if text.is_char_boundary(start)
-            && text.is_char_boundary(end)
-            && (!boundary_only || has_alnum_boundary(text, start, end))
-        {
-            out.push_str(&text[cursor..start]);
-            out.push_str("***");
-            cursor = end;
-        } else {
-            let step = lower_text[start..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&text[cursor..start + step]);
-            cursor = start + step;
-        }
+        out.push_str(&text[cursor..start]);
+        out.push_str("***");
+        cursor = start + lower_needle.len();
     }
     out.push_str(&text[cursor..]);
     out
@@ -331,7 +321,7 @@ fn replace_ascii_ci(text: &str, needle: &str, boundary_only: bool) -> String {
 fn scrub_text(raw: &str, secrets: &[String]) -> String {
     let mut cleaned = raw.to_string();
     for secret in secrets {
-        cleaned = replace_ascii_ci(&cleaned, secret, secret.len() <= 4);
+        cleaned = replace_ascii_ci(&cleaned, secret);
     }
     redact::credentials(&cleaned)
 }
@@ -750,12 +740,18 @@ fn parse_baseline(raw: &str) -> Result<BTreeMap<String, BaselineEntry>> {
         .and_then(Json::as_array)
         .ok_or("baseline JSON missing 'suppliers' array")?;
     let mut map = BTreeMap::new();
+    let mut seen_refs = BTreeSet::new();
     for (idx, entry) in suppliers.iter().enumerate() {
         if entry.as_object().is_none() {
             return Err(format!("baseline supplier {idx} must be a JSON object"));
         }
         let key = resolve_baseline_key(entry, idx)?;
         let item = resolve_baseline_entry(entry, idx)?;
+        if let Some(sref) = &item.supplier_ref
+            && !seen_refs.insert(sref.clone())
+        {
+            return Err(format!("baseline repeats supplier_ref at index {idx}"));
+        }
         if map.insert(key, item).is_some() {
             return Err(format!("baseline repeats payee_key at index {idx}"));
         }
@@ -763,12 +759,12 @@ fn parse_baseline(raw: &str) -> Result<BTreeMap<String, BaselineEntry>> {
     Ok(map)
 }
 
-fn validate_practitioner(raw: &str) -> bool {
+fn is_safe_token(raw: &str) -> bool {
     !raw.is_empty()
-        && raw.len() <= 64
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && raw.len() <= 128
+        && raw.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'/' | b'-')
+        })
 }
 
 fn parse_two_digits(s: &str) -> Option<u32> {
@@ -851,6 +847,11 @@ fn parse_callback_item(
     }
     let callback_id = opt_nonempty_str(item, "callback_id", &label)?
         .ok_or_else(|| format!("{label} missing 'callback_id'"))?;
+    if !is_safe_token(&callback_id) {
+        return Err(format!(
+            "{label}: invalid 'callback_id' token (expected 1..=128 ASCII [A-Za-z0-9._:@/-])"
+        ));
+    }
     if !seen_ids.insert(callback_id.to_ascii_lowercase()) {
         return Err(format!("duplicate callback_id at confirmation {idx}"));
     }
@@ -867,7 +868,12 @@ fn parse_callback_item(
     let (_, timestamp_utc_secs) = parse_iso8601_utc(&ts_raw, "timestamp", &label)?;
     let (exp_date, expires_at_utc_secs) = parse_iso8601_utc(&exp_raw, "expires_at", &label)?;
     let practitioner = str_or_empty(item, "practitioner", &label)?;
-    let metadata_valid = validate_practitioner(&practitioner);
+    if !practitioner.is_empty() && !is_safe_token(&practitioner) {
+        return Err(format!(
+            "{label}: invalid 'practitioner' token (expected 1..=128 ASCII [A-Za-z0-9._:@/-])"
+        ));
+    }
+    let metadata_valid = !practitioner.is_empty();
     Ok(CallbackEntry {
         callback_id,
         payee_key: normalise_payee_key(&payee_raw),
@@ -904,24 +910,23 @@ fn parse_callbacks(raw: &str) -> Result<Vec<CallbackEntry>> {
 fn classify_callback(
     cb: &CallbackEntry,
     detail: &AbaDetail,
-    aba_sha256: &str,
-    baseline_sha256: &str,
-    batch_date_ord: i32,
+    ctx: &EvalCtx<'_>,
 ) -> std::result::Result<(), (&'static str, u8)> {
-    if cb.revoked {
-        Err(("revoked", 6))
-    } else if !cb.metadata_valid {
+    if !cb.metadata_valid {
         Err(("invalid_metadata", 1))
     } else if cb.destination_tuple_sha256 != detail.destination_tuple_sha256 {
         Err(("hash_mismatch", 2))
-    } else if cb.batch_sha256 != aba_sha256 {
+    } else if cb.batch_sha256 != ctx.aba_sha256 {
         Err(("stale_batch_hash", 3))
-    } else if cb.baseline_sha256 != baseline_sha256 {
+    } else if cb.baseline_sha256 != ctx.baseline_sha256 {
         Err(("stale_baseline_hash", 4))
-    } else if cb.expires_at_date_ord < batch_date_ord
+    } else if cb.expires_at_date_ord < ctx.batch_date_ord
         || cb.timestamp_utc_secs > cb.expires_at_utc_secs
+        || ctx.as_of_utc_secs > cb.expires_at_utc_secs
     {
-        Err(("expired_callback", 5))
+        Err(("expired_callback", 6))
+    } else if cb.timestamp_utc_secs > ctx.as_of_utc_secs {
+        Err(("future_callback", 5))
     } else {
         Ok(())
     }
@@ -931,25 +936,49 @@ fn match_callback<'a>(
     detail: &AbaDetail,
     ctx: &EvalCtx<'a>,
 ) -> (&'static str, Option<&'a CallbackEntry>) {
-    let mut best: Option<(&'static str, u8)> = None;
-    for cb in ctx
+    let related: Vec<&CallbackEntry> = ctx
         .callbacks
         .iter()
+        .filter(|c| {
+            c.payee_key == detail.payee_key
+                || c.destination_tuple_sha256 == detail.destination_tuple_sha256
+        })
+        .collect();
+    if related.iter().any(|c| c.revoked) {
+        return ("revoked", None);
+    }
+    let same_tuple = related
+        .iter()
+        .filter(|c| c.destination_tuple_sha256 == detail.destination_tuple_sha256)
+        .count();
+    if same_tuple > 1 {
+        return ("conflicting_callbacks", None);
+    }
+    let mut best: Option<(&'static str, u8)> = None;
+    let mut verified: Option<&CallbackEntry> = None;
+    for cb in related
+        .iter()
+        .copied()
         .filter(|c| c.payee_key == detail.payee_key)
     {
-        match classify_callback(
-            cb,
-            detail,
-            ctx.aba_sha256,
-            ctx.baseline_sha256,
-            ctx.batch_date_ord,
-        ) {
-            Ok(()) => return ("verified", Some(cb)),
+        match classify_callback(cb, detail, ctx) {
+            Ok(()) => verified = Some(cb),
             Err((label, rank)) if best.is_none_or(|(_, r)| rank > r) => {
                 best = Some((label, rank));
             }
             Err(_) => {}
         }
+    }
+    if let Some(cb) = verified {
+        if related
+            .iter()
+            .filter(|c| c.payee_key == detail.payee_key)
+            .count()
+            > 1
+        {
+            return ("conflicting_callbacks", None);
+        }
+        return ("verified", Some(cb));
     }
     (best.map_or("none", |(label, _)| label), None)
 }
@@ -976,22 +1005,18 @@ enum IdentityCheck {
 }
 
 fn check_baseline_identity(entry: &BaselineEntry, lodgement_ref: &str) -> IdentityCheck {
-    if entry.supplier_ref.is_none() && entry.expected_lodgement_prefix.is_none() {
-        return IdentityCheck::MutableTitleOnly;
-    }
     let norm = normalise_lodgement_ref(lodgement_ref);
-    let ref_ok = entry
-        .supplier_ref
-        .as_deref()
-        .is_none_or(|r| lodgement_matches_ref(&norm, r));
     let prefix_ok = entry
         .expected_lodgement_prefix
         .as_deref()
         .is_none_or(|p| norm.starts_with(p));
-    if ref_ok && prefix_ok {
-        IdentityCheck::IndependentRefVerified
-    } else {
-        IdentityCheck::IdentityMismatch
+    if !prefix_ok {
+        return IdentityCheck::IdentityMismatch;
+    }
+    match entry.supplier_ref.as_deref() {
+        Some(sref) if lodgement_matches_ref(&norm, sref) => IdentityCheck::IndependentRefVerified,
+        Some(_) => IdentityCheck::IdentityMismatch,
+        None => IdentityCheck::MutableTitleOnly,
     }
 }
 
@@ -1001,6 +1026,7 @@ struct EvalCtx<'a> {
     aba_sha256: &'a str,
     baseline_sha256: &'a str,
     batch_date_ord: i32,
+    as_of_utc_secs: i64,
     secrets: &'a [String],
 }
 
@@ -1301,15 +1327,42 @@ fn record_to_json(ev: &RecordEvaluation, secrets: &[String]) -> Json {
     obj
 }
 
+fn attach_callback_finding_fields(obj: &mut Json, ev: &RecordEvaluation) {
+    if ev.baseline_status == "supplier_identity_mismatch" {
+        obj.set("subcode", Json::str(CODE_SUPPLIER_IDENTITY_MISMATCH));
+    }
+    if let Some(id) = &ev.callback_id {
+        obj.set("callback_id", Json::str(id));
+    }
+    if let Some(p) = &ev.practitioner {
+        obj.set("practitioner", Json::str(p));
+    }
+    if let Some(ts) = &ev.timestamp {
+        obj.set("timestamp", Json::str(ts));
+    }
+    if let Some(exp) = &ev.expires_at {
+        obj.set("expires_at", Json::str(exp));
+    }
+    if ev.gate_status == GateStatus::CallbackVerified {
+        obj.set("attestation_notice", Json::str(CALLBACK_ATTESTATION_NOTICE));
+    }
+}
+
 fn push_gate_finding(ev: &RecordEvaluation, secrets: &[String], out: &mut Vec<Json>) {
-    if ev.gate_status == GateStatus::VerifiedBaseline {
+    if ev.gate_status == GateStatus::VerifiedBaseline && ev.identity_warning.is_none() {
         return;
     }
     let d = &ev.detail;
-    let (code, severity) = if ev.gate_status == GateStatus::HoldBankDetailChange {
-        (CODE_HOLD_BANK_DETAIL_CHANGE, "HOLD")
-    } else {
-        (CODE_CALLBACK_VERIFIED, "REVIEW")
+    let (code, severity, reason) = match ev.gate_status {
+        GateStatus::HoldBankDetailChange => {
+            (CODE_HOLD_BANK_DETAIL_CHANGE, "HOLD", ev.reason.as_str())
+        }
+        GateStatus::CallbackVerified => (CODE_CALLBACK_VERIFIED, "REVIEW", ev.reason.as_str()),
+        GateStatus::VerifiedBaseline => (
+            "MUTABLE_ACCOUNT_TITLE_WARNING",
+            "REVIEW",
+            MUTABLE_TITLE_WARNING,
+        ),
     };
     let mut obj = Json::object([
         ("code", Json::str(code)),
@@ -1330,26 +1383,9 @@ fn push_gate_finding(ev: &RecordEvaluation, secrets: &[String], out: &mut Vec<Js
         ("baseline_status", Json::str(ev.baseline_status)),
         ("identity_status", Json::str(ev.identity_status)),
         ("callback_status", Json::str(ev.callback_status)),
-        ("reason", Json::str(&ev.reason)),
+        ("reason", Json::str(reason)),
     ]);
-    if ev.baseline_status == "supplier_identity_mismatch" {
-        obj.set("subcode", Json::str(CODE_SUPPLIER_IDENTITY_MISMATCH));
-    }
-    if let Some(id) = &ev.callback_id {
-        obj.set("callback_id", Json::str(id));
-    }
-    if let Some(p) = &ev.practitioner {
-        obj.set("practitioner", Json::str(p));
-    }
-    if let Some(ts) = &ev.timestamp {
-        obj.set("timestamp", Json::str(ts));
-    }
-    if let Some(exp) = &ev.expires_at {
-        obj.set("expires_at", Json::str(exp));
-    }
-    if ev.gate_status == GateStatus::CallbackVerified {
-        obj.set("attestation_notice", Json::str(CALLBACK_ATTESTATION_NOTICE));
-    }
+    attach_callback_finding_fields(&mut obj, ev);
     out.push(obj);
 }
 
@@ -1392,9 +1428,12 @@ fn build_findings(
 fn header_to_json(h: &AbaHeader, secrets: &[String]) -> Json {
     Json::object([
         ("reel_sequence", Json::str(&h.reel_sequence)),
-        ("financial_institution", Json::str(&h.financial_institution)),
+        (
+            "financial_institution",
+            Json::str(&scrub_text(&h.financial_institution, secrets)),
+        ),
         ("user_name", Json::str(&scrub_text(&h.user_name, secrets))),
-        ("user_id", Json::str(&h.user_id)),
+        ("user_id", Json::str(&scrub_text(&h.user_id, secrets))),
         (
             "description",
             Json::str(&scrub_text(&h.description, secrets)),
@@ -1467,7 +1506,11 @@ fn build_summary(evals: &[RecordEvaluation], dups: &[DuplicateFlag]) -> (Json, b
             Json::int(mutable_warnings as i64),
         ),
     ]);
-    (summary, holds > 0, verified > 0 || !dups.is_empty())
+    (
+        summary,
+        holds > 0,
+        verified > 0 || !dups.is_empty() || mutable_warnings > 0,
+    )
 }
 
 fn build_warnings_json(evals: &[RecordEvaluation]) -> Json {
@@ -1488,7 +1531,18 @@ fn build_warnings_json(evals: &[RecordEvaluation]) -> Json {
 }
 
 fn md_escape(text: &str) -> String {
-    text.replace('|', "\\|").replace('`', "'")
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() {
+            out.push(' ');
+        } else if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|') {
+            out.push('\\');
+            out.push(ch);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 struct ReportMeta<'a> {
@@ -1497,6 +1551,7 @@ struct ReportMeta<'a> {
     aba_sha256: &'a str,
     baseline_sha256: &'a str,
     callbacks_sha256: Option<&'a str>,
+    as_of_utc: &'a str,
     result_sha256: &'a str,
 }
 
@@ -1516,13 +1571,12 @@ fn render_markdown(
     );
     let _ = writeln!(md, "{REVIEW_NOTICE}\n");
     let _ = writeln!(md, "## Scope and Evidence Digests\n");
+    let fi = md_escape(&scrub_text(&aba.header.financial_institution, secrets));
+    let uid = md_escape(&scrub_text(&aba.header.user_id, secrets));
     let _ = writeln!(
         md,
-        "- Institution: `{}` | Reel: `{}` | User ID: `{}` | Processing date: `{}`",
-        aba.header.financial_institution,
-        aba.header.reel_sequence,
-        aba.header.user_id,
-        aba.header.processing_date_iso
+        "- Institution: {fi} | Reel: `{}` | User ID: {uid} | Processing date: `{}` | Verification as-of: `{}`",
+        aba.header.reel_sequence, aba.header.processing_date_iso, meta.as_of_utc
     );
     let _ = writeln!(
         md,
@@ -1570,16 +1624,20 @@ fn render_md_table(md: &mut String, evals: &[RecordEvaluation], secrets: &[Strin
     let _ = writeln!(md, "## Payment Detail Verification\n");
     let _ = writeln!(
         md,
-        "| Line | Payee | Masked Bank | Amount | Code | Baseline | Gate Status | Bank Detail SHA-256 |"
+        "| Line | Payee | Lodgement Ref | Masked Bank | Amount | Code | Baseline | Gate Status | Bank Detail SHA-256 |"
     );
-    let _ = writeln!(md, "| --- | --- | --- | ---: | --- | --- | --- | --- |");
+    let _ = writeln!(
+        md,
+        "| --- | --- | --- | --- | ---: | --- | --- | --- | --- |"
+    );
     for ev in evals {
         let d = &ev.detail;
         let _ = writeln!(
             md,
-            "| {} | `{}` | `{} {}` | {} | `{}` | `{}` | `{}` | `{}` |",
+            "| {} | {} | {} | `{} {}` | {} | `{}` | `{}` | `{}` | `{}` |",
             d.line_number,
             md_escape(&scrub_text(&d.payee_key, secrets)),
+            md_escape(&scrub_text(&d.lodgement_ref, secrets)),
             mask_bsb(),
             mask_account(&d.account_number),
             format_cents(d.amount_cents),
@@ -1592,6 +1650,25 @@ fn render_md_table(md: &mut String, evals: &[RecordEvaluation], secrets: &[Strin
     let _ = writeln!(md);
 }
 
+fn format_md_eval_reason(ev: &RecordEvaluation) -> String {
+    if ev.gate_status != GateStatus::CallbackVerified {
+        return ev.reason.clone();
+    }
+    let cb_id = md_escape(ev.callback_id.as_deref().unwrap_or(""));
+    let prac = md_escape(ev.practitioner.as_deref().unwrap_or(""));
+    let ts = ev.timestamp.as_deref().unwrap_or("");
+    let exp = ev.expires_at.as_deref().unwrap_or("");
+    let note = ev
+        .callback_note
+        .as_deref()
+        .map(|n| format!(" Note: {}.", md_escape(n)))
+        .unwrap_or_default();
+    format!(
+        "Bank-detail change ({}) confirmed by callback attestation (callback_id '{cb_id}', practitioner '{prac}', {ts}, expires {exp}).{note} {CALLBACK_ATTESTATION_NOTICE}",
+        ev.baseline_status
+    )
+}
+
 fn render_md_findings(
     md: &mut String,
     evals: &[RecordEvaluation],
@@ -1601,15 +1678,23 @@ fn render_md_findings(
     let _ = writeln!(md, "## Findings and Review Flags\n");
     let mut any = false;
     for ev in evals {
-        if ev.gate_status != GateStatus::VerifiedBaseline {
+        if ev.gate_status != GateStatus::VerifiedBaseline || ev.identity_warning.is_some() {
             any = true;
+            let code = if ev.gate_status == GateStatus::VerifiedBaseline {
+                "MUTABLE_ACCOUNT_TITLE_WARNING"
+            } else {
+                ev.gate_status.as_str()
+            };
+            let msg = if ev.gate_status == GateStatus::VerifiedBaseline {
+                MUTABLE_TITLE_WARNING.to_string()
+            } else {
+                format_md_eval_reason(ev)
+            };
             let _ = writeln!(
                 md,
-                "- `{}` (line {}, `{}`): {}",
-                ev.gate_status.as_str(),
+                "- `{code}` (line {}, {}): {msg}",
                 ev.detail.line_number,
                 md_escape(&scrub_text(&ev.detail.payee_key, secrets)),
-                ev.reason
             );
         }
     }
@@ -1617,7 +1702,7 @@ fn render_md_findings(
         any = true;
         let _ = writeln!(
             md,
-            "- `{}` (lines {:?}, `{}`): {}",
+            "- `{}` (lines {:?}, {}): {}",
             dup.code,
             dup.line_numbers,
             md_escape(&dup.payee_key),
@@ -1627,7 +1712,7 @@ fn render_md_findings(
     if !any {
         let _ = writeln!(
             md,
-            "None. All payment detail records matched verified baseline accounts with intact Type 7 control totals and zero duplicate payment flags."
+            "None. All payment detail records matched verified baseline accounts with independent supplier references, intact Type 7 control totals and zero duplicate payment flags."
         );
     }
 }
@@ -1638,6 +1723,7 @@ struct OutputParts<'a> {
     aba_sha256: &'a str,
     baseline_sha256: &'a str,
     callbacks_sha256: Option<&'a str>,
+    as_of_utc: &'a str,
     header_json: Json,
     totals_json: Json,
     summary_json: Json,
@@ -1654,6 +1740,7 @@ fn build_output_json(parts: OutputParts<'_>, result_sha256: &str) -> Json {
         ("hold_active", Json::Bool(parts.hold_active)),
         ("review_notice", Json::str(REVIEW_NOTICE)),
         ("digest_scope_notice", Json::str(DIGEST_SCOPE_NOTICE)),
+        ("verification_as_of_utc", Json::str(parts.as_of_utc)),
         ("aba_sha256", Json::str(parts.aba_sha256)),
         ("baseline_sha256", Json::str(parts.baseline_sha256)),
         ("callbacks_sha256", cb_json),
@@ -1672,6 +1759,7 @@ fn compute_result_sha256(parts: &OutputParts<'_>) -> String {
     let core = Json::object([
         ("status", Json::str(parts.status)),
         ("hold_active", Json::Bool(parts.hold_active)),
+        ("verification_as_of_utc", Json::str(parts.as_of_utc)),
         ("aba_sha256", Json::str(parts.aba_sha256)),
         ("baseline_sha256", Json::str(parts.baseline_sha256)),
         ("callbacks_sha256", cb_json),
@@ -1684,10 +1772,15 @@ fn compute_result_sha256(parts: &OutputParts<'_>) -> String {
     crate::sha256(pyjson::dumps(&core, true).as_bytes())
 }
 
+struct DigestInputs<'a> {
+    aba_sha256: &'a str,
+    baseline_sha256: &'a str,
+    callbacks_sha256: Option<&'a str>,
+    as_of_utc: &'a str,
+}
+
 fn assemble_output(
-    aba_sha256: &str,
-    baseline_sha256: &str,
-    callbacks_sha256: Option<&str>,
+    digests: &DigestInputs<'_>,
     aba: &AbaFile,
     evals: &[RecordEvaluation],
     dups: &[DuplicateFlag],
@@ -1704,9 +1797,10 @@ fn assemble_output(
     let parts = OutputParts {
         status,
         hold_active,
-        aba_sha256,
-        baseline_sha256,
-        callbacks_sha256,
+        aba_sha256: digests.aba_sha256,
+        baseline_sha256: digests.baseline_sha256,
+        callbacks_sha256: digests.callbacks_sha256,
+        as_of_utc: digests.as_of_utc,
         header_json: header_to_json(&aba.header, secrets),
         totals_json: totals_to_json(aba),
         summary_json,
@@ -1718,9 +1812,10 @@ fn assemble_output(
     let meta = ReportMeta {
         status,
         hold_active,
-        aba_sha256,
-        baseline_sha256,
-        callbacks_sha256,
+        aba_sha256: digests.aba_sha256,
+        baseline_sha256: digests.baseline_sha256,
+        callbacks_sha256: digests.callbacks_sha256,
+        as_of_utc: digests.as_of_utc,
         result_sha256: &result_sha256,
     };
     let markdown = render_markdown(&meta, aba, evals, dups, secrets);
@@ -1730,10 +1825,45 @@ fn assemble_output(
     }
 }
 
+fn system_time_to_utc(now: std::time::SystemTime) -> Result<(i64, String)> {
+    let dur = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock is before UNIX epoch")?;
+    let secs = dur.as_secs();
+    let epoch_ord = isodate::ordinal(isodate::Date::new(1970, 1, 1).unwrap());
+    let day_off = i32::try_from(secs / 86_400)
+        .ok()
+        .and_then(|d| epoch_ord.checked_add(d))
+        .filter(|&ord| ord <= 3_652_059);
+    let Some((date, ord)) = day_off.and_then(|o| isodate::from_ordinal(o).map(|d| (d, o))) else {
+        return Err("system clock out of supported ISO date range".into());
+    };
+    let rem = (secs % 86_400) as i64;
+    let iso = format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        date.iso(),
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    );
+    Ok((i64::from(ord) * 86_400 + rem, iso))
+}
+
+fn resolve_as_of_utc(as_of: Option<&str>) -> Result<(i64, String)> {
+    match as_of {
+        Some(raw) => {
+            let (_, secs) = parse_iso8601_utc(raw, "as_of", "--as-of")?;
+            Ok((secs, raw.trim().to_string()))
+        }
+        None => system_time_to_utc(std::time::SystemTime::now()),
+    }
+}
+
 pub fn run_from_strs(
     aba_raw: &str,
     baseline_raw: &str,
     callbacks_raw: Option<&str>,
+    as_of: Option<&str>,
 ) -> Result<PaymentCheckOutput> {
     redact::begin();
     let aba = parse_aba(aba_raw)?;
@@ -1742,6 +1872,7 @@ pub fn run_from_strs(
         .map(parse_callbacks)
         .transpose()?
         .unwrap_or_default();
+    let (as_of_utc_secs, as_of_utc) = resolve_as_of_utc(as_of)?;
     let aba_sha256 = crate::sha256(aba_raw.as_bytes());
     let baseline_sha256 = crate::sha256(baseline_raw.as_bytes());
     let callbacks_sha256 = callbacks_raw.map(|s| crate::sha256(s.as_bytes()));
@@ -1752,6 +1883,7 @@ pub fn run_from_strs(
         aba_sha256: &aba_sha256,
         baseline_sha256: &baseline_sha256,
         batch_date_ord: isodate::ordinal(aba.header.processing_date),
+        as_of_utc_secs,
         secrets: &secrets,
     };
     let evals: Vec<RecordEvaluation> = aba
@@ -1761,33 +1893,131 @@ pub fn run_from_strs(
         .map(|d| evaluate_record(d, &ctx))
         .collect();
     let dups = detect_duplicates(&aba.details, &secrets);
-    Ok(assemble_output(
-        &aba_sha256,
-        &baseline_sha256,
-        callbacks_sha256.as_deref(),
-        &aba,
-        &evals,
-        &dups,
-        &secrets,
-    ))
+    let digests = DigestInputs {
+        aba_sha256: &aba_sha256,
+        baseline_sha256: &baseline_sha256,
+        callbacks_sha256: callbacks_sha256.as_deref(),
+        as_of_utc: &as_of_utc,
+    };
+    Ok(assemble_output(&digests, &aba, &evals, &dups, &secrets))
 }
 
-pub fn run_file(
-    aba_path: &Path,
-    baseline_path: &Path,
-    callbacks_path: Option<&Path>,
-    out_json: Option<&Path>,
-    out_md: Option<&Path>,
+pub struct RunConfig<'a> {
+    pub aba_path: &'a Path,
+    pub baseline_path: &'a Path,
+    pub callbacks_path: Option<&'a Path>,
+    pub out_json: Option<&'a Path>,
+    pub out_md: Option<&'a Path>,
+    pub as_of: Option<&'a str>,
+    pub verify_artifact: Option<&'a Path>,
+}
+
+fn recompute_artifact_core_sha256(doc: &Json) -> Result<String> {
+    let req_str = |k: &str| {
+        doc.get(k)
+            .and_then(Json::as_pystr)
+            .and_then(pyjson::PyStr::to_utf8)
+            .ok_or_else(|| format!("artifact missing string '{k}'"))
+    };
+    let req_bool = |k: &str| {
+        doc.get(k)
+            .and_then(Json::as_bool)
+            .ok_or_else(|| format!("artifact missing boolean '{k}'"))
+    };
+    let req_key = |k: &str| {
+        doc.get(k)
+            .cloned()
+            .ok_or_else(|| format!("artifact missing '{k}'"))
+    };
+    let core = Json::object([
+        ("status", Json::str(&req_str("status")?)),
+        ("hold_active", Json::Bool(req_bool("hold_active")?)),
+        (
+            "verification_as_of_utc",
+            Json::str(&req_str("verification_as_of_utc")?),
+        ),
+        ("aba_sha256", Json::str(&req_str("aba_sha256")?)),
+        ("baseline_sha256", Json::str(&req_str("baseline_sha256")?)),
+        ("callbacks_sha256", req_key("callbacks_sha256")?),
+        ("summary", req_key("summary")?),
+        ("totals", req_key("totals")?),
+        ("warnings", req_key("warnings")?),
+        ("records", req_key("records")?),
+        ("findings", req_key("findings")?),
+    ]);
+    Ok(crate::sha256(pyjson::dumps(&core, true).as_bytes()))
+}
+
+fn verify_artifact_from_strs(
+    art_raw: &str,
+    aba_raw: &str,
+    baseline_raw: &str,
+    callbacks_raw: Option<&str>,
 ) -> Result<PaymentCheckOutput> {
-    let aba_raw = read_input_no_follow(aba_path)?;
-    let baseline_raw = read_input_no_follow(baseline_path)?;
-    let callbacks_raw = callbacks_path.map(read_input_no_follow).transpose()?;
-    let (json_dest, md_dest) = resolve_output_paths(aba_path, out_json, out_md)?;
-    let _ = resolve_output_paths(baseline_path, out_json, out_md)?;
-    if let Some(cb_path) = callbacks_path {
-        let _ = resolve_output_paths(cb_path, out_json, out_md)?;
+    let doc = pyjson::loads(art_raw).map_err(|_| "invalid payment-check artifact JSON")?;
+    check_schema_v1(&doc, "artifact")?;
+    let live_aba = crate::sha256(aba_raw.as_bytes());
+    let live_base = crate::sha256(baseline_raw.as_bytes());
+    let live_cb = callbacks_raw.map(|s| crate::sha256(s.as_bytes()));
+    let aba_match = doc.get("aba_sha256").is_some_and(|v| v.is_str(&live_aba));
+    let base_match = doc
+        .get("baseline_sha256")
+        .is_some_and(|v| v.is_str(&live_base));
+    let cb_match = match (&live_cb, doc.get("callbacks_sha256")) {
+        (None, Some(Json::Null)) => true,
+        (Some(h), Some(v)) => v.is_str(h),
+        _ => false,
+    };
+    let expected_res = recompute_artifact_core_sha256(&doc)?;
+    let res_match = doc
+        .get("result_sha256")
+        .is_some_and(|v| v.is_str(&expected_res));
+    let verified = aba_match && base_match && cb_match && res_match;
+    let status = if verified { "PASS" } else { "BLOCKED" };
+    let reason = if verified {
+        "Artifact digests match live ABA, baseline and callbacks inputs."
+    } else {
+        "Artifact digests do not match live inputs or internal result_sha256; workpaper is stale or tampered."
+    };
+    Ok(PaymentCheckOutput {
+        json: Json::object([
+            ("schema_version", Json::int(SCHEMA_VERSION)),
+            ("action", Json::str("verify_artifact")),
+            ("status", Json::str(status)),
+            ("verified", Json::Bool(verified)),
+            ("stale", Json::Bool(!verified)),
+            ("aba_sha_matches", Json::Bool(aba_match)),
+            ("baseline_sha_matches", Json::Bool(base_match)),
+            ("callbacks_sha_matches", Json::Bool(cb_match)),
+            ("result_sha_matches", Json::Bool(res_match)),
+            ("reason", Json::str(reason)),
+        ]),
+        markdown: String::new(),
+    })
+}
+
+pub fn run_file(cfg: &RunConfig<'_>) -> Result<PaymentCheckOutput> {
+    let aba_raw = read_input_no_follow(cfg.aba_path)?;
+    let baseline_raw = read_input_no_follow(cfg.baseline_path)?;
+    let callbacks_raw = cfg.callbacks_path.map(read_input_no_follow).transpose()?;
+    if let Some(art_path) = cfg.verify_artifact {
+        if cfg.out_json.is_some() || cfg.out_md.is_some() {
+            return Err("--verify-artifact cannot be combined with --out-json or --out-md".into());
+        }
+        let art_raw = read_input_no_follow(art_path)?;
+        return verify_artifact_from_strs(
+            &art_raw,
+            &aba_raw,
+            &baseline_raw,
+            callbacks_raw.as_deref(),
+        );
     }
-    let output = run_from_strs(&aba_raw, &baseline_raw, callbacks_raw.as_deref())?;
+    let (json_dest, md_dest) = resolve_output_paths(cfg.aba_path, cfg.out_json, cfg.out_md)?;
+    let _ = resolve_output_paths(cfg.baseline_path, cfg.out_json, cfg.out_md)?;
+    if let Some(cb_path) = cfg.callbacks_path {
+        let _ = resolve_output_paths(cb_path, cfg.out_json, cfg.out_md)?;
+    }
+    let output = run_from_strs(&aba_raw, &baseline_raw, callbacks_raw.as_deref(), cfg.as_of)?;
     if let Some(dest) = &json_dest {
         write_atomic(
             dest,
@@ -1871,15 +2101,19 @@ mod tests {
         (aba, b1, a1, tb, ta)
     }
 
-    fn mk_baseline_tuple(entries: &[(&str, &str, &str)]) -> String {
+    fn mk_baseline_refs(entries: &[(&str, &str, &str, Option<&str>)]) -> String {
         let arr: Vec<Json> = entries
             .iter()
-            .map(|(title, b, a)| {
-                Json::object([
+            .map(|(title, b, a, sref)| {
+                let mut obj = Json::object([
                     ("account_title", Json::str(title)),
                     ("bsb", Json::str(b)),
                     ("account_number", Json::str(a)),
-                ])
+                ]);
+                if let Some(r) = sref {
+                    obj.set("supplier_ref", Json::str(r));
+                }
+                obj
             })
             .collect();
         pyjson::dumps(
@@ -1889,6 +2123,11 @@ mod tests {
             ]),
             true,
         )
+    }
+
+    fn mk_baseline_tuple(entries: &[(&str, &str, &str)]) -> String {
+        let with_none: Vec<_> = entries.iter().map(|&(t, b, a)| (t, b, a, None)).collect();
+        mk_baseline_refs(&with_none)
     }
 
     fn mk_callbacks(items: Vec<Json>) -> String {
@@ -1912,8 +2151,8 @@ mod tests {
     #[test]
     fn clean_baseline_match_passes_with_zero_leaks() {
         let (aba, b1, a1, tb, ta) = sample_aba();
-        let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
-        let out = run_from_strs(&aba, &base, None).unwrap();
+        let ref_base = mk_baseline_refs(&[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-1042"))]);
+        let out = run_from_strs(&aba, &ref_base, None, Some("2026-12-09T12:00:00Z")).unwrap();
         assert!(out.json.at("status").is_str("PASS"));
         assert_eq!(out.json.at("hold_active").as_bool(), Some(false));
         assert_eq!(
@@ -1921,36 +2160,47 @@ mod tests {
                 .at("summary")
                 .at("mutable_title_warning_count")
                 .as_plain_int(),
-            Some(&1.into())
+            Some(&0.into())
         );
-        assert!(out.markdown.contains("## Supplier Identity Warnings"));
+        assert!(!out.markdown.contains("## Supplier Identity Warnings"));
         assert!(out.markdown.contains("None. All payment detail records"));
         assert!(out.markdown.contains(DIGEST_SCOPE_NOTICE));
         assert_no_raw_leaks(&out, &[&b1, &a1, &tb, &ta, &b1.replace('-', "")]);
+        let title_only = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+        let rev = run_from_strs(&aba, &title_only, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        assert!(rev.json.at("status").is_str("REVIEW"));
+        assert!(rev.markdown.contains("## Supplier Identity Warnings"));
+        assert!(
+            rev.json.at("findings").as_array().unwrap()[0]
+                .at("code")
+                .is_str("MUTABLE_ACCOUNT_TITLE_WARNING")
+        );
     }
 
     #[test]
     fn holds_on_mismatch_and_absent_payee_with_short_account_mask() {
-        let (aba, b1, a1, tb, ta) = sample_aba();
+        let (_, b1, a1, tb, ta) = sample_aba();
         let (b2, a2) = (syn_bsb("082", "001"), syn_acct("42", "99"));
+        let r1 = dtl_line(
+            (&b1, &a1),
+            ("N", "53"),
+            50_000,
+            "LUMBRIDGE CIVIL PTY LTD",
+            "P1",
+            (&tb, &ta),
+        );
+        let r2 = dtl_line(
+            (&b2, &a2),
+            (" ", "13"),
+            10_000,
+            "FALADOR FREIGHT",
+            "A1",
+            (&tb, &ta),
+        );
         let aba2 = [
             hdr_line("091226"),
-            dtl_line(
-                (&b1, &a1),
-                ("N", "53"),
-                50_000,
-                "LUMBRIDGE CIVIL PTY LTD",
-                "P1",
-                (&tb, &ta),
-            ),
-            dtl_line(
-                (&b2, &a2),
-                (" ", "13"),
-                10_000,
-                "FALADOR FREIGHT",
-                "A1",
-                (&tb, &ta),
-            ),
+            r1,
+            r2,
             trl_line(40_000, 50_000, 10_000, 2),
         ]
         .join("\r\n");
@@ -1959,27 +2209,31 @@ mod tests {
             ("payee_key", Json::str("lumbridge civil pty ltd")),
             ("bank_detail_sha256", Json::str(&alt_h)),
         ]);
-        let base_json = pyjson::dumps(
+        let base = pyjson::dumps(
             &Json::object([
                 ("schema_version", Json::int(1)),
                 ("suppliers", Json::Array(vec![sup])),
             ]),
             true,
         );
-        let out = run_from_strs(&aba2, &base_json, None).unwrap();
-        assert!(out.json.at("status").is_str("BLOCKED"));
-        assert_eq!(out.json.at("hold_active").as_bool(), Some(true));
-        let recs = out.json.at("records").as_array().unwrap();
-        assert!(recs[0].at("account_masked").is_str("***300"));
-        assert!(recs[1].at("account_masked").is_str("***"));
-        assert_no_raw_leaks(&out, &[&b1, &a1, &b2, &a2, &tb, &ta]);
+        let out = run_from_strs(&aba2, &base, None, Some("2026-12-09T12:00:00Z")).unwrap();
         assert!(
-            run_from_strs(&aba, &mk_baseline_tuple(&[]), None)
-                .unwrap()
-                .json
-                .at("status")
-                .is_str("BLOCKED")
+            out.json.at("status").is_str("BLOCKED")
+                && out.json.at("hold_active").as_bool() == Some(true)
         );
+        let recs = out.json.at("records").as_array().unwrap();
+        assert!(
+            recs[0].at("account_masked").is_str("***300")
+                && recs[1].at("account_masked").is_str("***")
+        );
+        assert_no_raw_leaks(&out, &[&b1, &a1, &b2, &a2, &tb, &ta]);
+    }
+
+    #[test]
+    fn holds_when_baseline_is_empty() {
+        let (aba, _, _, _, _) = sample_aba();
+        let out = run_from_strs(&aba, &mk_baseline_tuple(&[]), None, None).unwrap();
+        assert!(out.json.at("status").is_str("BLOCKED"));
     }
 
     fn cb_item(meta: (&str, &str, bool), times: (&str, &str), hashes: (&str, &str, &str)) -> Json {
@@ -2006,8 +2260,10 @@ mod tests {
             &a1,
             "LUMBRIDGE CIVIL PTY LTD",
         );
-        let aba_sha = crate::sha256(aba.as_bytes());
-        let base_sha = crate::sha256(base.as_bytes());
+        let (aba_sha, base_sha) = (
+            crate::sha256(aba.as_bytes()),
+            crate::sha256(base.as_bytes()),
+        );
         let mut entry = cb_item(
             ("cb-lum-1", "prac_01", false),
             ("2026-12-09T10:00:00+11:00", "2026-12-10T10:00:00+11:00"),
@@ -2015,31 +2271,27 @@ mod tests {
         );
         entry.set("note", Json::str(&format!("phone check ref {b1} {a1}")));
         let ok_cb = mk_callbacks(vec![entry]);
-        let res = run_from_strs(&aba, &base, Some(&ok_cb)).unwrap();
-        assert!(res.json.at("status").is_str("REVIEW"));
-        assert_eq!(res.json.at("hold_active").as_bool(), Some(false));
-        let f0 = &res.json.at("findings").as_array().unwrap()[0];
-        assert!(f0.at("code").is_str(CODE_CALLBACK_VERIFIED));
+        let res = run_from_strs(&aba, &base, Some(&ok_cb), Some("2026-12-09T12:00:00Z")).unwrap();
         assert!(
-            f0.at("attestation_notice")
-                .is_str(CALLBACK_ATTESTATION_NOTICE)
+            res.json.at("status").is_str("REVIEW")
+                && res.json.at("hold_active").as_bool() == Some(false)
+        );
+        let f0 = &res.json.at("findings").as_array().unwrap()[0];
+        assert!(
+            f0.at("code").is_str(CODE_CALLBACK_VERIFIED)
+                && f0
+                    .at("attestation_notice")
+                    .is_str(CALLBACK_ATTESTATION_NOTICE)
         );
         assert_no_raw_leaks(&res, &[&b1, &a1, &tb, &ta]);
-        let tampered_aba = [
-            hdr_line("091226"),
-            dtl_line(
-                (&b1, &a1),
-                (" ", "50"),
-                125_001,
-                "LUMBRIDGE CIVIL PTY LTD",
-                "INV-1042",
-                (&tb, &ta),
-            ),
-            trl_line(125_001, 125_001, 0, 1),
-        ]
-        .join("\n")
-            + "\n";
-        let stale = run_from_strs(&tampered_aba, &base, Some(&ok_cb)).unwrap();
+        let tampered_aba = aba.replace("0000125000", "0000125001");
+        let stale = run_from_strs(
+            &tampered_aba,
+            &base,
+            Some(&ok_cb),
+            Some("2026-12-09T12:00:00Z"),
+        )
+        .unwrap();
         assert!(stale.json.at("status").is_str("BLOCKED"));
         assert!(
             stale.json.at("records").as_array().unwrap()[0]
@@ -2048,9 +2300,10 @@ mod tests {
         );
     }
 
-    fn assert_cb_cases(aba: &str, base: &str, cases: Vec<(Vec<Json>, &str)>) {
+    fn assert_cb_cases(aba: &str, base: &str, as_of: &str, cases: Vec<(Vec<Json>, &str)>) {
         for (cbs, expected) in cases {
-            let out = run_from_strs(aba, base, Some(&mk_callbacks(cbs))).unwrap();
+            let out = run_from_strs(aba, base, Some(&mk_callbacks(cbs)), Some(as_of)).unwrap();
+            assert!(out.json.at("status").is_str("BLOCKED"));
             assert!(
                 out.json.at("records").as_array().unwrap()[0]
                     .at("callback_status")
@@ -2061,7 +2314,7 @@ mod tests {
     }
 
     #[test]
-    fn callback_rejects_bad_metadata_revoked_and_expired() {
+    fn callback_rejects_bad_metadata_and_authoritative_revocation() {
         let (aba, b1, a1, _, _) = sample_aba();
         let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
         let t = compute_destination_tuple_sha256(
@@ -2070,37 +2323,36 @@ mod tests {
             &a1,
             "LUMBRIDGE CIVIL PTY LTD",
         );
-        let b = crate::sha256(aba.as_bytes());
-        let bh = crate::sha256(base.as_bytes());
-        let w = ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z");
-        let exp1 = ("2026-12-08T10:00:00Z", "2026-12-08T12:00:00Z");
-        let exp2 = ("2026-12-11T10:00:00Z", "2026-12-10T10:00:00Z");
-        assert_cb_cases(
-            &aba,
-            &base,
-            vec![
-                (
-                    vec![cb_item(("c1", "", false), w, (&t, &b, &bh))],
-                    "invalid_metadata",
-                ),
-                (
-                    vec![cb_item(("c2", "p1", true), w, (&t, &b, &bh))],
-                    "revoked",
-                ),
-                (
-                    vec![cb_item(("c3", "p1", false), exp1, (&t, &b, &bh))],
-                    "expired_callback",
-                ),
-                (
-                    vec![cb_item(("c4", "p1", false), exp2, (&t, &b, &bh))],
-                    "expired_callback",
-                ),
-            ],
+        let (b, bh) = (
+            crate::sha256(aba.as_bytes()),
+            crate::sha256(base.as_bytes()),
         );
+        let w = ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z");
+        let mut cross = cb_item(("c2x", "p1", true), w, (&t, &b, &bh));
+        cross.set("payee_key", Json::str("other supplier"));
+        let cases = vec![
+            (
+                vec![cb_item(("c1", "", false), w, (&t, &b, &bh))],
+                "invalid_metadata",
+            ),
+            (
+                vec![cb_item(("c2", "p1", true), w, (&t, &b, &bh))],
+                "revoked",
+            ),
+            (vec![cross], "revoked"),
+            (
+                vec![
+                    cb_item(("c2b", "p1", false), w, (&t, &b, &bh)),
+                    cb_item(("c2a", "p1", true), w, (&t, &b, &bh)),
+                ],
+                "revoked",
+            ),
+        ];
+        assert_cb_cases(&aba, &base, "2026-12-09T12:00:00Z", cases);
     }
 
     #[test]
-    fn callback_rejects_stale_and_mismatched_hashes() {
+    fn callback_rejects_expired_and_future_timestamps() {
         let (aba, b1, a1, _, _) = sample_aba();
         let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
         let t = compute_destination_tuple_sha256(
@@ -2109,14 +2361,70 @@ mod tests {
             &a1,
             "LUMBRIDGE CIVIL PTY LTD",
         );
-        let b = crate::sha256(aba.as_bytes());
-        let bh = crate::sha256(base.as_bytes());
+        let (b, bh) = (
+            crate::sha256(aba.as_bytes()),
+            crate::sha256(base.as_bytes()),
+        );
+        let past = ("2026-12-08T10:00:00Z", "2026-12-08T12:00:00Z");
+        let rev = ("2026-12-10T10:00:00Z", "2026-12-09T18:00:00Z");
+        let stale_as_of = ("2026-12-09T08:00:00Z", "2026-12-09T11:00:00Z");
+        let future = ("2026-12-09T14:00:00Z", "2026-12-10T10:00:00Z");
+        let cases = vec![
+            (
+                vec![cb_item(("c3", "p1", false), past, (&t, &b, &bh))],
+                "expired_callback",
+            ),
+            (
+                vec![cb_item(("c4", "p1", false), rev, (&t, &b, &bh))],
+                "expired_callback",
+            ),
+            (
+                vec![cb_item(("c4b", "p1", false), stale_as_of, (&t, &b, &bh))],
+                "expired_callback",
+            ),
+            (
+                vec![cb_item(("c4c", "p1", false), future, (&t, &b, &bh))],
+                "future_callback",
+            ),
+        ];
+        assert_cb_cases(&aba, &base, "2026-12-09T12:00:00Z", cases);
+    }
+
+    #[test]
+    fn callback_rejects_conflicts_and_hash_mismatches() {
+        let (aba, b1, a1, _, _) = sample_aba();
+        let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
+        let t = compute_destination_tuple_sha256(
+            "lumbridge civil pty ltd",
+            &b1,
+            &a1,
+            "LUMBRIDGE CIVIL PTY LTD",
+        );
+        let (b, bh) = (
+            crate::sha256(aba.as_bytes()),
+            crate::sha256(base.as_bytes()),
+        );
         let w = ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z");
         let (z, f) = ("0".repeat(64), "f".repeat(64));
         assert_cb_cases(
             &aba,
             &base,
+            "2026-12-09T12:00:00Z",
             vec![
+                (
+                    vec![
+                        cb_item(("ca", "p1", false), w, (&t, &b, &bh)),
+                        cb_item(("cb", "p2", false), w, (&t, &b, &bh)),
+                    ],
+                    "conflicting_callbacks",
+                ),
+                (
+                    vec![
+                        cb_item(("cc", "p1", false), w, (&t, &b, &bh)),
+                        cb_item(("cd", "p2", false), w, (&z, &b, &bh)),
+                    ],
+                    "conflicting_callbacks",
+                ),
                 (
                     vec![cb_item(("c5", "p1", false), w, (&t, &b, &z))],
                     "stale_baseline_hash",
@@ -2160,7 +2468,7 @@ mod tests {
             ("Alpha Supplies | Ltd", &b1, &a1),
             ("Beta`Services", &b1, &a2),
         ]);
-        let out = run_from_strs(&aba, &base, None).unwrap();
+        let out = run_from_strs(&aba, &base, None, Some("2026-12-09T12:00:00Z")).unwrap();
         assert!(out.json.at("status").is_str("REVIEW"));
         let sum = out.json.at("summary");
         assert_eq!(
@@ -2173,7 +2481,7 @@ mod tests {
             Some(&1.into())
         );
         assert!(out.markdown.contains("alpha supplies \\| ltd"));
-        assert!(out.markdown.contains("beta'services"));
+        assert!(out.markdown.contains("beta\\`services"));
     }
 
     #[test]
@@ -2211,7 +2519,7 @@ mod tests {
             format!("{}\n{d1}\n{t1}", hdr_line("09122A")),
         ];
         for (i, bad) in bad_cases.iter().enumerate() {
-            let err = run_from_strs(bad, &base, None).unwrap_err();
+            let err = run_from_strs(bad, &base, None, None).unwrap_err();
             assert!(!err.contains(&b1) && !err.contains(&a1), "{i}: {err}");
         }
     }
@@ -2258,7 +2566,7 @@ mod tests {
             format!("{h}\n{d1}\n{}", trl_line(2, 1, 0, 1)),
         ];
         for (i, bad) in bad_cases.iter().enumerate() {
-            let err = run_from_strs(bad, &base, None).unwrap_err();
+            let err = run_from_strs(bad, &base, None, None).unwrap_err();
             assert!(
                 !err.contains(&b1) && !err.contains(&a1) && !err.contains(&bad_bsb),
                 "{i}: {err}"
@@ -2269,10 +2577,14 @@ mod tests {
     #[test]
     fn accepts_compact_bsb_and_consistent_baseline_hash() {
         let (aba, b1, a1, _, _) = sample_aba();
-        let compact_base =
-            mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1.replace('-', ""), &a1)]);
+        let compact_base = mk_baseline_refs(&[(
+            "Lumbridge Civil Pty Ltd",
+            &b1.replace('-', ""),
+            &a1,
+            Some("INV-1042"),
+        )]);
         assert!(
-            run_from_strs(&aba, &compact_base, None)
+            run_from_strs(&aba, &compact_base, None, Some("2026-12-09T12:00:00Z"))
                 .unwrap()
                 .json
                 .at("status")
@@ -2285,6 +2597,7 @@ mod tests {
             ("bsb", Json::str(&b1)),
             ("account_number", Json::str(&a1)),
             ("bank_detail_sha256", Json::str(&h1)),
+            ("supplier_ref", Json::str("INV-1042")),
         ]);
         let match_both = pyjson::dumps(
             &Json::object([
@@ -2293,7 +2606,7 @@ mod tests {
             ]),
             true,
         );
-        assert!(run_from_strs(&aba, &match_both, None).is_ok());
+        assert!(run_from_strs(&aba, &match_both, None, Some("2026-12-09T12:00:00Z")).is_ok());
     }
 
     #[test]
@@ -2328,59 +2641,131 @@ mod tests {
             &format!(
                 r#"{{"schema_version":1,"suppliers":[{{"payee_key":"a","bank_detail_sha256":"{h1}","supplier_ref":"S1","supplier_id":"S2"}}]}}"#
             ),
+            &format!(
+                r#"{{"schema_version":1,"suppliers":[{{"payee_key":"a","bank_detail_sha256":"{h1}","supplier_ref":"S1"}},{{"payee_key":"b","bank_detail_sha256":"{h1}","supplier_ref":"s1"}}]}}"#
+            ),
         ] {
-            let err = run_from_strs(&aba, bad_base, None).expect_err("bad base");
+            let err = run_from_strs(&aba, bad_base, None, None).expect_err("bad base");
             assert!(!err.contains(&b1) && !err.contains(&a1), "{err}");
         }
         let valid_base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
-        assert!(run_from_strs(&aba, &valid_base, Some("not json")).is_err());
+        assert!(run_from_strs(&aba, &valid_base, Some("not json"), None).is_err());
     }
 
     #[test]
-    fn rejects_malformed_callback_schemas() {
+    fn rejects_malformed_callback_schemas_and_injections() {
         let (aba, b1, a1, _, _) = sample_aba();
         let valid_base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+        let long_id = "a".repeat(129);
         for bad_cb in [
-            r#"{"schema_version":2,"confirmations":[]}"#,
-            r#"{"schema_version":1}"#,
-            r#"{"schema_version":1,"confirmations":[1]}"#,
-            r#"{"schema_version":1,"confirmations":[{}]}"#,
-            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1"}]}"#,
-            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false}]}"#,
-            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a"}]}"#,
-            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z"}]}"#,
-            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z","practitioner":123}]}"#,
-            r#"{"schema_version":1,"confirmations":[{"callback_id":"dup","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z"},{"callback_id":"DUP","revoked":false,"payee_key":"b","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z"}]}"#,
+            r#"{"schema_version":2,"confirmations":[]}"#.to_string(),
+            r#"{"schema_version":1}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[1]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"cb <script>"}]}"#.to_string(),
+            format!(r#"{{"schema_version":1,"confirmations":[{{"callback_id":"{long_id}"}}]}}"#),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"cb[1](x)"}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1"}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a"}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z"}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z","practitioner":123}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"c1","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z","practitioner":"prac <x>"}]}"#.to_string(),
+            r#"{"schema_version":1,"confirmations":[{"callback_id":"dup","revoked":false,"payee_key":"a","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z"},{"callback_id":"DUP","revoked":false,"payee_key":"b","timestamp":"2026-12-09T10:00:00Z","expires_at":"2026-12-10T10:00:00Z"}]}"#.to_string(),
         ] {
-            assert!(run_from_strs(&aba, &valid_base, Some(bad_cb)).is_err());
+            assert!(run_from_strs(&aba, &valid_base, Some(&bad_cb), None).is_err(), "{bad_cb}");
+        }
+    }
+
+    fn base_run_cfg<'a>(p_aba: &'a Path, p_base: &'a Path) -> RunConfig<'a> {
+        RunConfig {
+            aba_path: p_aba,
+            baseline_path: p_base,
+            callbacks_path: None,
+            out_json: None,
+            out_md: None,
+            as_of: None,
+            verify_artifact: None,
         }
     }
 
     #[test]
-    fn writes_json_and_md_atomically_and_rejects_bad_timestamps_safely() {
+    fn writes_json_and_md_atomically_and_resolves_as_of() {
         let (aba, b1, a1, _, _) = sample_aba();
-        let valid_base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+        let base = mk_baseline_refs(&[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-1042"))]);
         let dir = TempDir::new();
-        let (p_aba, p_base, p_cb) = (
+        let (p_aba, p_base, p_cb, p_j, p_m) = (
             dir.join("b.aba"),
             dir.join("base.json"),
             dir.join("cb.json"),
+            dir.join("out.json"),
+            dir.join("out.md"),
         );
-        let (p_json, p_md) = (dir.join("out.json"), dir.join("out.md"));
         fs::write(&p_aba, &aba).unwrap();
-        fs::write(&p_base, &valid_base).unwrap();
+        fs::write(&p_base, &base).unwrap();
         fs::write(&p_cb, mk_callbacks(vec![])).unwrap();
-        let out = run_file(&p_aba, &p_base, Some(&p_cb), Some(&p_json), Some(&p_md)).unwrap();
-        assert!(out.json.at("status").is_str("PASS"));
-        assert!(fs::read_to_string(&p_json).unwrap().contains("\"PASS\""));
+        let cfg = RunConfig {
+            callbacks_path: Some(&p_cb),
+            out_json: Some(&p_j),
+            out_md: Some(&p_m),
+            ..base_run_cfg(&p_aba, &p_base)
+        };
+        assert!(run_file(&cfg).unwrap().json.at("status").is_str("PASS"));
+        assert!(fs::read_to_string(&p_j).unwrap().contains("\"PASS\""));
         assert!(
-            fs::read_to_string(&p_md)
+            fs::read_to_string(&p_m)
                 .unwrap()
                 .contains("# ABA Payment Check")
         );
-        assert!(run_file(&p_aba, &p_base, None, None, None).is_ok());
-        assert!(run_file(&p_aba, &p_base, None, Some(&p_aba), None).is_err());
-        assert!(run_file(&p_aba, &p_base, Some(&p_cb), Some(&p_cb), None).is_err());
+        assert!(run_file(&base_run_cfg(&p_aba, &p_base)).is_ok());
+    }
+
+    #[test]
+    fn run_file_rejects_output_collisions_and_verify_with_outputs() {
+        let (aba, b1, a1, _, _) = sample_aba();
+        let base = mk_baseline_refs(&[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-1042"))]);
+        let dir = TempDir::new();
+        let (p_aba, p_base, p_cb, p_j) = (
+            dir.join("b.aba"),
+            dir.join("base.json"),
+            dir.join("cb.json"),
+            dir.join("out.json"),
+        );
+        fs::write(&p_aba, &aba).unwrap();
+        fs::write(&p_base, &base).unwrap();
+        fs::write(&p_cb, mk_callbacks(vec![])).unwrap();
+        let cfg = base_run_cfg(&p_aba, &p_base);
+        assert!(
+            run_file(&RunConfig {
+                out_json: Some(&p_aba),
+                ..cfg
+            })
+            .is_err()
+        );
+        assert!(
+            run_file(&RunConfig {
+                callbacks_path: Some(&p_cb),
+                out_json: Some(&p_cb),
+                ..cfg
+            })
+            .is_err()
+        );
+        assert!(
+            run_file(&RunConfig {
+                verify_artifact: Some(&p_j),
+                out_json: Some(&p_j),
+                ..cfg
+            })
+            .is_err()
+        );
+        assert!(
+            run_file(&RunConfig {
+                verify_artifact: Some(&p_j),
+                out_md: Some(&p_j),
+                ..cfg
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -2400,8 +2785,11 @@ mod tests {
             "2026-12-09T1\u{00e9}:00:00Z",
             "\u{00e9}\u{00e9}\u{00e9}\u{00e9}\u{00e9}T\u{00e9}:\u{00e9}\u{00e9}:\u{00e9}\u{00e9}Z",
         ] {
-            let err = parse_iso8601_utc(bad_ts, "timestamp", "unit").unwrap_err();
-            assert!(!err.contains(bad_ts), "echoed raw timestamp: {err}");
+            assert!(
+                !parse_iso8601_utc(bad_ts, "timestamp", "unit")
+                    .unwrap_err()
+                    .contains(bad_ts)
+            );
         }
         let cb_utf8 = mk_callbacks(vec![cb_item(
             ("c-utf8", "p1", false),
@@ -2411,17 +2799,60 @@ mod tests {
             ),
             (&"0".repeat(64), &"0".repeat(64), &"0".repeat(64)),
         )]);
-        let err = run_from_strs(&aba, &valid_base, Some(&cb_utf8)).unwrap_err();
-        assert!(!err.contains('\u{00e9}'));
+        assert!(
+            !run_from_strs(&aba, &valid_base, Some(&cb_utf8), None)
+                .unwrap_err()
+                .contains('\u{00e9}')
+        );
+        assert!(
+            system_time_to_utc(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1)).is_err()
+        );
+        assert!(
+            system_time_to_utc(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(400_000_000_000)
+            )
+            .is_err()
+        );
     }
 
     #[test]
-    fn scrubs_baseline_only_short_mixed_case_and_callback_fields() {
+    fn scrubs_header_user_id_and_embedded_short_accounts() {
+        let (_, b1, a1, tb, ta) = sample_aba();
+        let uid = b1.replace('-', "");
+        let h = format!(
+            "0{:17}01WBC{:7}{:<26}{uid}{:<12}091226{:40}",
+            "", "", "VARROCK VENTURES PTY LTD", "SUPPLIERS", ""
+        );
+        let d = dtl_line(
+            (&b1, &a1),
+            (" ", "50"),
+            125_000,
+            "LUMBRIDGE CIVIL PTY LTD",
+            "INVAB42X",
+            (&tb, &ta),
+        );
+        let aba_uid = [h, d, trl_line(125_000, 125_000, 0, 1)].join("\n");
+        let b2 = syn_bsb("064", "999");
+        let c2 = b2.replace('-', "");
+        let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b2, "Ab42")]);
+        let out = run_from_strs(&aba_uid, &base, None, Some("2026-12-09T15:00:00Z")).unwrap();
+        assert!(out.json.at("header").at("user_id").is_str("***"));
+        let rec = &out.json.at("records").as_array().unwrap()[0];
+        assert!(rec.at("lodgement_ref").is_str("INV***X"));
+        assert_no_raw_leaks(
+            &out,
+            &[&b1, &a1, &tb, &ta, &uid, &b2, &c2, "ab42", "Ab42", "AB42"],
+        );
+    }
+
+    #[test]
+    fn scrubs_baseline_only_mixed_case_and_callback_fields() {
         let (aba, b1, a1, tb, ta) = sample_aba();
-        let base_bsb = syn_bsb("064", "999");
-        let base_json = mk_baseline_tuple(&[
-            ("Lumbridge Civil Pty Ltd", &base_bsb, "Ab42"),
-            ("Varrock Unseen Supplier", &base_bsb, "Zc8812"),
+        let b2 = syn_bsb("064", "999");
+        let c2 = b2.replace('-', "");
+        let base = mk_baseline_tuple(&[
+            ("Lumbridge Civil Pty Ltd", &b2, "Ab42"),
+            ("Varrock Unseen", &b2, "Zc8812"),
         ]);
         let t = compute_destination_tuple_sha256(
             "lumbridge civil pty ltd",
@@ -2431,86 +2862,193 @@ mod tests {
         );
         let (b, bh) = (
             crate::sha256(aba.as_bytes()),
-            crate::sha256(base_json.as_bytes()),
+            crate::sha256(base.as_bytes()),
         );
         let mut entry = cb_item(
-            (
-                &format!("cb-{base_bsb}-AB42"),
-                &format!("prac-{base_bsb}-ab42"),
-                false,
-            ),
+            (&format!("cb-{b2}-AB42"), &format!("prac-{b2}-ab42"), false),
             ("2026-12-09T09:00:00-05:00", "2026-12-10T10:00:00+10:00"),
             (&t, &b, &bh),
         );
-        entry.set("note", Json::str("checked ab42 and refZC8812ok"));
-        let out = run_from_strs(&aba, &base_json, Some(&mk_callbacks(vec![entry]))).unwrap();
+        entry.set("note", Json::str("checked INVab42x and refZC8812ok"));
+        let out = run_from_strs(
+            &aba,
+            &base,
+            Some(&mk_callbacks(vec![entry])),
+            Some("2026-12-09T15:00:00Z"),
+        )
+        .unwrap();
         let rec = &out.json.at("records").as_array().unwrap()[0];
         assert!(rec.at("callback_id").is_str("cb-***-***"));
         assert!(rec.at("callback_practitioner").is_str("prac-***-***"));
-        assert!(rec.at("callback_note").is_str("checked *** and ref***ok"));
-        let cbsb = base_bsb.replace('-', "");
-        let leaks = [
-            &b1, &a1, &tb, &ta, &base_bsb, &cbsb, "ab42", "Ab42", "AB42", "Zc8812", "ZC8812",
-        ];
-        assert_no_raw_leaks(&out, &leaks);
-        assert_eq!(
-            replace_ascii_ci("INV-ab420 ab42", "Ab42", true),
-            "INV-ab420 ***"
+        assert!(
+            rec.at("callback_note")
+                .is_str("checked INV***x and ref***ok")
         );
-        assert_eq!(replace_ascii_ci("ab", "", false), "ab");
+        assert_no_raw_leaks(
+            &out,
+            &[
+                &b1, &a1, &tb, &ta, &b2, &c2, "ab42", "Ab42", "AB42", "Zc8812", "ZC8812",
+            ],
+        );
+        assert_eq!(replace_ascii_ci("ab", ""), "ab");
+        assert_eq!(replace_ascii_ci("abc", "\u{00e9}"), "abc");
+    }
+
+    fn mk_identity_base(b1: &str, a1: &str, sref: Option<&str>, prefix: Option<&str>) -> String {
+        let mut obj = Json::object([
+            ("account_title", Json::str("Lumbridge Civil Pty Ltd")),
+            ("bsb", Json::str(b1)),
+            ("account_number", Json::str(a1)),
+        ]);
+        if let Some(r) = sref {
+            obj.set("supplier_ref", Json::str(r));
+            obj.set("supplier_id", Json::str(r));
+        }
+        if let Some(p) = prefix {
+            obj.set("expected_lodgement_prefix", Json::str(p));
+        }
+        pyjson::dumps(
+            &Json::object([
+                ("schema_version", Json::int(1)),
+                ("suppliers", Json::Array(vec![obj])),
+            ]),
+            true,
+        )
     }
 
     #[test]
     fn verifies_supplier_ref_and_holds_on_identity_mismatch() {
         let (aba, b1, a1, _, _) = sample_aba();
-        let mk_ref_base = |sref: &str, prefix: &str| {
-            pyjson::dumps(
-                &Json::object([
-                    ("schema_version", Json::int(1)),
-                    (
-                        "suppliers",
-                        Json::Array(vec![Json::object([
-                            ("account_title", Json::str("Lumbridge Civil Pty Ltd")),
-                            ("bsb", Json::str(&b1)),
-                            ("account_number", Json::str(&a1)),
-                            ("supplier_ref", Json::str(sref)),
-                            ("supplier_id", Json::str(sref)),
-                            ("expected_lodgement_prefix", Json::str(prefix)),
-                        ])]),
-                    ),
-                ]),
-                true,
-            )
-        };
-        let ok = run_from_strs(&aba, &mk_ref_base("INV-1042", "inv-"), None).unwrap();
+        let as_of = Some("2026-12-09T12:00:00Z");
+        let ok = run_from_strs(
+            &aba,
+            &mk_identity_base(&b1, &a1, Some("INV-1042"), Some("inv-")),
+            None,
+            as_of,
+        )
+        .unwrap();
         assert!(ok.json.at("status").is_str("PASS"));
-        assert_eq!(
-            ok.json
-                .at("summary")
-                .at("mutable_title_warning_count")
-                .as_plain_int(),
-            Some(&0.into())
-        );
-        assert!(!ok.markdown.contains("## Supplier Identity Warnings"));
-        let bad_base = pyjson::dumps(
-            &Json::object([
-                ("schema_version", Json::int(1)),
-                (
-                    "suppliers",
-                    Json::Array(vec![Json::object([
-                        ("account_title", Json::str("Lumbridge Civil Pty Ltd")),
-                        ("bsb", Json::str(&b1)),
-                        ("account_number", Json::str(&a1)),
-                        ("supplier_id", Json::str("INV-104")),
-                    ])]),
-                ),
-            ]),
-            true,
-        );
-        let hold = run_from_strs(&aba, &bad_base, None).unwrap();
+        let prefix_only = run_from_strs(
+            &aba,
+            &mk_identity_base(&b1, &a1, None, Some("inv-")),
+            None,
+            as_of,
+        )
+        .unwrap();
+        assert!(prefix_only.json.at("status").is_str("REVIEW"));
+        let bad_prefix = run_from_strs(
+            &aba,
+            &mk_identity_base(&b1, &a1, None, Some("other-")),
+            None,
+            as_of,
+        )
+        .unwrap();
+        assert!(bad_prefix.json.at("status").is_str("BLOCKED"));
+        let hold = run_from_strs(
+            &aba,
+            &mk_identity_base(&b1, &a1, Some("INV-104"), None),
+            None,
+            as_of,
+        )
+        .unwrap();
         assert!(hold.json.at("status").is_str("BLOCKED"));
         let f0 = &hold.json.at("findings").as_array().unwrap()[0];
-        assert!(f0.at("code").is_str(CODE_HOLD_BANK_DETAIL_CHANGE));
-        assert!(f0.at("subcode").is_str(CODE_SUPPLIER_IDENTITY_MISMATCH));
+        assert!(
+            f0.at("code").is_str(CODE_HOLD_BANK_DETAIL_CHANGE)
+                && f0.at("subcode").is_str(CODE_SUPPLIER_IDENTITY_MISMATCH)
+        );
+        assert!(lodgement_matches_ref("x inv-1042", "inv-1042"));
+        assert!(!lodgement_matches_ref("xinv-1042", "inv-1042"));
+    }
+
+    #[test]
+    fn escapes_markdown_metacharacters_in_titles_and_refs() {
+        let (b1, a1, tb, ta) = (
+            syn_bsb("062", "000"),
+            syn_acct("100", "200300"),
+            syn_bsb("032", "001"),
+            syn_acct("990", "880770"),
+        );
+        let aba_md = [
+            hdr_line("091226"),
+            dtl_line(
+                (&b1, &a1),
+                (" ", "50"),
+                100,
+                "A *_[<|>]_\\` LTD",
+                "R *_[<|>]_\\` 1",
+                (&tb, &ta),
+            ),
+            trl_line(100, 100, 0, 1),
+        ]
+        .join("\n");
+        let base_md = mk_baseline_tuple(&[("A *_[<|>]_\\` LTD", &b1, &a1)]);
+        let out = run_from_strs(&aba_md, &base_md, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        assert!(
+            out.markdown
+                .contains("a \\*\\_\\[\\<\\|\\>\\]\\_\\\\\\` ltd")
+        );
+        assert!(out.markdown.contains("R \\*\\_\\[\\<\\|\\>\\]\\_\\\\\\` 1"));
+        assert_eq!(md_escape("a\nb\tc"), "a b c");
+    }
+
+    #[test]
+    fn verifies_artifact_digests_and_detects_tampering() {
+        let (aba, b1, a1, _, _) = sample_aba();
+        let base = mk_baseline_refs(&[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-1042"))]);
+        let out = run_from_strs(&aba, &base, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        let art_str = pyjson::pretty(&out.json);
+        let ok = verify_artifact_from_strs(&art_str, &aba, &base, None).unwrap();
+        assert!(
+            ok.json.at("status").is_str("PASS") && ok.json.at("verified").as_bool() == Some(true)
+        );
+        let stale_aba =
+            verify_artifact_from_strs(&art_str, &aba.replace("INV-1042", "INV-9999"), &base, None)
+                .unwrap();
+        assert!(
+            stale_aba.json.at("status").is_str("BLOCKED")
+                && stale_aba.json.at("aba_sha_matches").as_bool() == Some(false)
+        );
+        let stale_cb = verify_artifact_from_strs(&art_str, &aba, &base, Some("{}")).unwrap();
+        assert!(
+            stale_cb.json.at("status").is_str("BLOCKED")
+                && stale_cb.json.at("callbacks_sha_matches").as_bool() == Some(false)
+        );
+        let tampered = verify_artifact_from_strs(
+            &art_str.replacen("\"PASS\"", "\"REVIEW\"", 1),
+            &aba,
+            &base,
+            None,
+        )
+        .unwrap();
+        assert!(
+            tampered.json.at("status").is_str("BLOCKED")
+                && tampered.json.at("result_sha_matches").as_bool() == Some(false)
+        );
+    }
+
+    #[test]
+    fn verifies_artifact_with_callbacks_and_rejects_missing_fields() {
+        let (aba, b1, a1, _, _) = sample_aba();
+        let base = mk_baseline_refs(&[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-1042"))]);
+        let cb = mk_callbacks(vec![]);
+        let out = run_from_strs(&aba, &base, Some(&cb), Some("2026-12-09T12:00:00Z")).unwrap();
+        let art = pyjson::pretty(&out.json);
+        let ok = verify_artifact_from_strs(&art, &aba, &base, Some(&cb)).unwrap();
+        assert!(
+            ok.json.at("status").is_str("PASS")
+                && ok.json.at("callbacks_sha_matches").as_bool() == Some(true)
+        );
+        for bad in [
+            "bad",
+            r#"{"schema_version":1}"#,
+            r#"{"schema_version":1,"status":"PASS"}"#,
+            r#"{"schema_version":1,"status":"PASS","hold_active":false,"verification_as_of_utc":"2026-12-09T12:00:00Z","aba_sha256":"a","baseline_sha256":"b"}"#,
+        ] {
+            assert!(
+                verify_artifact_from_strs(bad, &aba, &base, None).is_err(),
+                "{bad}"
+            );
+        }
     }
 }

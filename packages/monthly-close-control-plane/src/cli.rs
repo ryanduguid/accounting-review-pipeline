@@ -400,6 +400,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--aba",
                 "--baseline",
                 "--callbacks",
+                "--as-of",
+                "--verify-artifact",
                 "--out-json",
                 "--out-md",
             ],
@@ -1373,13 +1375,20 @@ fn run_payment_check(args: &Arguments) -> Result<i32> {
     let callbacks = args.optional_path("--callbacks");
     let out_json = args.optional_path("--out-json");
     let out_md = args.optional_path("--out-md");
-    let output = crate::payment_check::run_file(
-        &args.path("--aba"),
-        &args.path("--baseline"),
-        callbacks.as_deref(),
-        out_json.as_deref(),
-        out_md.as_deref(),
-    )?;
+    let as_of = args.optional_literal("--as-of")?;
+    let verify_artifact = args.optional_path("--verify-artifact");
+    let aba_path = args.path("--aba");
+    let baseline_path = args.path("--baseline");
+    let cfg = crate::payment_check::RunConfig {
+        aba_path: &aba_path,
+        baseline_path: &baseline_path,
+        callbacks_path: callbacks.as_deref(),
+        out_json: out_json.as_deref(),
+        out_md: out_md.as_deref(),
+        as_of: as_of.as_deref(),
+        verify_artifact: verify_artifact.as_deref(),
+    };
+    let output = crate::payment_check::run_file(&cfg)?;
     crate::outln!("{}", pyjson::dumps(&output.json, true));
     Ok(status_exit(&output.json))
 }

@@ -66,15 +66,19 @@ fn make_aba(rows: &[(&str, &str, &str, u64, &str, &str)], t_bsb: &str, t_acct: &
     lines.join("\n") + "\n"
 }
 
-fn write_baseline(path: &Path, entries: &[(&str, &str, &str)]) {
+fn write_baseline_refs(path: &Path, entries: &[(&str, &str, &str, Option<&str>)]) {
     let arr: Vec<Json> = entries
         .iter()
-        .map(|(title, b, a)| {
-            Json::object([
+        .map(|(title, b, a, sref)| {
+            let mut obj = Json::object([
                 ("account_title", Json::str(title)),
                 ("bsb", Json::str(b)),
                 ("account_number", Json::str(a)),
-            ])
+            ]);
+            if let Some(r) = sref {
+                obj.set("supplier_ref", Json::str(r));
+            }
+            obj
         })
         .collect();
     fs::write(
@@ -88,6 +92,11 @@ fn write_baseline(path: &Path, entries: &[(&str, &str, &str)]) {
         ),
     )
     .unwrap();
+}
+
+fn write_baseline(path: &Path, entries: &[(&str, &str, &str)]) {
+    let refs: Vec<_> = entries.iter().map(|&(t, b, a)| (t, b, a, None)).collect();
+    write_baseline_refs(path, &refs);
 }
 
 fn assert_clean_outputs(out: &Output, files: &[&Path], secrets: &[&str]) {
@@ -104,23 +113,26 @@ fn assert_clean_outputs(out: &Output, files: &[&Path], secrets: &[&str]) {
 }
 
 #[test]
-fn cli_payment_check_help_and_clean_pass() {
+fn cli_payment_check_help_lists_options() {
     let help = run_cli(&["payment-check", "--help"]);
     assert_eq!(help.status.code(), Some(0));
-    let help_text = String::from_utf8(help.stdout).unwrap();
-    assert!(help_text.contains("--aba"));
-    assert!(help_text.contains("--baseline"));
-    assert!(help_text.contains("--callbacks"));
+    let txt = String::from_utf8(help.stdout).unwrap();
+    for flag in [
+        "--aba",
+        "--baseline",
+        "--callbacks",
+        "--as-of",
+        "--verify-artifact",
+    ] {
+        assert!(txt.contains(flag), "missing {flag}");
+    }
+}
 
-    let dir = TempDir::new();
+fn write_clean_batch(path: &Path) -> [String; 4] {
     let (b1, a1) = (syn_bsb("062", "000"), syn_acct("112", "233445"));
     let (tb, ta) = (syn_bsb("082", "001"), syn_acct("998", "877665"));
-    let aba_path = dir.join("batch.aba");
-    let base_path = dir.join("baseline.json");
-    let out_json = dir.join("report.json");
-    let out_md = dir.join("report.md");
     fs::write(
-        &aba_path,
+        path,
         make_aba(
             &[(
                 &b1,
@@ -135,25 +147,58 @@ fn cli_payment_check_help_and_clean_pass() {
         ),
     )
     .unwrap();
-    write_baseline(&base_path, &[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+    [b1, a1, tb, ta]
+}
+
+#[test]
+fn cli_payment_check_clean_pass() {
+    let dir = TempDir::new();
+    let (aba_p, base_p, out_j, out_m) = (
+        dir.join("batch.aba"),
+        dir.join("baseline.json"),
+        dir.join("report.json"),
+        dir.join("report.md"),
+    );
+    let [b1, a1, tb, ta] = write_clean_batch(&aba_p);
+    write_baseline_refs(
+        &base_p,
+        &[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-801"))],
+    );
     let res = run_cli(&[
         "payment-check",
         "--aba",
-        aba_path.to_str().unwrap(),
+        aba_p.to_str().unwrap(),
         "--baseline",
-        base_path.to_str().unwrap(),
+        base_p.to_str().unwrap(),
+        "--as-of",
+        "2026-12-09T12:00:00Z",
         "--out-json",
-        out_json.to_str().unwrap(),
+        out_j.to_str().unwrap(),
         "--out-md",
-        out_md.to_str().unwrap(),
+        out_m.to_str().unwrap(),
     ]);
     assert_eq!(res.status.code(), Some(0), "{res:?}");
     assert!(String::from_utf8_lossy(&res.stdout).contains("\"status\": \"PASS\""));
     assert_clean_outputs(
         &res,
-        &[&out_json, &out_md],
+        &[&out_j, &out_m],
         &[&b1, &a1, &tb, &ta, &b1.replace('-', "")],
     );
+}
+
+#[test]
+fn cli_payment_check_title_only_forces_review() {
+    let dir = TempDir::new();
+    let (aba_p, base_p, out_j) = (
+        dir.join("batch.aba"),
+        dir.join("baseline.json"),
+        dir.join("report.json"),
+    );
+    let [b1, a1, _, _] = write_clean_batch(&aba_p);
+    write_baseline(&base_p, &[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+    let title_only = run_payment_cli(&aba_p, &base_p, None, &out_j);
+    assert_eq!(title_only.status.code(), Some(2), "{title_only:?}");
+    assert!(String::from_utf8_lossy(&title_only.stdout).contains("MUTABLE_ACCOUNT_TITLE_WARNING"));
 }
 
 fn signoff_record(journal: &Path, art: &Path, ev: &str, status: &str) -> Output {
@@ -204,6 +249,8 @@ fn run_payment_cli(aba: &Path, base: &Path, cb: Option<&Path>, out_json: &Path) 
         aba.to_str().unwrap(),
         "--baseline",
         base.to_str().unwrap(),
+        "--as-of",
+        "2026-12-09T12:00:00Z",
         "--out-json",
         out_json.to_str().unwrap(),
     ];
@@ -211,6 +258,18 @@ fn run_payment_cli(aba: &Path, base: &Path, cb: Option<&Path>, out_json: &Path) 
         args.extend(["--callbacks", p.to_str().unwrap()]);
     }
     run_cli(&args)
+}
+
+fn verify_artifact_cli(aba: &Path, base: &Path, artifact: &Path) -> Output {
+    run_cli(&[
+        "payment-check",
+        "--aba",
+        aba.to_str().unwrap(),
+        "--baseline",
+        base.to_str().unwrap(),
+        "--verify-artifact",
+        artifact.to_str().unwrap(),
+    ])
 }
 
 fn setup_changed_fixture(
@@ -311,6 +370,7 @@ fn cli_payment_check_callback_verified_allows_signoff() {
     let v_doc = fs::read_to_string(&out_json).unwrap();
     assert!(v_doc.contains(CODE_CALLBACK_VERIFIED));
     assert!(v_doc.contains("structured practitioner attestation only"));
+    assert!(v_doc.contains("callback_id uniqueness is file-local"));
     assert!(!v_doc.contains(CODE_HOLD_BANK_DETAIL_CHANGE));
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     assert_clean_outputs(&verified, &[&out_json], &refs);
@@ -394,10 +454,13 @@ fn cli_signoff_rejects_stale_payment_check_after_aba_mutation() {
         dir.join("pay.json"),
         dir.join("signoff.jsonl"),
     );
-    write_baseline(&base_p, &[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
-    let mk = |cents| {
+    write_baseline_refs(
+        &base_p,
+        &[("Lumbridge Civil Pty Ltd", &b1, &a1, Some("INV-801"))],
+    );
+    let mk = |c| {
         make_aba(
-            &[(&b1, &a1, "50", cents, "LUMBRIDGE CIVIL PTY LTD", "INV-801")],
+            &[(&b1, &a1, "50", c, "LUMBRIDGE CIVIL PTY LTD", "INV-801")],
             &tb,
             &ta,
         )
@@ -411,13 +474,70 @@ fn cli_signoff_rejects_stale_payment_check_after_aba_mutation() {
         assert_eq!(signoff_record(&jnl, &out_j, ev, st).status.code(), Some(0));
     }
     assert_eq!(signoff_verify(&jnl, &out_j).status.code(), Some(0));
-    fs::write(&aba_p, mk(240_001)).unwrap();
     assert_eq!(
-        run_payment_cli(&aba_p, &base_p, None, &out_j).status.code(),
+        verify_artifact_cli(&aba_p, &base_p, &out_j).status.code(),
         Some(0)
     );
-    let stale = signoff_verify(&jnl, &out_j);
-    assert_eq!(stale.status.code(), Some(2), "{stale:?}");
-    let out = String::from_utf8_lossy(&stale.stdout);
-    assert!(out.contains("\"stale\": true") && out.contains("\"approval_valid\": false"));
+    let unchanged = fs::read(&out_j).unwrap();
+    fs::write(&aba_p, mk(240_001)).unwrap();
+    assert_eq!(fs::read(&out_j).unwrap(), unchanged);
+    let stale_src = verify_artifact_cli(&aba_p, &base_p, &out_j);
+    assert_eq!(stale_src.status.code(), Some(2), "{stale_src:?}");
+    let txt = String::from_utf8_lossy(&stale_src.stdout);
+    assert!(txt.contains("\"stale\": true") && txt.contains("\"aba_sha_matches\": false"));
+    fs::write(
+        &out_j,
+        String::from_utf8(unchanged)
+            .unwrap()
+            .replacen("240000", "240001", 1),
+    )
+    .unwrap();
+    let stale_signoff = signoff_verify(&jnl, &out_j);
+    assert_eq!(stale_signoff.status.code(), Some(2), "{stale_signoff:?}");
+    assert!(String::from_utf8_lossy(&stale_signoff.stdout).contains("\"stale\": true"));
+}
+
+#[test]
+fn cli_payment_check_as_of_rejects_expired_and_future_callbacks() {
+    let dir = TempDir::new();
+    let (aba_path, base_path, out_json, aba_bytes, secrets) = setup_changed_fixture(&dir);
+    let cb_path = dir.join("cb.json");
+    let tuple_sha = compute_destination_tuple_sha256(
+        "falador freight pty ltd",
+        &secrets[1],
+        &secrets[2],
+        "FALADOR FREIGHT PTY LTD",
+    );
+    let base_bytes = fs::read(&base_path).unwrap();
+    write_callback(
+        &cb_path,
+        "falador freight pty ltd",
+        &tuple_sha,
+        &sha256(aba_bytes.as_bytes()),
+        &sha256(&base_bytes),
+    );
+    for (as_of, exp_cb_status) in [
+        ("2026-12-11T00:00:00Z", "expired_callback"),
+        ("2026-12-09T09:00:00Z", "future_callback"),
+    ] {
+        let out = run_cli(&[
+            "payment-check",
+            "--aba",
+            aba_path.to_str().unwrap(),
+            "--baseline",
+            base_path.to_str().unwrap(),
+            "--callbacks",
+            cb_path.to_str().unwrap(),
+            "--as-of",
+            as_of,
+            "--out-json",
+            out_json.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(2), "{as_of}: {out:?}");
+        let doc = fs::read_to_string(&out_json).unwrap();
+        assert!(
+            doc.contains(CODE_HOLD_BANK_DETAIL_CHANGE) && doc.contains(exp_cb_status),
+            "{doc}"
+        );
+    }
 }
