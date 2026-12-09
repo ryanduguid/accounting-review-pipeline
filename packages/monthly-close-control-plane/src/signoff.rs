@@ -817,6 +817,7 @@ mod tests {
         assert!(read_regular_bytes(&dir.0, "artifact").is_err());
         assert!(read_regular_bytes(&dir.join("missing"), "artifact").is_err());
         assert!(unresolved_holds(br#"{"findings":[{"code":"INFO"}]}"#).is_empty());
+        assert!(unresolved_holds(br#"{}"#).is_empty());
         assert!(JournalLock::acquire(&dir.join("missing/j.jsonl")).is_err());
         assert!(write_journal_atomic(&dir.join("missing/j.jsonl"), b"x").is_err());
         assert!(write_journal_atomic(&dir.0, b"x").is_err());
