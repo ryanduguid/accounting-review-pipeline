@@ -1000,6 +1000,20 @@ fn lodgement_matches_ref(norm_lodg: &str, expected_ref: &str) -> bool {
     false
 }
 
+fn count_matching_supplier_refs(
+    norm_lodg: &str,
+    baseline: &BTreeMap<String, BaselineEntry>,
+) -> usize {
+    baseline
+        .values()
+        .filter(|e| {
+            e.supplier_ref
+                .as_deref()
+                .is_some_and(|r| lodgement_matches_ref(norm_lodg, r))
+        })
+        .count()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdentityCheck {
     IndependentRefVerified,
@@ -1007,28 +1021,13 @@ enum IdentityCheck {
     IdentityMismatch,
 }
 
-fn check_baseline_identity(
-    entry: &BaselineEntry,
-    lodgement_ref: &str,
-    baseline: &BTreeMap<String, BaselineEntry>,
-) -> IdentityCheck {
+fn check_baseline_identity(entry: &BaselineEntry, lodgement_ref: &str) -> IdentityCheck {
     let norm = normalise_lodgement_ref(lodgement_ref);
     let prefix_ok = entry
         .expected_lodgement_prefix
         .as_deref()
         .is_none_or(|p| norm.starts_with(p));
     if !prefix_ok {
-        return IdentityCheck::IdentityMismatch;
-    }
-    let matching_refs = baseline
-        .values()
-        .filter(|e| {
-            e.supplier_ref
-                .as_deref()
-                .is_some_and(|r| lodgement_matches_ref(&norm, r))
-        })
-        .count();
-    if matching_refs > 1 {
         return IdentityCheck::IdentityMismatch;
     }
     match entry.supplier_ref.as_deref() {
@@ -1162,7 +1161,25 @@ fn evaluate_matched_bank(
     )
 }
 
+fn identity_mismatch_eval(detail: AbaDetail) -> RecordEvaluation {
+    plain_eval(
+        detail,
+        GateStatus::HoldBankDetailChange,
+        "supplier_identity_mismatch",
+        "supplier_identity_mismatch",
+        None,
+        "none",
+        format!(
+            "{CODE_SUPPLIER_IDENTITY_MISMATCH}: ABA lodgement reference does not match baseline supplier reference; hold active."
+        ),
+    )
+}
+
 fn evaluate_record(detail: AbaDetail, ctx: &EvalCtx<'_>) -> RecordEvaluation {
+    let norm_lodg = normalise_lodgement_ref(&detail.lodgement_ref);
+    if count_matching_supplier_refs(&norm_lodg, ctx.baseline) > 1 {
+        return identity_mismatch_eval(detail);
+    }
     let Some(entry) = ctx.baseline.get(&detail.payee_key) else {
         return evaluate_hold_or_callback(
             detail,
@@ -1172,29 +1189,14 @@ fn evaluate_record(detail: AbaDetail, ctx: &EvalCtx<'_>) -> RecordEvaluation {
             ctx,
         );
     };
-    let (identity_status, identity_warning) = match check_baseline_identity(
-        entry,
-        &detail.lodgement_ref,
-        ctx.baseline,
-    ) {
-        IdentityCheck::IndependentRefVerified => ("verified_supplier_ref", None),
-        IdentityCheck::MutableTitleOnly => {
-            ("mutable_account_title_only", Some(MUTABLE_TITLE_WARNING))
-        }
-        IdentityCheck::IdentityMismatch => {
-            return plain_eval(
-                detail,
-                GateStatus::HoldBankDetailChange,
-                "supplier_identity_mismatch",
-                "supplier_identity_mismatch",
-                None,
-                "none",
-                format!(
-                    "{CODE_SUPPLIER_IDENTITY_MISMATCH}: ABA lodgement reference does not match baseline supplier reference; hold active."
-                ),
-            );
-        }
-    };
+    let (identity_status, identity_warning) =
+        match check_baseline_identity(entry, &detail.lodgement_ref) {
+            IdentityCheck::IndependentRefVerified => ("verified_supplier_ref", None),
+            IdentityCheck::MutableTitleOnly => {
+                ("mutable_account_title_only", Some(MUTABLE_TITLE_WARNING))
+            }
+            IdentityCheck::IdentityMismatch => return identity_mismatch_eval(detail),
+        };
     if entry.bank_detail_sha256 == detail.bank_detail_sha256 {
         return evaluate_matched_bank(detail, identity_status, identity_warning, ctx);
     }
@@ -1599,7 +1601,21 @@ fn md_escape(text: &str) -> String {
             out.push(' ');
         } else if matches!(
             ch,
-            '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '|' | '~' | ':'
+            '\\' | '`'
+                | '*'
+                | '_'
+                | '['
+                | ']'
+                | '('
+                | ')'
+                | '<'
+                | '>'
+                | '|'
+                | '~'
+                | ':'
+                | '&'
+                | '.'
+                | '@'
         ) {
             out.push('\\');
             out.push(ch);
@@ -1983,35 +1999,40 @@ pub struct RunConfig<'a> {
     pub verify_artifact: Option<&'a Path>,
 }
 
-fn recompute_artifact_core_sha256(doc: &Json) -> Result<(String, String)> {
+fn parse_control_status(raw: &str) -> Result<&'static str> {
+    match raw {
+        "PASS" => Ok("PASS"),
+        "REVIEW" => Ok("REVIEW"),
+        "BLOCKED" => Ok("BLOCKED"),
+        _ => Err("artifact status must be PASS, REVIEW or BLOCKED".into()),
+    }
+}
+
+fn recompute_artifact_digests(doc: &Json) -> Result<(&'static str, String, String)> {
     let req_str = |k: &str| {
         doc.get(k)
             .and_then(Json::as_pystr)
             .and_then(pyjson::PyStr::to_utf8)
             .ok_or_else(|| format!("artifact missing string '{k}'"))
     };
-    let req_bool = |k: &str| {
-        doc.get(k)
-            .and_then(Json::as_bool)
-            .ok_or_else(|| format!("artifact missing boolean '{k}'"))
-    };
     let req_key = |k: &str| {
         doc.get(k)
             .cloned()
             .ok_or_else(|| format!("artifact missing '{k}'"))
     };
-    let status = req_str("status")?;
-    let core = Json::object([
-        ("status", Json::str(&status)),
-        ("hold_active", Json::Bool(req_bool("hold_active")?)),
+    let status = parse_control_status(&req_str("status")?)?;
+    let hold = doc
+        .get("hold_active")
+        .and_then(Json::as_bool)
+        .ok_or("artifact missing boolean 'hold_active'")?;
+    let as_of = req_str("verification_as_of_utc")?;
+    let body = [
+        ("status", Json::str(status)),
+        ("hold_active", Json::Bool(hold)),
         ("review_notice", Json::str(&req_str("review_notice")?)),
         (
             "digest_scope_notice",
             Json::str(&req_str("digest_scope_notice")?),
-        ),
-        (
-            "verification_as_of_utc",
-            Json::str(&req_str("verification_as_of_utc")?),
         ),
         ("aba_sha256", Json::str(&req_str("aba_sha256")?)),
         ("baseline_sha256", Json::str(&req_str("baseline_sha256")?)),
@@ -2022,8 +2043,19 @@ fn recompute_artifact_core_sha256(doc: &Json) -> Result<(String, String)> {
         ("warnings", req_key("warnings")?),
         ("records", req_key("records")?),
         ("findings", req_key("findings")?),
-    ]);
-    Ok((status, crate::sha256(pyjson::dumps(&core, true).as_bytes())))
+    ];
+    let body_sha = crate::sha256(pyjson::dumps(&Json::object(body.clone()), true).as_bytes());
+    let mut full = Vec::with_capacity(14);
+    full.extend_from_slice(&body[..4]);
+    full.push(("verification_as_of_utc", Json::str(&as_of)));
+    full.extend_from_slice(&body[4..]);
+    let full_obj = Json::Object(
+        full.into_iter()
+            .map(|(k, v)| (pyjson::PyStr::from(k), v))
+            .collect(),
+    );
+    let res_sha = crate::sha256(pyjson::dumps(&full_obj, true).as_bytes());
+    Ok((status, res_sha, body_sha))
 }
 
 fn check_callbacks_fresh(
@@ -2067,46 +2099,50 @@ fn check_callbacks_fresh(
 
 fn artifact_verify_status(
     integrity_valid: bool,
+    live_eval_matches: bool,
     callbacks_fresh: bool,
     payment_status: &str,
 ) -> (&'static str, &'static str, &'static str) {
-    if !integrity_valid || !callbacks_fresh {
+    if !integrity_valid || !live_eval_matches || !callbacks_fresh {
         (
             "BLOCKED",
             if integrity_valid { "VALID" } else { "INVALID" },
-            "Artifact digests do not match live inputs, result_sha256 failed or a verified callback expired; workpaper is stale or tampered.",
+            "Artifact digests, live control re-evaluation or callback freshness failed; workpaper is stale or tampered.",
         )
     } else if payment_status == "PASS" {
         (
             "PASS",
             "VALID",
-            "Artifact integrity valid, callbacks fresh and preserved payment control status is PASS.",
+            "Artifact integrity valid, live controls match, callbacks fresh and preserved payment control status is PASS.",
         )
     } else if payment_status == "REVIEW" {
         (
             "REVIEW",
             "VALID",
-            "Artifact integrity valid and fresh, but preserved payment control status is REVIEW; review flags remain.",
+            "Artifact integrity valid, live controls match and fresh, but preserved payment control status is REVIEW; review flags remain.",
         )
     } else {
         (
             "BLOCKED",
             "VALID",
-            "Artifact integrity valid, but preserved payment control status is BLOCKED; blocking hold active.",
+            "Artifact integrity valid and live controls match, but preserved payment control status is BLOCKED; blocking hold active.",
         )
     }
 }
 
-fn verify_artifact_from_strs(
-    art_raw: &str,
+struct LiveVerifyInputs<'a> {
+    doc: &'a Json,
+    aba_raw: &'a str,
+    baseline_raw: &'a str,
+    callbacks_raw: Option<&'a str>,
+}
+
+fn check_input_digests(
+    doc: &Json,
     aba_raw: &str,
     baseline_raw: &str,
     callbacks_raw: Option<&str>,
-    as_of: Option<&str>,
-) -> Result<PaymentCheckOutput> {
-    let doc = pyjson::loads(art_raw).map_err(|_| "invalid payment-check artifact JSON")?;
-    check_schema_v1(&doc, "artifact")?;
-    let (as_of_utc_secs, verify_as_of_utc) = resolve_as_of_utc(as_of)?;
+) -> (bool, bool, bool) {
     let (live_aba, live_base) = (
         crate::sha256(aba_raw.as_bytes()),
         crate::sha256(baseline_raw.as_bytes()),
@@ -2121,38 +2157,161 @@ fn verify_artifact_from_strs(
         (Some(h), Some(v)) => v.is_str(h),
         _ => false,
     };
-    let (payment_status, expected_res) = recompute_artifact_core_sha256(&doc)?;
-    let res_match = doc
-        .get("result_sha256")
-        .is_some_and(|v| v.is_str(&expected_res));
-    let integrity_valid = aba_match && base_match && cb_match && res_match;
-    let callbacks_fresh = match callbacks_raw {
-        Some(cb_raw) if cb_match => check_callbacks_fresh(&doc, aba_raw, cb_raw, as_of_utc_secs)?,
-        Some(_) => false,
+    (aba_match, base_match, cb_match)
+}
+
+fn check_live_snapshot(
+    inp: &LiveVerifyInputs<'_>,
+    payment_status: &str,
+    doc_body_sha: &str,
+    verify_as_of_utc: &str,
+    as_of_utc_secs: i64,
+) -> Result<(bool, bool, bool)> {
+    let live_now = run_from_strs(
+        inp.aba_raw,
+        inp.baseline_raw,
+        inp.callbacks_raw,
+        Some(verify_as_of_utc),
+    )?;
+    let (_, _, live_body_sha) = recompute_artifact_digests(&live_now.json)?;
+    let live_eval_matches =
+        live_body_sha == doc_body_sha && live_now.json.at("status").is_str(payment_status);
+    let callbacks_fresh = match inp.callbacks_raw {
+        Some(cb_raw) => check_callbacks_fresh(inp.doc, inp.aba_raw, cb_raw, as_of_utc_secs)?,
         None => true,
     };
-    let stale = !integrity_valid || !callbacks_fresh;
-    let (status, integrity_str, reason) =
-        artifact_verify_status(integrity_valid, callbacks_fresh, &payment_status);
-    Ok(PaymentCheckOutput {
+    let art_as_of = inp
+        .doc
+        .get("verification_as_of_utc")
+        .and_then(Json::as_pystr)
+        .and_then(pyjson::PyStr::to_utf8)
+        .unwrap_or_default();
+    let art_snapshot_valid =
+        if parse_iso8601_utc(&art_as_of, "verification_as_of_utc", "artifact").is_ok() {
+            let live_art = run_from_strs(
+                inp.aba_raw,
+                inp.baseline_raw,
+                inp.callbacks_raw,
+                Some(&art_as_of),
+            )?;
+            live_art
+                .json
+                .at("result_sha256")
+                .as_pystr()
+                .and_then(pyjson::PyStr::to_utf8)
+                .is_some_and(|h| inp.doc.get("result_sha256").is_some_and(|v| v.is_str(&h)))
+        } else {
+            art_as_of.contains("***") && live_eval_matches
+        };
+    Ok((art_snapshot_valid, live_eval_matches, callbacks_fresh))
+}
+
+struct VerifyArtifactReport<'a> {
+    status: &'a str,
+    integrity_str: &'a str,
+    payment_status: &'a str,
+    stale: bool,
+    aba_match: bool,
+    base_match: bool,
+    cb_match: bool,
+    callbacks_fresh: bool,
+    res_match: bool,
+    live_eval_matches: bool,
+    verify_as_of_scrubbed: &'a str,
+    reason: &'a str,
+}
+
+fn build_verify_artifact_output(rep: VerifyArtifactReport<'_>) -> PaymentCheckOutput {
+    PaymentCheckOutput {
         json: Json::object([
             ("schema_version", Json::int(SCHEMA_VERSION)),
             ("action", Json::str("verify_artifact")),
-            ("status", Json::str(status)),
-            ("artifact_integrity", Json::str(integrity_str)),
-            ("payment_control_status", Json::str(&payment_status)),
-            ("verified", Json::Bool(status == "PASS")),
-            ("stale", Json::Bool(stale)),
-            ("aba_sha_matches", Json::Bool(aba_match)),
-            ("baseline_sha_matches", Json::Bool(base_match)),
-            ("callbacks_sha_matches", Json::Bool(cb_match)),
-            ("callbacks_fresh", Json::Bool(callbacks_fresh)),
-            ("result_sha_matches", Json::Bool(res_match)),
-            ("verification_as_of_utc", Json::str(&verify_as_of_utc)),
-            ("reason", Json::str(reason)),
+            ("status", Json::str(rep.status)),
+            ("artifact_integrity", Json::str(rep.integrity_str)),
+            ("payment_control_status", Json::str(rep.payment_status)),
+            ("verified", Json::Bool(rep.status == "PASS")),
+            ("stale", Json::Bool(rep.stale)),
+            ("aba_sha_matches", Json::Bool(rep.aba_match)),
+            ("baseline_sha_matches", Json::Bool(rep.base_match)),
+            ("callbacks_sha_matches", Json::Bool(rep.cb_match)),
+            ("callbacks_fresh", Json::Bool(rep.callbacks_fresh)),
+            ("result_sha_matches", Json::Bool(rep.res_match)),
+            ("live_evaluation_matches", Json::Bool(rep.live_eval_matches)),
+            (
+                "verification_as_of_utc",
+                Json::str(rep.verify_as_of_scrubbed),
+            ),
+            ("reason", Json::str(rep.reason)),
         ]),
         markdown: String::new(),
-    })
+    }
+}
+
+fn evaluate_artifact_live(
+    inp: &LiveVerifyInputs<'_>,
+    sha_ok: bool,
+    art_info: (&str, &str),
+    as_of: (&str, i64),
+) -> Result<(bool, bool, bool)> {
+    if sha_ok {
+        return check_live_snapshot(inp, art_info.0, art_info.1, as_of.0, as_of.1);
+    }
+    Ok((false, false, inp.callbacks_raw.is_none()))
+}
+
+fn verify_artifact_from_strs(
+    art_raw: &str,
+    aba_raw: &str,
+    baseline_raw: &str,
+    callbacks_raw: Option<&str>,
+    as_of: Option<&str>,
+) -> Result<PaymentCheckOutput> {
+    let doc = pyjson::loads(art_raw).map_err(|_| "invalid payment-check artifact JSON")?;
+    check_schema_v1(&doc, "artifact")?;
+    let (payment_status, expected_res, doc_body_sha) = recompute_artifact_digests(&doc)?;
+    let (as_of_utc_secs, verify_as_of_utc) = resolve_as_of_utc(as_of)?;
+    let secrets = collect_sensitive_tokens(&parse_aba(aba_raw)?, &parse_baseline(baseline_raw)?);
+    let verify_as_of_scrubbed = scrub_text(&verify_as_of_utc, &secrets);
+    let (aba_match, base_match, cb_match) =
+        check_input_digests(&doc, aba_raw, baseline_raw, callbacks_raw);
+    let res_match = doc
+        .get("result_sha256")
+        .is_some_and(|v| v.is_str(&expected_res));
+    let inp = LiveVerifyInputs {
+        doc: &doc,
+        aba_raw,
+        baseline_raw,
+        callbacks_raw,
+    };
+    let sha_ok = aba_match && base_match && cb_match;
+    let (art_ok, live_eval_matches, callbacks_fresh) = evaluate_artifact_live(
+        &inp,
+        sha_ok,
+        (payment_status, &doc_body_sha),
+        (&verify_as_of_utc, as_of_utc_secs),
+    )?;
+    let integrity_valid = sha_ok && res_match && art_ok;
+    let stale = !integrity_valid || !live_eval_matches || !callbacks_fresh;
+    let (status, integrity_str, reason) = artifact_verify_status(
+        integrity_valid,
+        live_eval_matches,
+        callbacks_fresh,
+        payment_status,
+    );
+    Ok(build_verify_artifact_output(VerifyArtifactReport {
+        status,
+        integrity_str,
+        payment_status,
+        stale,
+        aba_match,
+        base_match,
+        cb_match,
+        callbacks_fresh,
+        res_match,
+        live_eval_matches,
+        verify_as_of_scrubbed: &verify_as_of_scrubbed,
+        reason,
+    }))
 }
 
 pub fn run_file(cfg: &RunConfig<'_>) -> Result<PaymentCheckOutput> {
@@ -3176,6 +3335,60 @@ mod tests {
     }
 
     #[test]
+    fn holds_absent_payee_on_ambiguous_supplier_ref_even_with_callback() {
+        let (_, b1, a1, tb, ta) = sample_aba();
+        let ref_base = mk_baseline_refs(&[
+            ("Lumbridge Civil Pty Ltd", &b1, &a1, Some("SUP-1")),
+            (
+                "Falador Freight Pty Ltd",
+                &syn_bsb("063", "000"),
+                "556677",
+                Some("SUP-2"),
+            ),
+        ]);
+        let dtl = dtl_line(
+            (&b1, &a1),
+            (" ", "50"),
+            100,
+            "UNKNOWN NEW SUPPLIER",
+            "SUP-1 SUP-2",
+            (&tb, &ta),
+        );
+        let aba_ambig = [hdr_line("091226"), dtl, trl_line(100, 100, 0, 1)].join("\n");
+        let t = compute_destination_tuple_sha256(
+            "unknown new supplier",
+            &b1,
+            &a1,
+            "UNKNOWN NEW SUPPLIER",
+        );
+        let (b, bh) = (
+            crate::sha256(aba_ambig.as_bytes()),
+            crate::sha256(ref_base.as_bytes()),
+        );
+        let cb = mk_callbacks(vec![cb_item(
+            ("cb-ambig", "p1", false),
+            ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z"),
+            (&t, &b, &bh),
+        )]);
+        let out = run_from_strs(
+            &aba_ambig,
+            &ref_base,
+            Some(&cb),
+            Some("2026-12-09T12:00:00Z"),
+        )
+        .unwrap();
+        assert!(
+            out.json.at("status").is_str("BLOCKED")
+                && out.json.at("hold_active").as_bool() == Some(true)
+        );
+        let f0 = &out.json.at("findings").as_array().unwrap()[0];
+        assert!(
+            f0.at("code").is_str(CODE_HOLD_BANK_DETAIL_CHANGE)
+                && f0.at("subcode").is_str(CODE_SUPPLIER_IDENTITY_MISMATCH)
+        );
+    }
+
+    #[test]
     fn scrubs_hyphenated_compact_accounts_reel_date_and_timestamps() {
         let (b1, tb, ta) = (
             syn_bsb("062", "000"),
@@ -3257,8 +3470,34 @@ mod tests {
         assert!(out.markdown.contains("R \\~\\(a\\)\\:\\~ \\`1"));
         assert_eq!(
             md_escape("~~strike~~ https://evil.example \u{202E}rtl\n\t"),
-            "\\~\\~strike\\~\\~ https\\://evil.example  rtl  "
+            "\\~\\~strike\\~\\~ https\\://evil\\.example  rtl  "
         );
+    }
+
+    #[test]
+    fn escapes_entities_and_autolink_domains_in_markdown() {
+        assert_eq!(
+            md_escape("&rlm; &#x202e; www.evil.example user@evil.example"),
+            "\\&rlm; \\&#x202e; www\\.evil\\.example user\\@evil\\.example"
+        );
+        let (_, b1, a1, tb, ta) = sample_aba();
+        let dtl = dtl_line(
+            (&b1, &a1),
+            (" ", "50"),
+            100,
+            "WWW.EVIL.EXAMPLE &rlm; &#x202e;",
+            "user@evil.example",
+            (&tb, &ta),
+        );
+        let aba_e = [hdr_line("091226"), dtl, trl_line(100, 100, 0, 1)].join("\n");
+        let base_e = mk_baseline_tuple(&[("WWW.EVIL.EXAMPLE &rlm; &#x202e;", &b1, &a1)]);
+        let out_e = run_from_strs(&aba_e, &base_e, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        assert!(
+            out_e
+                .markdown
+                .contains("www\\.evil\\.example \\&rlm; \\&#x202e;")
+        );
+        assert!(out_e.markdown.contains("user\\@evil\\.example"));
     }
 
     #[test]
@@ -3385,6 +3624,11 @@ mod tests {
             ok.json.at("status").is_str("PASS")
                 && ok.json.at("callbacks_sha_matches").as_bool() == Some(true)
         );
+        let missing_cb = verify_artifact_from_strs(&art, &aba, &base, None, None).unwrap();
+        assert!(
+            missing_cb.json.at("status").is_str("BLOCKED")
+                && missing_cb.json.at("callbacks_sha_matches").as_bool() == Some(false)
+        );
         let mut crafted = out.json.clone();
         crafted.set(
             "records",
@@ -3398,12 +3642,79 @@ mod tests {
             "bad",
             r#"{"schema_version":1}"#,
             r#"{"schema_version":1,"status":"PASS"}"#,
+            r#"{"schema_version":1,"status":"OVERRIDE_OK","hold_active":false,"review_notice":"r","digest_scope_notice":"d","verification_as_of_utc":"2026-12-09T12:00:00Z","aba_sha256":"a","baseline_sha256":"b"}"#,
             r#"{"schema_version":1,"status":"PASS","hold_active":false,"review_notice":"r","digest_scope_notice":"d","verification_as_of_utc":"2026-12-09T12:00:00Z","aba_sha256":"a","baseline_sha256":"b"}"#,
         ] {
-            assert!(
-                verify_artifact_from_strs(bad, &aba, &base, None, None).is_err(),
-                "{bad}"
-            );
+            let err = verify_artifact_from_strs(bad, &aba, &base, None, None).unwrap_err();
+            assert!(!err.contains("OVERRIDE_OK"), "{err}");
         }
+    }
+
+    #[test]
+    fn rejects_forged_self_signed_artifact() {
+        let (aba, _, a1, _, _) = sample_aba();
+        let alt_base =
+            mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
+        let blocked = run_from_strs(&aba, &alt_base, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        let mut forged = blocked.json.clone();
+        forged.set("status", Json::str("PASS"));
+        forged.set("hold_active", Json::Bool(false));
+        let (_, forged_res, _) = recompute_artifact_digests(&forged).unwrap();
+        forged.set("result_sha256", Json::str(&forged_res));
+        let res = verify_artifact_from_strs(
+            &pyjson::pretty(&forged),
+            &aba,
+            &alt_base,
+            None,
+            Some("2026-12-09T12:00:00Z"),
+        )
+        .unwrap();
+        assert!(
+            res.json.at("status").is_str("BLOCKED")
+                && res.json.at("artifact_integrity").is_str("INVALID")
+        );
+        assert!(
+            res.json.at("live_evaluation_matches").as_bool() == Some(false)
+                && res.json.at("stale").as_bool() == Some(true)
+        );
+        let mut bad_as_of = blocked.json.clone();
+        bad_as_of.set("verification_as_of_utc", Json::str("bad-ts"));
+        let (_, bad_res, _) = recompute_artifact_digests(&bad_as_of).unwrap();
+        bad_as_of.set("result_sha256", Json::str(&bad_res));
+        let bad_v =
+            verify_artifact_from_strs(&pyjson::pretty(&bad_as_of), &aba, &alt_base, None, None)
+                .unwrap();
+        assert!(
+            bad_v.json.at("artifact_integrity").is_str("INVALID")
+                && bad_v.json.at("status").is_str("BLOCKED")
+        );
+    }
+
+    #[test]
+    fn scrubs_sensitive_tokens_in_verify_as_of_utc() {
+        let (aba, _, _, _, _) = sample_aba();
+        let tok_base = mk_baseline_refs(&[(
+            "Lumbridge Civil Pty Ltd",
+            &syn_bsb("062", "000"),
+            "12-09",
+            Some("INV-1042"),
+        )]);
+        let art = run_from_strs(&aba, &tok_base, None, Some("2026-12-09T12:00:00Z")).unwrap();
+        let verified = verify_artifact_from_strs(
+            &pyjson::pretty(&art.json),
+            &aba,
+            &tok_base,
+            None,
+            Some("2026-12-09T12:00:00Z"),
+        )
+        .unwrap();
+        assert!(
+            verified
+                .json
+                .at("verification_as_of_utc")
+                .is_str("2026-***T12:00:00Z")
+        );
+        assert!(verified.json.at("artifact_integrity").is_str("VALID"));
+        assert!(!pyjson::dumps(&verified.json, false).contains("12-09"));
     }
 }
