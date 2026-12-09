@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.environ.get("RELEASE_POLICY")
 OLD_GATE = "pipeline-gates"
-NEEDS = "    needs: [dependency-audit, changes, rust, python-coverage, windows-workspace, upload-coverage]\n"
+NEEDS = "    needs: [dependency-audit, changes, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage]\n"
 DESTINATION = "devcontainer.yml"
 
 
@@ -75,11 +75,11 @@ class OccupiedDestinationTests(unittest.TestCase):
 
     def test_declared_source_removals_are_accepted(self):
         # The destination keeps a changes job of its own, so only the others are removed.
-        result = self.run_fixture("dependency-audit, rust, python-coverage, windows-workspace, upload-coverage, pipeline-gates")
+        result = self.run_fixture("dependency-audit, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage, pipeline-gates")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_an_undeclared_source_removal_still_fails(self):
-        result = self.run_fixture("dependency-audit, rust, python-coverage, upload-coverage, pipeline-gates")
+        result = self.run_fixture("dependency-audit, rust, macos-mccp, python-coverage, upload-coverage, pipeline-gates")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("windows-workspace", result.stderr)
 

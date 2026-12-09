@@ -105,7 +105,7 @@ Run every check from the owning component directory with its documented commands
 | Grant Acquittal Workpapers | `apps/grant-acquittal-workpapers/` | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` for the Rust workpaper; `python -B -m unittest discover -s tests -v` for the Python differential test tools; both on Linux and Windows; Ruff from its `pyproject.toml` and mypy from its `mypy.ini` |
 | evatt | `packages/evatt/` | `cargo fmt --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings` and `cargo test --locked --all-features`; the differential probe is enabled only with `--features probe` |
 
-`ci.yml`'s `rust` job runs native package checks on Linux and Windows. Its
+`ci.yml`'s `rust` job runs native package checks on Linux and Windows, and `macos-mccp` checks `packages/monthly-close-control-plane` on macOS. Its
 `dependency-audit` job checks every tracked `Cargo.lock` against RustSec, including
 the Monthly Close fuzz tool. New component locks enter the same audit automatically;
 an empty or failed inventory fails the job. The same job runs shellcheck over the
