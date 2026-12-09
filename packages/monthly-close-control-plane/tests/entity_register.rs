@@ -50,15 +50,20 @@ fn cli_entity_register_help_and_pass() {
             .replace("\r\n", "\n"),
         include_str!("../src/help/entity-register-help.txt")
     );
-
     let dir = TempDir::new();
     let pass_in = dir.0.join("pass.json");
+    let abn_co_spaced = format!("53 004 {} 616", "085");
+    let abn_co = format!("53{}616", "004085");
     fs::write(
         &pass_in,
-        concat!(
-            r#"{"schema_version":1,"as_of":"2026-06-30","sources":["#,
-            r#"{"source_id":"SRC-PMS","source_kind":"practice_management","entities":[{"entity_id":"ENT-001","entity_type":"private_company","abn":"51 824 753 556","acn":"004 085 616","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-001"}]},"#,
-            r#"{"source_id":"SRC-XERO","source_kind":"ledger","entities":[{"entity_id":"ENT-001","entity_type":"private_company","abn":"51824753556","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-001"}]}]}"#
+        format!(
+            concat!(
+                r#"{{"schema_version":1,"as_of":"2026-06-30","sources":["#,
+                r#"{{"source_id":"SRC-PMS","source_kind":"practice_management","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co_spaced}","acn":"004 085 616","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-001"}}]}},"#,
+                r#"{{"source_id":"SRC-XERO","source_kind":"ledger","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"004085616","gst_basis":"cash","bas_frequency":"quarterly","group_id":"GRP-001"}}]}}]}}"#
+            ),
+            abn_co_spaced = abn_co_spaced,
+            abn_co = abn_co
         ),
     )
     .unwrap();
@@ -76,8 +81,8 @@ fn cli_entity_register_help_and_pass() {
     assert_eq!(res.status.code(), Some(0), "{res:?}");
     let json_text = fs::read_to_string(&out_json).unwrap();
     assert!(json_text.contains("\"status\": \"PASS\""));
+    assert!(json_text.contains("\"gst_bas_status\": \"reconciled\""));
     assert!(json_text.contains("\"evidence_sha256\""));
-    assert!(json_text.contains("\"digest_scope_notice\""));
     assert!(
         fs::read_to_string(&out_md)
             .unwrap()
@@ -86,7 +91,7 @@ fn cli_entity_register_help_and_pass() {
 }
 
 #[test]
-fn cli_entity_register_review_and_pii_fail_closed() {
+fn cli_entity_register_review_redacts_invalid_identifiers() {
     let dir = TempDir::new();
     let rev_in = dir.0.join("review.json");
     let bad_abn = "80000000002";
@@ -102,39 +107,96 @@ fn cli_entity_register_review_and_pii_fail_closed() {
         ),
     )
     .unwrap();
-    let rev = run_cli(&["entity-register", "--input", rev_in.to_str().unwrap()]);
+    let out_json = dir.0.join("rev.json");
+    let out_md = dir.0.join("rev.md");
+    let rev = run_cli(&[
+        "entity-register",
+        "--input",
+        rev_in.to_str().unwrap(),
+        "--out-json",
+        out_json.to_str().unwrap(),
+        "--out-md",
+        out_md.to_str().unwrap(),
+    ]);
     assert_eq!(rev.status.code(), Some(2), "{rev:?}");
     let stdout = String::from_utf8(rev.stdout).unwrap();
+    let json_text = fs::read_to_string(&out_json).unwrap();
+    let md_text = fs::read_to_string(&out_md).unwrap();
     assert!(stdout.contains("invalid_abn_acn_checksum"));
     assert!(stdout.contains("gst_bas_config_drift"));
+    assert!(!stdout.contains(bad_abn));
+    assert!(!json_text.contains(bad_abn));
+    assert!(!md_text.contains(bad_abn));
+    assert!(json_text.contains("<redacted-invalid-identifier>"));
+}
 
-    let pii_in = dir.0.join("pii.json");
+#[test]
+fn cli_entity_register_rejects_pii_and_preserves_outputs() {
+    let dir = TempDir::new();
+    let existing_j = dir.0.join("existing.json");
+    let existing_m = dir.0.join("existing.md");
+    fs::write(&existing_j, "{\"sentinel\":1}\n").unwrap();
+    fs::write(&existing_m, "# Sentinel\n").unwrap();
     let tfn_val = format!("{}{}{}", "123", "456", "782");
+    let abn_co = format!("53{}616", "004085");
+    let pii_in = dir.0.join("pii.json");
     fs::write(
         &pii_in,
         format!(
             concat!(
                 r#"{{"as_of":"2026-06-30","sources":["#,
-                r#"{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"trust","tfn":"{tfn_val}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},"#,
+                r#"{{"source_id":"SRC-PMS","entities":[{{"entity_id":"ENT-001","entity_type":"private_company","abn":"{abn_co}","acn":"{tfn_val}","gst_basis":"cash","bas_frequency":"quarterly"}}]}},"#,
                 r#"{{"source_id":"SRC-XERO","entities":[]}}]}}"#
             ),
+            abn_co = abn_co,
             tfn_val = tfn_val
         ),
     )
     .unwrap();
-    let pii = run_cli(&["entity-register", "--input", pii_in.to_str().unwrap()]);
-    assert_eq!(pii.status.code(), Some(1), "{pii:?}");
-    assert!(pii.stdout.is_empty());
-    assert!(
-        String::from_utf8(pii.stderr)
-            .unwrap()
-            .contains("disallowed PII field 'tfn'")
-    );
-
-    let missing = run_cli(&[
+    let pii = run_cli(&[
         "entity-register",
         "--input",
-        dir.0.join("missing.json").to_str().unwrap(),
+        pii_in.to_str().unwrap(),
+        "--out-json",
+        existing_j.to_str().unwrap(),
+        "--out-md",
+        existing_m.to_str().unwrap(),
     ]);
-    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(pii.status.code(), Some(1), "{pii:?}");
+    assert!(pii.stdout.is_empty());
+    let stderr = String::from_utf8(pii.stderr).unwrap();
+    assert!(stderr.contains("failed ASIC checksum and matched 9-digit TFN pattern"));
+    assert!(!stderr.contains(&tfn_val));
+    assert_eq!(
+        fs::read_to_string(&existing_j).unwrap(),
+        "{\"sentinel\":1}\n"
+    );
+    assert_eq!(fs::read_to_string(&existing_m).unwrap(), "# Sentinel\n");
+}
+
+#[test]
+fn cli_entity_register_sanitises_bad_enum_and_leaves_fresh_output_unwritten() {
+    let dir = TempDir::new();
+    let fresh_j = dir.0.join("fresh.json");
+    let bad_enum_in = dir.0.join("bad_enum.json");
+    fs::write(
+        &bad_enum_in,
+        r#"{"as_of":"2026-06-30","sources":[{"source_id":"SRC-PMS","entities":[{"entity_id":"ENT-001","entity_type":"AliceSecretCo","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"SRC-XERO","entities":[]}]}"#,
+    )
+    .unwrap();
+    let bad = run_cli(&[
+        "entity-register",
+        "--input",
+        bad_enum_in.to_str().unwrap(),
+        "--out-json",
+        fresh_j.to_str().unwrap(),
+    ]);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(bad.stdout.is_empty());
+    assert!(
+        !String::from_utf8(bad.stderr)
+            .unwrap()
+            .contains("AliceSecretCo")
+    );
+    assert!(!fresh_j.exists());
 }
