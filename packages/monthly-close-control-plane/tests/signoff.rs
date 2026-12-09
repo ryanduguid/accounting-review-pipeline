@@ -258,17 +258,21 @@ fn cli_signoff_enforces_exact_0600_under_restrictive_umask() {
     use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new();
     let j = dir.0.join("signoff.jsonl");
+    let lock = dir.0.join("signoff.jsonl.lock");
     let art = dir.0.join("bas.json");
     fs::write(
         &art,
         r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
     )
     .unwrap();
+    let script = concat!(
+        r#"umask 0277 && "#,
+        r#""$1" signoff --action record --journal "$2" --artifact "$3" --artifact-id bas-q3 --status draft --practitioner prac_01 --timestamp 2026-10-15T10:00:00Z --event-id ev-umask-1 && "#,
+        r#"exec "$1" signoff --action record --journal "$2" --artifact "$3" --artifact-id bas-q3 --status reviewed --practitioner prac_01 --timestamp 2026-10-15T10:01:00Z --event-id ev-umask-2"#,
+    );
     let out = Command::new("sh")
         .arg("-c")
-        .arg(
-            r#"umask 0277 && exec "$1" signoff --action record --journal "$2" --artifact "$3" --artifact-id bas-q3 --status draft --practitioner prac_01 --timestamp 2026-10-15T10:00:00Z --event-id ev-umask"#,
-        )
+        .arg(script)
         .arg("sh")
         .arg(env!("CARGO_BIN_EXE_close-control"))
         .arg(&j)
@@ -278,6 +282,10 @@ fn cli_signoff_enforces_exact_0600_under_restrictive_umask() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         fs::metadata(&j).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
         0o600
     );
 }
