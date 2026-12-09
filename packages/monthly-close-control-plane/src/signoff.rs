@@ -1308,7 +1308,7 @@ mod tests {
         let j2 = dir.join("signoff2.jsonl");
         let lock2 = lock_sidecar_path(&j2);
         fs::hard_link(&other, &lock2).unwrap();
-        let err = JournalLock::acquire(&j2).unwrap_err();
+        let err = JournalLock::acquire(&j2).err().unwrap();
         assert!(err.contains("hard-linked"), "{err}");
         assert_eq!(
             fs::metadata(&other).unwrap().permissions().mode() & 0o777,
