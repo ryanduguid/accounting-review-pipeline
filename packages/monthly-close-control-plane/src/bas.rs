@@ -616,7 +616,7 @@ fn parse_bank_line(
         ));
     }
     let account_code = bank_str(item, "bank_account", &label)?;
-    if !expected.is_empty() && !expected.contains(&account_code) {
+    if !expected.contains(&account_code) {
         return Err(format!(
             "{label}: bank line '{row_id}' references an account not in accounts_expected."
         ));
@@ -738,6 +738,11 @@ fn validate_bank_consistency(
     if state == BankReconState::Complete && (expected.is_empty() || reconciled.is_empty()) {
         return Err(format!(
             "{label}: contradictory bank reconciliation: state 'complete' requires non-empty accounts_expected and accounts_reconciled."
+        ));
+    }
+    if !reconciled.is_subset(expected) {
+        return Err(format!(
+            "{label}: contradictory bank reconciliation: accounts_reconciled contains an account not in accounts_expected."
         ));
     }
     Ok(())
@@ -1438,6 +1443,8 @@ mod tests {
             r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
             r#"{"tenant":"T","currency":"AUD","period_start":"2026-10-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[]}"#,
             r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{"row_id":"R1","bank_account":"B","date":"2026-08-01","amount":"10.005","classification":"unreconciled"}]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["BANK-01"],"accounts_reconciled":["BANK-01","UNKNOWN"],"unreconciled_lines":[]}"#,
+            r#"{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"incomplete","accounts_expected":[],"accounts_reconciled":[],"unreconciled_lines":[{"row_id":"R1","bank_account":"BANK-01","date":"2026-08-01","amount":"10.00","classification":"unreconciled"}]}"#,
         ] {
             assert!(
                 run_with_bank(&clean, MAP, None, Some(bad), false).is_err(),
