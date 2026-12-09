@@ -16,12 +16,14 @@
 //!   trusted checkpoint via `--expected-head-hash`.
 //! - Not a third-party WORM store or cryptographic notarisation against an
 //!   attacker with full local write access.
-//! - Persistence creates sibling temp files strictly as single-owner `0o600` on
-//!   Unix, verifies the existing journal is owned by the same user before atomic
-//!   rename plus parent-directory `sync_all`, and never widens permissions or
-//!   copies group/other mode bits across replacement. On Windows, file creation
-//!   uses inherited directory ACLs and replacement is subject to filesystem
-//!   sharing rules.
+//! - Persistence creates sibling temp files with `0o600` mode on Unix and
+//!   explicitly sets `0o600` via `File::set_permissions` (`fchmod`) independent
+//!   of process `umask`. Before atomic rename plus parent-directory `sync_all`,
+//!   it verifies any existing journal is owned by the same user and owner-writable
+//!   (`mode & 0o200 != 0`), rejecting read-only journals rather than widening them
+//!   and never copying group/other mode bits across replacement. On Windows, file
+//!   creation uses inherited directory ACLs and replacement is subject to
+//!   filesystem sharing rules.
 //! - Cooperative exclusive locking protects concurrent `close-control signoff`
 //!   writers; external processes mutating the artifact outside this CLI remain
 //!   outside local-lock control (artifact SHA-256 is re-checked before commit).
@@ -584,19 +586,22 @@ fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'s
 }
 
 #[cfg(unix)]
-fn existing_journal_uid(path: &Path) -> Result<Option<u32>> {
+fn existing_journal_access(path: &Path) -> Result<Option<(u32, u32)>> {
     use std::os::unix::fs::MetadataExt;
     match fs::metadata(path) {
-        Ok(meta) => Ok(Some(meta.uid())),
+        Ok(meta) => Ok(Some((meta.uid(), meta.mode()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot inspect signoff journal metadata: {e}")),
     }
 }
 
 #[cfg(unix)]
-fn ensure_same_owner(existing_uid: u32, temp_uid: u32) -> Result<()> {
+fn ensure_replaceable_journal(existing_uid: u32, existing_mode: u32, temp_uid: u32) -> Result<()> {
     if existing_uid != temp_uid {
         return Err("refusing to replace signoff journal owned by another user".into());
+    }
+    if existing_mode & 0o200 == 0 {
+        return Err("refusing to overwrite or widen read-only signoff journal".into());
     }
     Ok(())
 }
@@ -628,9 +633,14 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = open_opts.open(&tmp).map_err(io_err)?;
     let mut guard = TempFileGuard(Some(tmp.clone()));
     #[cfg(unix)]
-    if let Some(existing_uid) = existing_journal_uid(path)? {
-        use std::os::unix::fs::MetadataExt;
-        ensure_same_owner(existing_uid, file.metadata().map_err(io_err)?.uid())?;
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(io_err)?;
+        if let Some((existing_uid, existing_mode)) = existing_journal_access(path)? {
+            let temp_uid = file.metadata().map_err(io_err)?.uid();
+            ensure_replaceable_journal(existing_uid, existing_mode, temp_uid)?;
+        }
     }
     file.write_all(bytes).map_err(io_err)?;
     file.sync_all().map_err(io_err)?;
@@ -1174,10 +1184,36 @@ mod tests {
         assert!(same_file_identity(&art, "journal", bad, "artifact").is_err());
         #[cfg(unix)]
         {
-            assert!(existing_journal_uid(bad).is_err());
-            assert!(ensure_same_owner(1000, 1000).is_ok());
-            assert!(ensure_same_owner(1000, 1001).is_err());
+            assert!(existing_journal_access(bad).is_err());
+            assert!(ensure_replaceable_journal(1000, 0o600, 1000).is_ok());
+            assert!(ensure_replaceable_journal(1000, 0o600, 1001).is_err());
+            assert!(ensure_replaceable_journal(1000, 0o400, 1000).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_read_only_existing_journal_without_widening() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new();
+        let j = dir.join("signoff.jsonl");
+        let art = dir.join("art.json");
+        fs::write(
+            &art,
+            r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
+        )
+        .unwrap();
+        record_event(&req(&j, &art, "e1", SignoffStatus::Draft, None)).unwrap();
+        let journal_before = fs::read_to_string(&j).unwrap();
+        fs::set_permissions(&j, fs::Permissions::from_mode(0o400)).unwrap();
+        let err = record_event(&req(&j, &art, "e2", SignoffStatus::Reviewed, None)).unwrap_err();
+        assert!(err.contains("read-only"), "{err}");
+        assert_eq!(
+            fs::metadata(&j).unwrap().permissions().mode() & 0o777,
+            0o400
+        );
+        assert_eq!(fs::read_to_string(&j).unwrap(), journal_before);
+        fs::set_permissions(&j, fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     #[test]
