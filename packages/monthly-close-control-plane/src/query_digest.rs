@@ -71,6 +71,7 @@ const ROOT_KEYS: &[&str] = &[
 const ITEM_KEYS: &[&str] = &[
     "query_id",
     "item_id",
+    "id",
     "entity_id",
     "tenant_id",
     "tenant",
@@ -221,10 +222,10 @@ fn to_utf8_str(v: &Json) -> Option<String> {
 
 fn opt_str(obj: &Json, key: &str) -> Result<Option<String>> {
     match obj.get(key) {
-        None | Some(Json::Null) => Ok(None),
+        None => Ok(None),
         Some(v) => to_utf8_str(v)
             .map(Some)
-            .ok_or_else(|| format!("field '{key}' must be a string or null")),
+            .ok_or_else(|| format!("field '{key}' must be a string")),
     }
 }
 
@@ -545,22 +546,19 @@ struct ItemFields {
 }
 
 fn parse_item_text_fields(item: &Json, defaults: &RootDefaults) -> Result<ItemFields> {
-    let query_id =
-        pick_consistent_alias(item, &["query_id", "item_id", "finding_code"], "query_id")?
-            .ok_or("query item missing required 'query_id'")?;
-    let source_control = pick_consistent_alias(
-        item,
-        &[
-            "source_control",
-            "control",
-            "classification",
-            "kind",
-            "finding_code",
-        ],
-        "source_control",
-    )?
-    .or_else(|| defaults.source_control.clone())
-    .ok_or("query item missing required 'source_control'")?;
+    let finding_code = opt_str(item, "finding_code")?;
+    let query_id = pick_consistent_alias(item, &["query_id", "item_id", "id"], "query_id")?
+        .or_else(|| finding_code.clone())
+        .ok_or("query item missing required 'query_id'")?;
+    let primary_control =
+        pick_consistent_alias(item, &["source_control", "control"], "source_control")?;
+    let fallback_control =
+        pick_consistent_alias(item, &["classification", "kind"], "classification")?;
+    let source_control = primary_control
+        .or_else(|| defaults.source_control.clone())
+        .or(fallback_control)
+        .or(finding_code)
+        .ok_or("query item missing required 'source_control'")?;
     let account_code = opt_str(item, "account_code")?;
     check_account_code_len(account_code.as_deref())?;
     let workpaper_ref = opt_str(item, "workpaper_ref")?;
@@ -1620,5 +1618,108 @@ mod tests {
                 assert!(sym_err.contains("symlink"));
             }
         }
+    }
+
+    #[test]
+    fn rejects_explicit_null_root_metadata() {
+        let bad_cases = [
+            (
+                r#"{"schema_version":1,"input_sha256":null,"queries":[]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"result_sha256":null,"queries":[]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"evidence_sha256":null,"queries":[]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"source_fingerprint":null,"queries":[]}"#,
+                "",
+            ),
+            (r#"{"schema_version":1,"bundle_id":null,"queries":[]}"#, ""),
+            (
+                r#"{"schema_version":1,"workpaper_ref":null,"queries":[]}"#,
+                "",
+            ),
+            (r#"{"schema_version":1,"entity_id":null,"queries":[]}"#, ""),
+            (r#"{"schema_version":1,"tenant_id":null,"queries":[]}"#, ""),
+            (r#"{"schema_version":1,"period":null,"queries":[]}"#, ""),
+            (
+                r#"{"schema_version":1,"source_control":null,"queries":[]}"#,
+                "",
+            ),
+            (r#"{"schema_version":1,"status":null,"queries":[]}"#, ""),
+        ];
+        assert_rejected_no_echo(&bad_cases);
+    }
+
+    #[test]
+    fn rejects_explicit_null_item_fields_and_aliases() {
+        let bad_cases = [
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":null,"entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","id":null,"entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","finding_code":null,"entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","risk":null,"source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","control":null,"question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok","prompt":null}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","account_code":null,"question":"ok"}]}"#,
+                "",
+            ),
+        ];
+        assert_rejected_no_echo(&bad_cases);
+    }
+
+    #[test]
+    fn accepts_distinct_finding_code_from_query_id_and_source_control() {
+        let doc = concat!(
+            r#"{"schema_version":1,"queries":["#,
+            r#"{"query_id":"Q-001","finding_code":"ABN_DUPLICATE","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"HIGH","source_control":"health_check","kind":"tax","question":"verify supplier ABN"}, "#,
+            r#"{"id":"Q-002","finding_code":"GST_VARIANCE","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","control":"bas","question":"confirm GST adjustment"}, "#,
+            r#"{"finding_code":"STALE_BANK","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"MEDIUM","question":"confirm bank tieout"}]}"#
+        );
+        let out = run_from_inputs(&[doc]).unwrap();
+        let queries = out.json.at("entity_groups").as_array().unwrap()[0]
+            .at("queries")
+            .as_array()
+            .unwrap();
+        assert_eq!(queries.len(), 3);
+        assert!(queries[0].at("query_id").is_str("Q-001"));
+        assert!(queries[0].at("source_control").is_str("health_check"));
+        assert!(queries[1].at("query_id").is_str("STALE_BANK"));
+        assert!(queries[1].at("source_control").is_str("STALE_BANK"));
+        assert!(queries[2].at("query_id").is_str("Q-002"));
+        assert!(queries[2].at("source_control").is_str("bas"));
+        assert_rejected_no_echo(&[
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","id":"Q-2","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","finding_code":123,"entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+        ]);
     }
 }

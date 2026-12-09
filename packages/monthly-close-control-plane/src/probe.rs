@@ -287,6 +287,8 @@ const DEMO_COMMAND: &str = concat!(
     "    signoff             record or verify a human practitioner sign-off journal\n",
     "    entity-register     reconcile client-group entity registers with\n",
     "                        fail-closed defence-in-depth TFN/PII screening\n",
+    "    payment-check       validate an ABA batch and gate supplier bank-detail\n",
+    "                        changes\n",
     "    query-digest        aggregate open close queries into a draft-only,\n",
     "                        entity-grouped pack with fail-closed defence-in-depth\n",
     "                        TFN/PII screening\n",
@@ -305,7 +307,7 @@ const FROZEN_SCHEDULE_COMMAND: &str = concat!(
 /// so CLI output compared with it drops their usage and help lines.
 fn without_native_options(text: &str) -> String {
     text.replace(
-        ",schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,entity-register,query-digest}",
+        ",schedule,demo,jet,duplicates,fixed-assets,coding,scorecard,mcp,payroll,statement,bas,prepost,overdue,rules,render,health-check,exceptions,schedule-tieout,bank-prep,clearing-tieout,inter-entity-tieout,signoff,entity-register,payment-check,query-digest}",
         ",schedule}",
     )
     .replace(PREPAYMENTS_COMMAND, FROZEN_SCHEDULE_COMMAND)
@@ -315,7 +317,7 @@ fn without_native_options(text: &str) -> String {
     )
     .replace("'interentity', 'prepayments', 'rollforward')", "'interentity')")
     .replace(
-        ", 'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render', 'health-check', 'exceptions', 'schedule-tieout', 'bank-prep', 'clearing-tieout', 'inter-entity-tieout', 'signoff', 'entity-register', 'query-digest')",
+        ", 'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render', 'health-check', 'exceptions', 'schedule-tieout', 'bank-prep', 'clearing-tieout', 'inter-entity-tieout', 'signoff', 'entity-register', 'payment-check', 'query-digest')",
         ", 'schedule')",
     )
     .replace(DEMO_COMMAND, "")
@@ -1120,7 +1122,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(
             error.contains(
-                "'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render', 'health-check', 'exceptions', 'schedule-tieout', 'bank-prep', 'clearing-tieout', 'inter-entity-tieout', 'signoff', 'entity-register', 'query-digest')"
+                "'schedule', 'demo', 'jet', 'duplicates', 'fixed-assets', 'coding', 'scorecard', 'mcp', 'payroll', 'statement', 'bas', 'prepost', 'overdue', 'rules', 'render', 'health-check', 'exceptions', 'schedule-tieout', 'bank-prep', 'clearing-tieout', 'inter-entity-tieout', 'signoff', 'entity-register', 'payment-check', 'query-digest')"
             ),
             "{error}"
         );
