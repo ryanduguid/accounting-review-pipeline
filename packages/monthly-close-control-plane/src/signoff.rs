@@ -16,9 +16,12 @@
 //!   trusted checkpoint via `--expected-head-hash`.
 //! - Not a third-party WORM store or cryptographic notarisation against an
 //!   attacker with full local write access.
-//! - Persistence creates sibling temp files and the `.lock` sidecar with `0o600`
+//! - Persistence creates sibling temp files and new `.lock` sidecars with `0o600`
 //!   mode on Unix and explicitly sets `0o600` via `File::set_permissions`
-//!   (`fchmod`) independent of process `umask`. Before atomic rename plus
+//!   (`fchmod`) on newly created files independent of process `umask`. Existing
+//!   `.lock` sidecars are never permission-mutated and must be regular,
+//!   single-link files owned by the current user with `0o600` owner bits. Before
+//!   atomic rename plus
 //!   parent-directory `sync_all`, it verifies any existing journal is owned by
 //!   the same user and already has owner read/write bits (`mode & 0o600 == 0o600`),
 //!   rejecting read-only (`0o400`) or write-only (`0o200`) journals rather than
@@ -118,31 +121,101 @@ fn lock_sidecar_path(journal_path: &Path) -> PathBuf {
     PathBuf::from(format!("{}.lock", journal_path.display()))
 }
 
+fn lock_io_err(e: std::io::Error) -> String {
+    format!("cannot open signoff journal lock file: {e}")
+}
+
+fn random_hex_suffix() -> std::io::Result<String> {
+    let mut rand_bytes = [0u8; 8];
+    getrandom::fill(&mut rand_bytes).map_err(std::io::Error::other)?;
+    Ok(rand_bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn ensure_regular_lock_file(is_file: bool) -> Result<()> {
+    if !is_file {
+        return Err("signoff journal lock file must be a regular file".into());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn process_uid(dir: &Path) -> std::io::Result<u32> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let probe = dir.join(format!(".signoff-uid-probe.{}", random_hex_suffix()?));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&probe)?;
+    let _guard = TempFileGuard(Some(probe));
+    Ok(file.metadata()?.uid())
+}
+
+#[cfg(unix)]
+fn validate_existing_lock_unix(nlink: u64, uid: u32, mode: u32, expected_uid: u32) -> Result<()> {
+    if nlink != 1 {
+        return Err("refusing to use hard-linked signoff journal lock file".into());
+    }
+    if uid != expected_uid {
+        return Err("refusing to use signoff journal lock file owned by another user".into());
+    }
+    if mode & 0o600 != 0o600 {
+        return Err(
+            "refusing to use signoff journal lock file without owner read/write permissions".into(),
+        );
+    }
+    Ok(())
+}
+
+fn open_existing_lock(lock_path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .map_err(lock_io_err)?;
+    let meta = file.metadata().map_err(lock_io_err)?;
+    ensure_regular_lock_file(meta.is_file())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let parent = lock_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let expected_uid = process_uid(parent).map_err(lock_io_err)?;
+        validate_existing_lock_unix(meta.nlink(), meta.uid(), meta.mode(), expected_uid)?;
+    }
+    Ok(file)
+}
+
 struct JournalLock(#[allow(dead_code)] File);
 
 impl JournalLock {
     fn acquire(journal_path: &Path) -> Result<Self> {
         let lock_path = lock_sidecar_path(journal_path);
         reject_symlink(&lock_path, "signoff journal lock file")?;
-        let io_err = |e: std::io::Error| format!("cannot open signoff journal lock file: {e}");
-        let mut open_opts = OpenOptions::new();
-        open_opts
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false);
+        let mut create_opts = OpenOptions::new();
+        create_opts.read(true).write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            open_opts.mode(0o600);
+            create_opts.mode(0o600);
         }
-        let file = open_opts.open(&lock_path).map_err(io_err)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))
-                .map_err(io_err)?;
-        }
+        let file = match create_opts.open(&lock_path) {
+            Ok(file) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(fs::Permissions::from_mode(0o600))
+                        .map_err(lock_io_err)?;
+                }
+                file
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                open_existing_lock(&lock_path)?
+            }
+            Err(e) => return Err(lock_io_err(e)),
+        };
         file.try_lock().map_err(|e| {
             format!("cannot acquire exclusive signoff journal lock (concurrent writer?): {e}")
         })?;
@@ -633,11 +706,7 @@ fn write_journal_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .ok_or("signoff journal path must name a file")?
         .to_string_lossy();
-    let mut rand_bytes = [0u8; 8];
-    getrandom::fill(&mut rand_bytes)
-        .map_err(std::io::Error::other)
-        .map_err(io_err)?;
-    let suffix: String = rand_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let suffix = random_hex_suffix().map_err(io_err)?;
     let tmp = parent.join(format!("{file_name}.tmp.{suffix}"));
     let mut open_opts = OpenOptions::new();
     open_opts.write(true).create_new(true);
@@ -1198,6 +1267,9 @@ mod tests {
         let bad = Path::new("bad\0path");
         assert!(same_file_identity(bad, "journal", &art, "artifact").is_err());
         assert!(same_file_identity(&art, "journal", bad, "artifact").is_err());
+        assert!(ensure_regular_lock_file(true).is_ok());
+        assert!(ensure_regular_lock_file(false).is_err());
+        assert!(JournalLock::acquire(bad).is_err());
         #[cfg(unix)]
         {
             assert!(existing_journal_access(bad).is_err());
@@ -1205,7 +1277,47 @@ mod tests {
             assert!(ensure_replaceable_journal(1000, 0o600, 1001).is_err());
             assert!(ensure_replaceable_journal(1000, 0o400, 1000).is_err());
             assert!(ensure_replaceable_journal(1000, 0o200, 1000).is_err());
+            assert!(validate_existing_lock_unix(1, 1000, 0o600, 1000).is_ok());
+            assert!(validate_existing_lock_unix(1, 1000, 0o640, 1000).is_ok());
+            assert!(validate_existing_lock_unix(2, 1000, 0o600, 1000).is_err());
+            assert!(validate_existing_lock_unix(1, 1000, 0o600, 1001).is_err());
+            assert!(validate_existing_lock_unix(1, 1000, 0o400, 1000).is_err());
+            assert!(validate_existing_lock_unix(1, 1000, 0o200, 1000).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_lock_sidecar_preserves_permissions_and_rejects_hard_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new();
+        let j = dir.join("signoff.jsonl");
+        let lock = lock_sidecar_path(&j);
+        fs::write(&lock, "").unwrap();
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o640)).unwrap();
+        let guard = JournalLock::acquire(&j).unwrap();
+        drop(guard);
+        assert_eq!(
+            fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+
+        let other = dir.join("other.txt");
+        fs::write(&other, "keep").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+        let j2 = dir.join("signoff2.jsonl");
+        let lock2 = lock_sidecar_path(&j2);
+        fs::hard_link(&other, &lock2).unwrap();
+        let err = JournalLock::acquire(&j2).unwrap_err();
+        assert!(err.contains("hard-linked"), "{err}");
+        assert_eq!(
+            fs::metadata(&other).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        assert_eq!(
+            fs::metadata(&lock2).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
     }
 
     #[cfg(unix)]
