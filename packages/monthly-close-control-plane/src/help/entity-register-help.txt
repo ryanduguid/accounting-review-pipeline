@@ -1,0 +1,13 @@
+usage: close-control entity-register [-h] --input INPUT [--out-json PATH]
+                                     [--out-md PATH]
+
+Reconcile client-group entity registers across two or more source exports
+(practice management, ledger and corporate registers) deterministically with
+zero TFNs or PII, validating ATO modulus-89 ABN and ASIC modulus-10 ACN check
+digits and emitting JSON and Markdown workpaper evidence.
+
+options:
+  -h, --help         show this help message and exit
+  --input INPUT      entity-register reconciliation JSON input path
+  --out-json PATH    optional path to write the JSON workpaper
+  --out-md PATH      optional path to write the Markdown workpaper

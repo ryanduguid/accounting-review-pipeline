@@ -18,6 +18,7 @@ pub mod decimal;
 pub mod drivers;
 pub mod duplicates;
 pub mod engine;
+pub mod entity_register;
 pub mod equity;
 pub mod exceptions;
 #[cfg(test)]

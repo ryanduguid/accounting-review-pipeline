@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const COMMANDS: [&str; 29] = [
+const COMMANDS: [&str; 30] = [
     "review",
     "workbench",
     "view",
@@ -50,6 +50,7 @@ const COMMANDS: [&str; 29] = [
     "bank-prep",
     "clearing-tieout",
     "inter-entity-tieout",
+    "entity-register",
 ];
 fn usage_block(help: &'static str) -> &'static str {
     let sep = if help.contains("\r\n\r\n") {
@@ -96,6 +97,7 @@ fn text(command: &str, usage: bool) -> &'static str {
         "bank-prep" => saved!("bank-prep"),
         "clearing-tieout" => saved!("clearing-tieout"),
         "inter-entity-tieout" => saved!("inter-entity-tieout"),
+        "entity-register" => saved!("entity-register"),
         _ => saved!("root"),
     }
 }
@@ -375,6 +377,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
         ),
         "clearing-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         "inter-entity-tieout" => (&["--input", "--out-json", "--out-md"], &["--input"]),
+        "entity-register" => (&["--input", "--out-json", "--out-md"], &["--input"]),
         _ => return None,
     })
 }
@@ -1297,6 +1300,18 @@ fn run_inter_entity_tieout(args: &Arguments) -> Result<i32> {
     Ok(status_exit(&output.json))
 }
 
+fn run_entity_register(args: &Arguments) -> Result<i32> {
+    let out_json = args.optional_path("--out-json");
+    let out_md = args.optional_path("--out-md");
+    let output = crate::entity_register::run_file(
+        &args.path("--input"),
+        out_json.as_deref(),
+        out_md.as_deref(),
+    )?;
+    crate::outln!("{}", pyjson::dumps(&output.json, true));
+    Ok(status_exit(&output.json))
+}
+
 #[expect(clippy::too_many_lines, reason = "dispatches every other command")]
 fn run(command: &str, args: &Arguments) -> i32 {
     if ["review", "workbench"].contains(&command) {
@@ -1325,6 +1340,9 @@ fn run(command: &str, args: &Arguments) -> i32 {
     }
     if command == "inter-entity-tieout" {
         return run_with_result(command, || run_inter_entity_tieout(args));
+    }
+    if command == "entity-register" {
+        return run_with_result(command, || run_entity_register(args));
     }
     if command == "rules" {
         stdio::out_literal(&crate::rules::render());
