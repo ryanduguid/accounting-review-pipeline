@@ -222,32 +222,10 @@ fn path_key(path: &Path, label: &str) -> Result<(PathBuf, String)> {
 }
 
 fn same_file_identity(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        matches!(
-            (fs::metadata(a), fs::metadata(b)),
-            (Ok(m1), Ok(m2)) if (m1.dev(), m1.ino()) == (m2.dev(), m2.ino())
-        )
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-        };
-        let file_id = |p: &Path| -> Option<(u32, u32, u32)> {
-            let f = File::open(p).ok()?;
-            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-            let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &raw mut info) };
-            (ok != 0).then_some((
-                info.dwVolumeSerialNumber,
-                info.nFileIndexHigh,
-                info.nFileIndexLow,
-            ))
-        };
-        matches!((file_id(a), file_id(b)), (Some(x), Some(y)) if x == y)
-    }
+    matches!(
+        (crate::pypath::file_id(a), crate::pypath::file_id(b)),
+        (Ok(x), Ok(y)) if x == y
+    )
 }
 
 fn validate_paths_isolated(journal: &Path, artifact: &Path) -> Result<()> {
