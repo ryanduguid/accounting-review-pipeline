@@ -1,4 +1,8 @@
-# v1.5.0
+# v1.5.1
+
+`v1.5.0` was not published after macOS release testing caught `/var`
+system-symlink ancestor handling in `close-control query-digest`. All `v1.5.0`
+changes ship in `v1.5.1`.
 
 ## Added
 
@@ -56,6 +60,14 @@
   per-account rollforward variances so offsetting sub-accounts cannot conceal
   breaks and enforces optional `tenant_id`, `entity_id`, `counterparty_id` and
   `trustee_capacity` boundaries.
+
+## Fixed
+
+- `close-control query-digest`: allowed macOS system directory symlinks (`/var`,
+  `/tmp` and `/etc` pointing to `private/var`, `private/tmp`, `private/etc`,
+  `/private/var`, `/private/tmp` or `/private/etc` and resolving to a directory)
+  as strict ancestors in `check_no_symlink_ancestors`, whilst continuing to
+  reject symlinks at the target path itself and all other symlink ancestors.
 
 # v1.4.0
 

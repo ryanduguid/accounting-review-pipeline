@@ -1105,10 +1105,35 @@ pub fn run_from_inputs(raw_inputs: &[&str]) -> Result<QueryDigestOutput> {
     Ok(QueryDigestOutput { json, markdown })
 }
 
+#[cfg(target_os = "macos")]
+fn is_macos_system_symlink(anc: &Path) -> bool {
+    matches!(anc.to_str(), Some("/var" | "/tmp" | "/etc"))
+        && fs::read_link(anc).ok().as_deref().is_some_and(|target| {
+            matches!(
+                target.to_str(),
+                Some(
+                    "private/var"
+                        | "private/tmp"
+                        | "private/etc"
+                        | "/private/var"
+                        | "/private/tmp"
+                        | "/private/etc"
+                )
+            )
+        })
+        && fs::metadata(anc).is_ok_and(|meta| meta.is_dir())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_symlink(_anc: &Path) -> bool {
+    false
+}
+
 fn check_no_symlink_ancestors(path: &Path) -> Result<()> {
     for anc in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         let bad = match fs::symlink_metadata(anc) {
-            Ok(m) => m.file_type().is_symlink() || (anc != path && !m.file_type().is_dir()),
+            Ok(m) if m.file_type().is_symlink() => !(anc != path && is_macos_system_symlink(anc)),
+            Ok(m) => anc != path && !m.file_type().is_dir(),
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
         if bad {
@@ -1618,6 +1643,11 @@ mod tests {
                 assert!(sym_err.contains("symlink"));
             }
         }
+    }
+
+    #[test]
+    fn macos_system_symlink_helper_rejects_nonexistent_path() {
+        assert!(!is_macos_system_symlink(Path::new("nonexistent")));
     }
 
     #[test]
