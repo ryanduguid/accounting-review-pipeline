@@ -2327,7 +2327,7 @@ mod tests {
 
     fn stub_version_reply(cmd: &[String]) -> Captured {
         let text = if cmd.iter().any(|s| s == "close-control") {
-            "close-control 1.4.0\n"
+            "close-control 1.5.0\n"
         } else if cmd.iter().any(|s| s == "wip-tally") {
             "wip-tally 1.0.0\n"
         } else {
