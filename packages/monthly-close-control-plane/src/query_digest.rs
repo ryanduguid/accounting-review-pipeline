@@ -18,7 +18,7 @@
 use crate::{
     Result, audit_log,
     clearing_tieout::{
-        has_digit_run_pii, read_input_no_follow, resolve_output_paths, write_atomic,
+        ResolvedPath, has_digit_run_pii, read_input_no_follow, resolve_output_paths, write_atomic,
     },
     entity_register, isodate,
     pyjson::{self, Json},
@@ -27,6 +27,7 @@ use num_traits::ToPrimitive;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -38,6 +39,7 @@ const SCOPE_LIMITATIONS: &[&str] = &[
     "Draft-only offline pack: requires practitioner review, editing and manual dispatch; never sends emails, posts to client portals or approves a close.",
     "Entity isolation: queries are grouped strictly by entity_id, tenant_id and period; conflicting entity/tenant mappings and duplicate query IDs within an entity are rejected.",
     "Automated TFN/PII screening is a fail-closed defence-in-depth screen, not an unconditional proof of zero PII in caller-supplied text; callers must sanitise source exports upstream.",
+    "Path-component symlink checks inspect existing ancestors before reading or writing, reducing symlink traversal risk without eliminating OS-level concurrent parent-directory rename races (TOCTOU).",
 ];
 
 const ROOT_KEYS: &[&str] = &[
@@ -248,7 +250,21 @@ pub(crate) fn escape_markdown(text: &str) -> String {
         }
         if matches!(
             ch,
-            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | ':' | '(' | ')'
+            '\\' | '`'
+                | '*'
+                | '_'
+                | '['
+                | ']'
+                | '<'
+                | '>'
+                | '|'
+                | '~'
+                | ':'
+                | '('
+                | ')'
+                | '&'
+                | '.'
+                | '@'
         ) {
             out.push('\\');
         }
@@ -369,6 +385,16 @@ fn static_schema_label(parent_key: Option<&str>) -> (&'static str, StringMode) {
     }
 }
 
+fn screen_number_str(text: &str) -> Result<()> {
+    if has_tfn9_in_text(text) {
+        return Err("numeric value failed TFN mod-11 screening".into());
+    }
+    if has_digit_run_pii(text) {
+        return Err("numeric value failed digit-run PII screening".into());
+    }
+    Ok(())
+}
+
 fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
     match value {
         Json::Str(s) => {
@@ -401,8 +427,14 @@ fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
             }
             Ok(())
         }
-        Json::Float(f) if !f.is_finite() => Err("non-finite number rejected".into()),
-        Json::Null | Json::Bool(_) | Json::Int(_) | Json::Float(_) => Ok(()),
+        Json::Int(n) => screen_number_str(&n.to_string()),
+        Json::Float(f) => {
+            if !f.is_finite() {
+                return Err("non-finite number rejected".into());
+            }
+            screen_number_str(&pyjson::float_repr(*f))
+        }
+        Json::Null | Json::Bool(_) => Ok(()),
     }
 }
 
@@ -440,15 +472,6 @@ fn pick_consistent_alias(obj: &Json, keys: &[&str], field: &str) -> Result<Optio
     Ok(chosen)
 }
 
-fn pick_first_str(obj: &Json, keys: &[&str]) -> Result<Option<String>> {
-    for key in keys {
-        if let Some(val) = opt_str(obj, key)? {
-            return Ok(Some(val));
-        }
-    }
-    Ok(None)
-}
-
 fn parse_severity_token(raw: &str) -> Result<(String, SeverityTier)> {
     match raw.to_ascii_uppercase().as_str() {
         "BLOCKED" => Ok(("BLOCKED".into(), SeverityTier::High)),
@@ -462,7 +485,7 @@ fn parse_severity_token(raw: &str) -> Result<(String, SeverityTier)> {
 }
 
 fn parse_severity_and_open(item: &Json) -> Result<(String, SeverityTier, bool)> {
-    let sev_opt = pick_first_str(item, &["severity", "risk"])?;
+    let sev_opt = pick_consistent_alias(item, &["severity", "risk"], "severity")?;
     let status_opt = opt_str(item, "status")?;
     match status_opt.as_deref() {
         Some(st) if st.eq_ignore_ascii_case("open") => {
@@ -522,9 +545,10 @@ struct ItemFields {
 }
 
 fn parse_item_text_fields(item: &Json, defaults: &RootDefaults) -> Result<ItemFields> {
-    let query_id = pick_first_str(item, &["query_id", "item_id", "finding_code"])?
-        .ok_or("query item missing required 'query_id'")?;
-    let source_control = pick_first_str(
+    let query_id =
+        pick_consistent_alias(item, &["query_id", "item_id", "finding_code"], "query_id")?
+            .ok_or("query item missing required 'query_id'")?;
+    let source_control = pick_consistent_alias(
         item,
         &[
             "source_control",
@@ -533,13 +557,14 @@ fn parse_item_text_fields(item: &Json, defaults: &RootDefaults) -> Result<ItemFi
             "kind",
             "finding_code",
         ],
+        "source_control",
     )?
     .or_else(|| defaults.source_control.clone())
     .ok_or("query item missing required 'source_control'")?;
     let account_code = opt_str(item, "account_code")?;
     check_account_code_len(account_code.as_deref())?;
     let workpaper_ref = opt_str(item, "workpaper_ref")?;
-    let question = pick_first_str(
+    let question = pick_consistent_alias(
         item,
         &[
             "question",
@@ -549,6 +574,7 @@ fn parse_item_text_fields(item: &Json, defaults: &RootDefaults) -> Result<ItemFi
             "reason",
             "summary",
         ],
+        "question",
     )?
     .ok_or("query item missing required 'question'")?;
     let evidence_requested = opt_str(item, "evidence_requested")?;
@@ -601,49 +627,70 @@ fn parse_item(item: &Json, defaults: &RootDefaults) -> Result<QueryItem> {
 }
 
 fn validate_root_status(doc: &Json) -> Result<()> {
-    for key in ["status", "overall_status"] {
-        if let Some(st) = opt_str(doc, key)?
-            && !matches!(
-                st.to_ascii_uppercase().as_str(),
-                "PASS" | "REVIEW" | "BLOCKED" | "DRAFT_READY"
-            )
-        {
-            return Err("invalid workpaper status value".into());
-        }
+    if let Some(st) = pick_consistent_alias(doc, &["status", "overall_status"], "status")?
+        && !matches!(
+            st.to_ascii_uppercase().as_str(),
+            "PASS" | "REVIEW" | "BLOCKED" | "DRAFT_READY"
+        )
+    {
+        return Err("invalid workpaper status value".into());
     }
     Ok(())
 }
 
-fn parse_input_doc(raw: &str) -> Result<(Json, Vec<QueryItem>)> {
-    let doc = pyjson::loads(raw).map_err(|_| "invalid query-digest JSON".to_string())?;
-    reject_pii_tree(&doc, None)?;
-    check_allowed_keys(&doc, ROOT_KEYS, "query-digest input")?;
+fn validate_root_metadata(doc: &Json) -> Result<RootDefaults> {
     if let Some(sv) = doc.get("schema_version")
         && sv.as_plain_int().and_then(ToPrimitive::to_i64) != Some(1)
     {
         return Err("schema_version must equal 1".into());
     }
-    let _ = opt_str(&doc, "bundle_id")?;
-    let _ = opt_str(&doc, "workpaper_ref")?;
+    for key in [
+        "bundle_id",
+        "workpaper_ref",
+        "input_sha256",
+        "result_sha256",
+        "evidence_sha256",
+        "source_fingerprint",
+    ] {
+        let _ = opt_str(doc, key)?;
+    }
     if let Some(s) = doc.get("summary")
         && s.as_object().is_none()
     {
         return Err("field 'summary' must be a JSON object".into());
     }
-    validate_root_status(&doc)?;
-    let defaults = RootDefaults {
-        entity_id: opt_str(&doc, "entity_id")?,
-        tenant_id: pick_consistent_alias(&doc, &["tenant_id", "tenant"], "tenant_id")?,
+    validate_root_status(doc)?;
+    Ok(RootDefaults {
+        entity_id: opt_str(doc, "entity_id")?,
+        tenant_id: pick_consistent_alias(doc, &["tenant_id", "tenant"], "tenant_id")?,
         period: pick_consistent_alias(
-            &doc,
+            doc,
             &["period", "period_end", "as_of", "reporting_period"],
             "period",
         )?,
         source_control: pick_consistent_alias(
-            &doc,
+            doc,
             &["source_control", "control"],
             "source_control",
         )?,
+    })
+}
+
+struct ParsedInputDoc {
+    doc: Json,
+    root_scope: Option<(String, String)>,
+    items: Vec<QueryItem>,
+}
+
+fn parse_input_doc(raw: &str) -> Result<ParsedInputDoc> {
+    let doc = pyjson::loads(raw).map_err(|_| "invalid query-digest JSON".to_string())?;
+    reject_pii_tree(&doc, None)?;
+    check_allowed_keys(&doc, ROOT_KEYS, "query-digest input")?;
+    let defaults = validate_root_metadata(&doc)?;
+    let root_scope = match (&defaults.entity_id, &defaults.tenant_id) {
+        (Some(eid), Some(tid)) => Some((eid.clone(), tid.clone())),
+        (Some(_), None) => return Err("workpaper 'entity_id' requires 'tenant_id'".into()),
+        (None, _) => None,
     };
     let mut items = Vec::new();
     let mut found_array = false;
@@ -659,9 +706,16 @@ fn parse_input_doc(raw: &str) -> Result<(Json, Vec<QueryItem>)> {
         }
     }
     if !found_array {
-        return Err("query-digest input missing 'queries', 'client_queries', 'exceptions' or 'findings' array".into());
+        return Err(
+            "query-digest input missing 'queries', 'client_queries', 'exceptions' or 'findings' array"
+                .into(),
+        );
     }
-    Ok((doc, items))
+    Ok(ParsedInputDoc {
+        doc,
+        root_scope,
+        items,
+    })
 }
 
 struct AggregatedDigest {
@@ -675,18 +729,27 @@ struct AggregatedDigest {
     low_count: usize,
 }
 
+fn register_entity_tenant(
+    entity_id: &str,
+    tenant_id: &str,
+    entity_tenants: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    if let Some(prev) = entity_tenants.get(entity_id) {
+        if prev != tenant_id {
+            return Err("entity_id mapped to conflicting tenant_id values across inputs".into());
+        }
+    } else {
+        entity_tenants.insert(entity_id.to_owned(), tenant_id.to_owned());
+    }
+    Ok(())
+}
+
 fn check_entity_isolation(
     item: &QueryItem,
     entity_tenants: &mut BTreeMap<String, String>,
     seen_ids: &mut BTreeSet<(String, String)>,
 ) -> Result<()> {
-    if let Some(prev) = entity_tenants.get(&item.entity_id) {
-        if prev != &item.tenant_id {
-            return Err("entity_id mapped to conflicting tenant_id values across inputs".into());
-        }
-    } else {
-        entity_tenants.insert(item.entity_id.clone(), item.tenant_id.clone());
-    }
+    register_entity_tenant(&item.entity_id, &item.tenant_id, entity_tenants)?;
     if !seen_ids.insert((item.entity_id.clone(), item.query_id.clone())) {
         return Err("duplicate query_id detected within entity".into());
     }
@@ -720,9 +783,15 @@ fn sort_groups(
     (entity_count, groups)
 }
 
-fn aggregate_items(items: Vec<QueryItem>) -> Result<AggregatedDigest> {
+fn aggregate_items(
+    root_scopes: Vec<(String, String)>,
+    items: Vec<QueryItem>,
+) -> Result<AggregatedDigest> {
     let total_input_queries = items.len();
     let mut entity_tenants: BTreeMap<String, String> = BTreeMap::new();
+    for (eid, tid) in root_scopes {
+        register_entity_tenant(&eid, &tid, &mut entity_tenants)?;
+    }
     let mut seen_ids: BTreeSet<(String, String)> = BTreeSet::new();
     let mut grouped: BTreeMap<(String, String, String), Vec<QueryItem>> = BTreeMap::new();
     let mut closed_query_count = 0usize;
@@ -999,11 +1068,15 @@ pub fn run_from_inputs(raw_inputs: &[&str]) -> Result<QueryDigestOutput> {
         return Err("query-digest requires at least one input document".into());
     }
     let mut docs = Vec::with_capacity(raw_inputs.len());
+    let mut root_scopes = Vec::new();
     let mut all_items = Vec::new();
     for raw in raw_inputs {
-        let (doc, items) = parse_input_doc(raw)?;
-        docs.push((pyjson::canonical(&doc), doc));
-        all_items.extend(items);
+        let parsed = parse_input_doc(raw)?;
+        docs.push((pyjson::canonical(&parsed.doc), parsed.doc));
+        if let Some(scope) = parsed.root_scope {
+            root_scopes.push(scope);
+        }
+        all_items.extend(parsed.items);
     }
     docs.sort_by(|a, b| a.0.cmp(&b.0));
     let bundle = Json::object([(
@@ -1011,7 +1084,7 @@ pub fn run_from_inputs(raw_inputs: &[&str]) -> Result<QueryDigestOutput> {
         Json::Array(docs.into_iter().map(|(_, doc)| doc).collect()),
     )]);
     let evidence_sha256 = crate::sha256(pyjson::canonical(&bundle).as_bytes());
-    let agg = aggregate_items(all_items)?;
+    let agg = aggregate_items(root_scopes, all_items)?;
     let (status, digest_state) = if agg.open_query_count == 0 {
         ("PASS", "PASS")
     } else {
@@ -1034,6 +1107,39 @@ pub fn run_from_inputs(raw_inputs: &[&str]) -> Result<QueryDigestOutput> {
     Ok(QueryDigestOutput { json, markdown })
 }
 
+fn check_no_symlink_ancestors(path: &Path) -> Result<()> {
+    for anc in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let bad = match fs::symlink_metadata(anc) {
+            Ok(m) => m.file_type().is_symlink() || (anc != path && !m.file_type().is_dir()),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        if bad {
+            return Err("symlink or invalid path ancestor rejected".into());
+        }
+    }
+    Ok(())
+}
+
+fn write_digest_outputs(
+    json_dest: Option<&ResolvedPath>,
+    md_dest: Option<&ResolvedPath>,
+    output: &QueryDigestOutput,
+) -> Result<()> {
+    if let Some(dest) = json_dest {
+        write_atomic(
+            dest,
+            &(pyjson::pretty(&output.json) + "\n"),
+            "query-digest JSON pack",
+        )
+        .map_err(|_| "cannot write query-digest JSON pack".to_string())?;
+    }
+    if let Some(dest) = md_dest {
+        write_atomic(dest, &output.markdown, "query-digest Markdown pack")
+            .map_err(|_| "cannot write query-digest Markdown pack".to_string())?;
+    }
+    Ok(())
+}
+
 pub fn run_files(
     input_paths: &[PathBuf],
     out_json: Option<&Path>,
@@ -1042,27 +1148,26 @@ pub fn run_files(
     if input_paths.is_empty() {
         return Err("query-digest requires at least one --input path".into());
     }
+    for dest in [out_json, out_md].into_iter().flatten() {
+        check_no_symlink_ancestors(dest)?;
+    }
     let mut raws = Vec::with_capacity(input_paths.len());
     let mut json_dest = None;
     let mut md_dest = None;
     for path in input_paths {
-        raws.push(read_input_no_follow(path)?);
-        let (jd, md) = resolve_output_paths(path, out_json, out_md)?;
+        check_no_symlink_ancestors(path)?;
+        raws.push(
+            read_input_no_follow(path)
+                .map_err(|_| "cannot read query-digest input file".to_string())?,
+        );
+        let (jd, md) = resolve_output_paths(path, out_json, out_md)
+            .map_err(|_| "invalid or conflicting query-digest output path".to_string())?;
         json_dest = jd;
         md_dest = md;
     }
     let refs: Vec<&str> = raws.iter().map(String::as_str).collect();
     let output = run_from_inputs(&refs)?;
-    if let Some(dest) = &json_dest {
-        write_atomic(
-            dest,
-            &(pyjson::pretty(&output.json) + "\n"),
-            "query-digest JSON pack",
-        )?;
-    }
-    if let Some(dest) = &md_dest {
-        write_atomic(dest, &output.markdown, "query-digest Markdown pack")?;
-    }
+    write_digest_outputs(json_dest.as_ref(), md_dest.as_ref(), &output)?;
     Ok(output)
 }
 
@@ -1166,20 +1271,43 @@ mod tests {
 
     #[test]
     fn escapes_markdown_html_autolink_strikethrough_and_bidi() {
-        let escaped = escape_markdown("a\u{202E}b\u{061C}\u{2066}\x07`*_[]<>|~:()\\");
-        assert_eq!(escaped, "ab\\`\\*\\_\\[\\]\\<\\>\\|\\~\\:\\(\\)\\\\");
+        let escaped = escape_markdown("a\u{202E}b\u{061C}\u{2066}\x07`*_[]<>|~:()\\&.@");
+        assert_eq!(
+            escaped,
+            "ab\\`\\*\\_\\[\\]\\<\\>\\|\\~\\:\\(\\)\\\\\\&\\.\\@"
+        );
         let doc = concat!(
             r#"{"schema_version":1,"queries":[{"query_id":"Q-001","entity_id":"ENT-001","tenant_id":"TNT-001","period":"2026-06-30","severity":"REVIEW","source_control":"clearing_tieout","#,
             r#""question":"~~strike~~ <script>alert(1)</script> [click](https://example.invalid) | *b* _i_ `c` \\x","#,
             r#""evidence_requested":"see https://example.invalid (note: BAS)"}]}"#
         );
         let out = run_from_inputs(&[doc]).unwrap();
-        assert!(out.markdown.contains(r"\~\~strike\~\~ \<script\>alert\(1\)\</script\> \[click\]\(https\://example.invalid\) \| \*b\* \_i\_ \`c\` \\x"));
+        assert!(out.markdown.contains(r"\~\~strike\~\~ \<script\>alert\(1\)\</script\> \[click\]\(https\://example\.invalid\) \| \*b\* \_i\_ \`c\` \\x"));
         assert!(
             out.markdown
-                .contains(r"see https\://example.invalid \(note\: BAS\)")
+                .contains(r"see https\://example\.invalid \(note\: BAS\)")
         );
         assert!(!out.markdown.contains("<script>"));
+    }
+
+    #[test]
+    fn escapes_entities_bare_domains_and_emails_in_rendered_markdown() {
+        assert_eq!(
+            escape_markdown("user@example.invalid &rlm; &#x202e; www.example.invalid"),
+            r"user\@example\.invalid \&rlm; \&#x202e; www\.example\.invalid"
+        );
+        let doc = concat!(
+            r#"{"schema_version":1,"queries":[{"query_id":"Q-001","entity_id":"ENT-001","tenant_id":"TNT-001","period":"2026-06-30","severity":"REVIEW","source_control":"bas","#,
+            r#""question":"check &rlm; and &#x202e; at www.example.invalid"}]}"#
+        );
+        let out = run_from_inputs(&[doc]).unwrap();
+        assert!(
+            out.markdown
+                .contains(r"check \&rlm; and \&#x202e; at www\.example\.invalid")
+        );
+        assert!(!out.markdown.contains(" &rlm;"));
+        assert!(!out.markdown.contains(" &#x202e;"));
+        assert!(!out.markdown.contains("www.example"));
     }
 
     #[test]
@@ -1298,7 +1426,11 @@ mod tests {
     fn rejects_isolation_and_duplicate_errors() {
         let bad_cases = [
             (
-                r#"{"schema_version":1,"entity_id":"ENT-1","queries":[{"query_id":"Q-1","entity_id":"ENT-2","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                r#"{"schema_version":1,"entity_id":"ENT-1","tenant_id":"TNT-1","queries":[{"query_id":"Q-1","entity_id":"ENT-2","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"entity_id":"ENT-1","queries":[]}"#,
                 "",
             ),
             (
@@ -1338,10 +1470,14 @@ mod tests {
         let out_j = dir.join("digest.json");
         let out_m = dir.join("digest.md");
         assert!(run_files(&[], None, None).is_err());
-        assert!(run_files(&[dir.join("missing.json")], None, None).is_err());
-        assert!(run_files(std::slice::from_ref(&inp), Some(&inp), None).is_err());
-        assert!(run_files(std::slice::from_ref(&inp), Some(&dir.0), None).is_err());
-        assert!(run_files(std::slice::from_ref(&inp), None, Some(&dir.0)).is_err());
+        let miss_err = run_files(&[dir.join("missing.json")], None, None).unwrap_err();
+        assert!(!miss_err.contains("missing.json"));
+        let overlap_err = run_files(std::slice::from_ref(&inp), Some(&inp), None).unwrap_err();
+        assert!(!overlap_err.contains("bundle.json"));
+        let dir_err_j = run_files(std::slice::from_ref(&inp), Some(&dir.0), None).unwrap_err();
+        assert!(!dir_err_j.contains(dir.0.to_str().unwrap()));
+        let dir_err_m = run_files(std::slice::from_ref(&inp), None, Some(&dir.0)).unwrap_err();
+        assert!(!dir_err_m.contains(dir.0.to_str().unwrap()));
         assert!(run_files(std::slice::from_ref(&inp), None, None).is_ok());
         assert!(run_files(std::slice::from_ref(&inp), Some(&out_j), None).is_ok());
         let out = run_files(&[inp], Some(&out_j), Some(&out_m)).unwrap();
@@ -1352,5 +1488,137 @@ mod tests {
                 .contains("\"draft_only\": true")
         );
         assert!(fs::read_to_string(&out_m).unwrap().contains("DRAFT ONLY:"));
+    }
+
+    #[test]
+    fn rejects_conflicting_tenant_mappings_across_empty_workpapers() {
+        let wp_a = r#"{"schema_version":1,"entity_id":"ENT-1","tenant_id":"TNT-1","queries":[]}"#;
+        let wp_b = r#"{"schema_version":1,"entity_id":"ENT-1","tenant_id":"TNT-2","queries":[]}"#;
+        let wp_same =
+            r#"{"schema_version":1,"entity_id":"ENT-1","tenant_id":"TNT-1","exceptions":[]}"#;
+        let wp_item = r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-2","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#;
+        assert!(run_from_inputs(&[wp_a, wp_b]).is_err());
+        assert!(run_from_inputs(&[wp_a, wp_item]).is_err());
+        assert!(run_from_inputs(&[wp_a, wp_same]).is_ok());
+    }
+
+    #[test]
+    fn rejects_numeric_tfn_and_digit_runs_in_nested_summary() {
+        let tfn_num = j3("123", "456", "782");
+        let run8_num = j3("1234", "56", "78");
+        let bad_cases = [
+            (
+                format!(
+                    r#"{{"schema_version":1,"summary":{{"nested":{{"tax_id":{tfn_num}}}}},"queries":[]}}"#
+                ),
+                tfn_num.clone(),
+            ),
+            (
+                format!(
+                    r#"{{"schema_version":1,"summary":{{"nested":{{"ref_id":{run8_num}}}}},"queries":[]}}"#
+                ),
+                run8_num.clone(),
+            ),
+            (
+                format!(
+                    r#"{{"schema_version":1,"summary":{{"nested":{{"amt":{run8_num}.0}}}},"queries":[]}}"#
+                ),
+                run8_num,
+            ),
+        ];
+        let pairs: Vec<(&str, &str)> = bad_cases
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        assert_rejected_no_echo(&pairs);
+        let safe =
+            r#"{"schema_version":1,"summary":{"nested":{"count":2,"amount":123.45}},"queries":[]}"#;
+        assert!(run_from_inputs(&[safe]).is_ok());
+    }
+
+    #[test]
+    fn rejects_non_string_metadata_and_conflicting_or_malformed_aliases() {
+        let bad_cases = [
+            (r#"{"schema_version":1,"bundle_id":123,"queries":[]}"#, ""),
+            (
+                r#"{"schema_version":1,"input_sha256":123,"queries":[]}"#,
+                "",
+            ),
+            (r#"{"schema_version":1,"entity_id":42,"queries":[]}"#, ""),
+            (r#"{"schema_version":1,"tenant_id":true,"queries":[]}"#, ""),
+            (r#"{"schema_version":1,"period":202606,"queries":[]}"#, ""),
+            (
+                r#"{"schema_version":1,"source_control":123,"queries":[]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"status":"PASS","overall_status":"REVIEW","queries":[]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","item_id":"Q-2","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","item_id":123,"entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","risk":"HIGH","source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","risk":1,"source_control":"bas","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","control":"payroll","question":"ok"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok","prompt":"other"}]}"#,
+                "",
+            ),
+            (
+                r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"LOW","source_control":"bas","question":"ok","prompt":1}]}"#,
+                "",
+            ),
+        ];
+        assert_rejected_no_echo(&bad_cases);
+    }
+
+    #[test]
+    fn rejects_invalid_and_symlink_path_ancestors_without_echo() {
+        let dir = TempDir::new();
+        let blocker = dir.join("blocker_file");
+        fs::write(&blocker, "x").unwrap();
+        let err = check_no_symlink_ancestors(&blocker.join("child.json")).unwrap_err();
+        assert!(!err.contains("blocker_file"));
+        #[cfg(unix)]
+        {
+            let real_dir = dir.join("real_dir");
+            fs::create_dir_all(&real_dir).unwrap();
+            let valid_in = real_dir.join("bundle.json");
+            fs::write(&valid_in, r#"{"schema_version":1,"queries":[]}"#).unwrap();
+            let sym_dir = dir.join("sym_dir");
+            std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+            for res in [
+                run_files(&[sym_dir.join("bundle.json")], None, None),
+                run_files(
+                    std::slice::from_ref(&valid_in),
+                    Some(&sym_dir.join("out.json")),
+                    None,
+                ),
+                run_files(
+                    std::slice::from_ref(&valid_in),
+                    None,
+                    Some(&sym_dir.join("out.md")),
+                ),
+            ] {
+                let sym_err = res.unwrap_err();
+                assert!(!sym_err.contains("sym_dir"));
+                assert!(sym_err.contains("symlink"));
+            }
+        }
     }
 }

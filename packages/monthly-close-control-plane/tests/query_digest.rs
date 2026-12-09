@@ -219,7 +219,7 @@ fn cli_query_digest_escapes_markdown_and_rejects_overlap() {
     let md = fs::read_to_string(&out_m).unwrap();
     assert!(!md.contains("<script>"));
     assert!(md.contains(r"\~\~draft\~\~"));
-    assert!(md.contains(r"https\://example.invalid"));
+    assert!(md.contains(r"https\://example\.invalid"));
 
     let overlap = run_cli(&[
         "query-digest",
@@ -259,20 +259,175 @@ fn cli_query_digest_rejects_duplicate_query_ids() {
 #[test]
 fn cli_query_digest_rejects_symlinks() {
     let dir = TempDir::new();
-    let target = dir.0.join("real.json");
+    let real_dir = dir.0.join("real_dir");
+    fs::create_dir_all(&real_dir).unwrap();
+    let target = real_dir.join("real.json");
     fs::write(&target, r#"{"schema_version":1,"queries":[]}"#).unwrap();
     let link = dir.0.join("sym.json");
+    let sym_dir = dir.0.join("sym_dir");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    let res_in = run_cli(&["query-digest", "--input", link.to_str().unwrap()]);
-    assert_eq!(res_in.status.code(), Some(1));
-    assert!(res_in.stdout.is_empty());
-    let res_out = run_cli(&[
+    std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+    for args in [
+        vec!["query-digest", "--input", link.to_str().unwrap()],
+        vec![
+            "query-digest",
+            "--input",
+            target.to_str().unwrap(),
+            "--out-json",
+            link.to_str().unwrap(),
+        ],
+        vec![
+            "query-digest",
+            "--input",
+            sym_dir.join("real.json").to_str().unwrap(),
+        ],
+        vec![
+            "query-digest",
+            "--input",
+            target.to_str().unwrap(),
+            "--out-json",
+            sym_dir.join("out.json").to_str().unwrap(),
+        ],
+        vec![
+            "query-digest",
+            "--input",
+            target.to_str().unwrap(),
+            "--out-md",
+            sym_dir.join("out.md").to_str().unwrap(),
+        ],
+    ] {
+        let res = run_cli(&args);
+        assert_eq!(res.status.code(), Some(1), "{res:?}");
+        assert!(res.stdout.is_empty());
+        let err = String::from_utf8(res.stderr).unwrap();
+        assert!(!err.contains("sym_dir"));
+        assert!(!err.contains("sym.json"));
+    }
+}
+
+#[test]
+fn cli_query_digest_sanitises_argument_errors() {
+    let dir = TempDir::new();
+    let empty_in = dir.0.join("empty.json");
+    fs::write(&empty_in, r#"{"schema_version":1,"queries":[]}"#).unwrap();
+    let bad_cli_cases = [
+        vec!["query-digest", "--secret-unknown-flag", "secret-val"],
+        vec![
+            "--secret-top-flag",
+            "query-digest",
+            "--input",
+            empty_in.to_str().unwrap(),
+        ],
+        vec!["query-digest", "--input"],
+    ];
+    for args in bad_cli_cases {
+        let res = run_cli(&args);
+        assert_eq!(res.status.code(), Some(1), "{res:?}");
+        assert!(res.stdout.is_empty());
+        let err = String::from_utf8(res.stderr).unwrap();
+        assert!(!err.contains("secret-unknown-flag"));
+        assert!(!err.contains("secret-val"));
+        assert!(!err.contains("secret-top-flag"));
+        assert!(err.contains("invalid or unrecognised query-digest arguments"));
+    }
+}
+
+#[test]
+fn cli_query_digest_sanitises_io_errors() {
+    let dir = TempDir::new();
+    let empty_in = dir.0.join("empty.json");
+    fs::write(&empty_in, r#"{"schema_version":1,"queries":[]}"#).unwrap();
+    let miss_in = run_cli(&[
         "query-digest",
         "--input",
-        target.to_str().unwrap(),
-        "--out-json",
-        link.to_str().unwrap(),
+        dir.0.join("secret_missing_in.json").to_str().unwrap(),
     ]);
-    assert_eq!(res_out.status.code(), Some(1));
-    assert!(res_out.stdout.is_empty());
+    assert_eq!(miss_in.status.code(), Some(1));
+    assert!(miss_in.stdout.is_empty());
+    assert!(
+        !String::from_utf8(miss_in.stderr)
+            .unwrap()
+            .contains("secret_missing_in")
+    );
+    let secret_dir = dir.0.join("secret_out_dir");
+    fs::create_dir_all(&secret_dir).unwrap();
+    let bad_out = run_cli(&[
+        "query-digest",
+        "--input",
+        empty_in.to_str().unwrap(),
+        "--out-json",
+        secret_dir.to_str().unwrap(),
+    ]);
+    assert_eq!(bad_out.status.code(), Some(1));
+    assert!(bad_out.stdout.is_empty());
+    assert!(
+        !String::from_utf8(bad_out.stderr)
+            .unwrap()
+            .contains("secret_out_dir")
+    );
+}
+
+#[test]
+fn cli_query_digest_rejects_empty_isolation_conflict_and_numeric_tfn() {
+    let dir = TempDir::new();
+    let wp_a = dir.0.join("wp_a.json");
+    let wp_b = dir.0.join("wp_b.json");
+    fs::write(
+        &wp_a,
+        r#"{"schema_version":1,"entity_id":"ENT-1","tenant_id":"TNT-1","queries":[]}"#,
+    )
+    .unwrap();
+    fs::write(
+        &wp_b,
+        r#"{"schema_version":1,"entity_id":"ENT-1","tenant_id":"TNT-2","queries":[]}"#,
+    )
+    .unwrap();
+    let iso = run_cli(&[
+        "query-digest",
+        "--input",
+        wp_a.to_str().unwrap(),
+        "--input",
+        wp_b.to_str().unwrap(),
+    ]);
+    assert_eq!(iso.status.code(), Some(1));
+    assert!(iso.stdout.is_empty());
+
+    let tfn_num = format!("{}{}{}", "123", "456", "782");
+    let pii_in = dir.0.join("num_tfn.json");
+    fs::write(
+        &pii_in,
+        format!(
+            r#"{{"schema_version":1,"summary":{{"nested":{{"tax_ref":{tfn_num}}}}},"queries":[]}}"#
+        ),
+    )
+    .unwrap();
+    let pii = run_cli(&["query-digest", "--input", pii_in.to_str().unwrap()]);
+    assert_eq!(pii.status.code(), Some(1));
+    assert!(pii.stdout.is_empty());
+    assert!(!String::from_utf8(pii.stderr).unwrap().contains(&tfn_num));
+}
+
+#[test]
+fn cli_query_digest_escapes_html_entities_and_bare_domains_in_md() {
+    let dir = TempDir::new();
+    let esc_in = dir.0.join("esc.json");
+    let esc_md = dir.0.join("esc.md");
+    fs::write(
+        &esc_in,
+        concat!(
+            r#"{"schema_version":1,"queries":[{"query_id":"Q-1","entity_id":"ENT-1","tenant_id":"TNT-1","period":"2026-06","severity":"REVIEW","source_control":"bas","#,
+            r#""question":"check &rlm; &#x202e; www.example.invalid"}]}"#
+        ),
+    )
+    .unwrap();
+    let ok = run_cli(&[
+        "query-digest",
+        "--input",
+        esc_in.to_str().unwrap(),
+        "--out-md",
+        esc_md.to_str().unwrap(),
+    ]);
+    assert_eq!(ok.status.code(), Some(2), "{ok:?}");
+    let md = fs::read_to_string(&esc_md).unwrap();
+    assert!(md.contains(r"check \&rlm; \&#x202e; www\.example\.invalid"));
 }

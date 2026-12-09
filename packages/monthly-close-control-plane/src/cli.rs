@@ -1699,6 +1699,9 @@ pub fn main(args: Vec<OsString>) -> i32 {
             return 0;
         }
         Err(error) => {
+            if command == "query-digest" {
+                return usage_error(command, "invalid or unrecognised query-digest arguments");
+            }
             return usage_error(
                 if error.starts_with("unrecognized arguments:") {
                     ""
@@ -1710,10 +1713,14 @@ pub fn main(args: Vec<OsString>) -> i32 {
         }
     };
     if !unknown.is_empty() {
-        return usage_error(
-            "",
-            &format!("unrecognized arguments: {}", unknown.join(" ")),
-        );
+        return if command == "query-digest" {
+            usage_error(command, "invalid or unrecognised query-digest arguments")
+        } else {
+            usage_error(
+                "",
+                &format!("unrecognized arguments: {}", unknown.join(" ")),
+            )
+        };
     }
     run(command, &parsed)
 }
