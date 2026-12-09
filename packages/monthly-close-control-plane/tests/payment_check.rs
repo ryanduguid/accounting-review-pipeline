@@ -178,13 +178,17 @@ fn signoff_record(journal: &Path, art: &Path, ev: &str, status: &str) -> Output 
     ])
 }
 
-fn write_callback(path: &Path, key: &str, tuple_sha: &str, batch_sha: &str) {
+fn write_callback(path: &Path, key: &str, tuple_sha: &str, batch_sha: &str, baseline_sha: &str) {
     let entry = Json::object([
+        ("callback_id", Json::str("cb-falador-1")),
         ("payee_key", Json::str(key)),
         ("destination_tuple_sha256", Json::str(tuple_sha)),
         ("batch_sha256", Json::str(batch_sha)),
+        ("baseline_sha256", Json::str(baseline_sha)),
         ("practitioner", Json::str("prac_01")),
         ("timestamp", Json::str("2026-12-09T10:05:00Z")),
+        ("expires_at", Json::str("2026-12-10T10:05:00Z")),
+        ("revoked", Json::Bool(false)),
     ]);
     let doc = Json::object([
         ("schema_version", Json::int(1)),
@@ -294,16 +298,19 @@ fn cli_payment_check_callback_verified_allows_signoff() {
         &secrets[2],
         "FALADOR FREIGHT PTY LTD",
     );
+    let base_bytes = fs::read(&base_path).unwrap();
     write_callback(
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
         &sha256(aba_bytes.as_bytes()),
+        &sha256(&base_bytes),
     );
     let verified = run_payment_cli(&aba_path, &base_path, Some(&cb_path), &out_json);
     assert_eq!(verified.status.code(), Some(2), "{verified:?}");
     let v_doc = fs::read_to_string(&out_json).unwrap();
     assert!(v_doc.contains(CODE_CALLBACK_VERIFIED));
+    assert!(v_doc.contains("structured practitioner attestation only"));
     assert!(!v_doc.contains(CODE_HOLD_BANK_DETAIL_CHANGE));
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     assert_clean_outputs(&verified, &[&out_json], &refs);
@@ -360,4 +367,57 @@ fn cli_payment_check_rejects_malformed_inputs_without_leaks() {
         String::from_utf8_lossy(&missing_flag.stderr)
             .contains("usage: close-control payment-check")
     );
+}
+
+fn signoff_verify(journal: &Path, art: &Path) -> Output {
+    run_cli(&[
+        "signoff",
+        "--action",
+        "verify",
+        "--journal",
+        journal.to_str().unwrap(),
+        "--artifact",
+        art.to_str().unwrap(),
+        "--artifact-id",
+        "pay-1",
+    ])
+}
+
+#[test]
+fn cli_signoff_rejects_stale_payment_check_after_aba_mutation() {
+    let dir = TempDir::new();
+    let (b1, a1) = (syn_bsb("062", "000"), syn_acct("112", "233445"));
+    let (tb, ta) = (syn_bsb("082", "001"), syn_acct("998", "877665"));
+    let (aba_p, base_p, out_j, jnl) = (
+        dir.join("batch.aba"),
+        dir.join("base.json"),
+        dir.join("pay.json"),
+        dir.join("signoff.jsonl"),
+    );
+    write_baseline(&base_p, &[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+    let mk = |cents| {
+        make_aba(
+            &[(&b1, &a1, "50", cents, "LUMBRIDGE CIVIL PTY LTD", "INV-801")],
+            &tb,
+            &ta,
+        )
+    };
+    fs::write(&aba_p, mk(240_000)).unwrap();
+    assert_eq!(
+        run_payment_cli(&aba_p, &base_p, None, &out_j).status.code(),
+        Some(0)
+    );
+    for (ev, st) in [("e1", "draft"), ("e2", "reviewed"), ("e3", "approved")] {
+        assert_eq!(signoff_record(&jnl, &out_j, ev, st).status.code(), Some(0));
+    }
+    assert_eq!(signoff_verify(&jnl, &out_j).status.code(), Some(0));
+    fs::write(&aba_p, mk(240_001)).unwrap();
+    assert_eq!(
+        run_payment_cli(&aba_p, &base_p, None, &out_j).status.code(),
+        Some(0)
+    );
+    let stale = signoff_verify(&jnl, &out_j);
+    assert_eq!(stale.status.code(), Some(2), "{stale:?}");
+    let out = String::from_utf8_lossy(&stale.stdout);
+    assert!(out.contains("\"stale\": true") && out.contains("\"approval_valid\": false"));
 }
