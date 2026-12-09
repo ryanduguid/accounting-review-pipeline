@@ -90,6 +90,7 @@ struct EntityLedger {
     trustee_capacity: Option<String>,
     entity_type: String,
     account_code: String,
+    is_multi_account: bool,
     accounts: Vec<AccountBalance>,
     opening_balance_cents: i64,
     closing_balance_cents: i64,
@@ -490,7 +491,7 @@ fn resolve_movement_account(
     default_code: Option<&str>,
 ) -> Result<String> {
     let code = match raw.get("account_code") {
-        None | Some(Json::Null) => default_code
+        None => default_code
             .ok_or("movement missing 'account_code' for multi-account entity")?
             .to_string(),
         Some(v) => to_utf8_str(v).ok_or("movement 'account_code' must be a string")?,
@@ -679,6 +680,7 @@ fn parse_entity(
         trustee_capacity: pid.trustee_capacity,
         entity_type: pid.entity_type,
         account_code,
+        is_multi_account: is_multi,
         accounts,
         opening_balance_cents: open,
         closing_balance_cents: close,
@@ -811,15 +813,13 @@ fn push_ambiguous_group(
         as_s.iter().chain(bs_s.iter()).map(|m| m.amount_cents),
         "ambiguous group net amount",
     )?;
-    let a_codes: BTreeSet<String> = as_s.iter().map(|m| m.account_code.clone()).collect();
-    let b_codes: BTreeSet<String> = bs_s.iter().map(|m| m.account_code.clone()).collect();
     items.push(MatchItem {
         status: MatchStatus::Ambiguous,
         reference,
         entity_a_tx_ids: as_s.iter().map(|m| m.tx_id.clone()).collect(),
         entity_b_tx_ids: bs_s.iter().map(|m| m.tx_id.clone()).collect(),
-        entity_a_account_codes: a_codes.into_iter().collect(),
-        entity_b_account_codes: b_codes.into_iter().collect(),
+        entity_a_account_codes: as_s.iter().map(|m| m.account_code.clone()).collect(),
+        entity_b_account_codes: bs_s.iter().map(|m| m.account_code.clone()).collect(),
         variance_cents: net,
         day_difference: None,
         reason: "multiple candidate movements share the same reference; preserved as ambiguous"
@@ -1132,11 +1132,10 @@ fn screen_div7a(a: &EntityLedger, b: &EntityLedger, has_evidence_gaps: bool) -> 
     }
 }
 
-fn movement_to_json(m: &Movement, entity_id: &str) -> Json {
-    Json::object([
+fn movement_to_json(m: &Movement, entity_id: &str, include_account_code: bool) -> Json {
+    let mut obj = Json::object([
         ("entity_id", Json::str(entity_id)),
         ("tx_id", Json::str(&m.tx_id)),
-        ("account_code", Json::str(&m.account_code)),
         ("date", Json::str(&m.date_str)),
         ("amount_cents", Json::int(m.amount_cents)),
         ("reference", Json::str(&m.reference)),
@@ -1149,7 +1148,11 @@ fn movement_to_json(m: &Movement, entity_id: &str) -> Json {
             Json::str("caller_declared_unverified"),
         ),
         ("out_of_scope", Json::Bool(m.out_of_scope)),
-    ])
+    ]);
+    if include_account_code {
+        obj.set("account_code", Json::str(&m.account_code));
+    }
+    obj
 }
 
 fn account_to_json(a: &AccountBalance) -> Json {
@@ -1175,19 +1178,6 @@ fn entity_to_json(e: &EntityLedger) -> Json {
         ("counterparty_id", Json::str(&e.counterparty_id)),
         ("entity_type", Json::str(&e.entity_type)),
         ("account_code", Json::str(&e.account_code)),
-        (
-            "account_codes",
-            Json::Array(
-                e.accounts
-                    .iter()
-                    .map(|a| Json::str(&a.account_code))
-                    .collect(),
-            ),
-        ),
-        (
-            "accounts",
-            Json::Array(e.accounts.iter().map(account_to_json).collect()),
-        ),
         ("opening_balance_cents", Json::int(e.opening_balance_cents)),
         ("closing_balance_cents", Json::int(e.closing_balance_cents)),
         (
@@ -1206,6 +1196,18 @@ fn entity_to_json(e: &EntityLedger) -> Json {
         ("is_upe_balance", Json::Bool(e.is_upe_balance)),
         ("source_fingerprint", Json::str(&e.source_fingerprint)),
     ]);
+    if e.is_multi_account {
+        let codes = e
+            .accounts
+            .iter()
+            .map(|a| Json::str(&a.account_code))
+            .collect();
+        obj.set("account_codes", Json::Array(codes));
+        obj.set(
+            "accounts",
+            Json::Array(e.accounts.iter().map(account_to_json).collect()),
+        );
+    }
     if let Some(tid) = &e.tenant_id {
         obj.set("tenant_id", Json::str(tid));
     }
@@ -1215,7 +1217,7 @@ fn entity_to_json(e: &EntityLedger) -> Json {
     obj
 }
 
-fn match_to_json(m: &MatchItem) -> Json {
+fn match_to_json(m: &MatchItem, include_account_codes: bool) -> Json {
     let mut obj = Json::object([
         ("status", Json::str(m.status.as_str())),
         ("reference", Json::str(&m.reference)),
@@ -1227,27 +1229,23 @@ fn match_to_json(m: &MatchItem) -> Json {
             "entity_b_tx_ids",
             Json::Array(m.entity_b_tx_ids.iter().map(|s| Json::str(s)).collect()),
         ),
-        (
-            "entity_a_account_codes",
-            Json::Array(
-                m.entity_a_account_codes
-                    .iter()
-                    .map(|s| Json::str(s))
-                    .collect(),
-            ),
-        ),
-        (
-            "entity_b_account_codes",
-            Json::Array(
-                m.entity_b_account_codes
-                    .iter()
-                    .map(|s| Json::str(s))
-                    .collect(),
-            ),
-        ),
         ("variance_cents", Json::int(m.variance_cents)),
         ("reason", Json::str(&m.reason)),
     ]);
+    if include_account_codes {
+        let a_codes = m
+            .entity_a_account_codes
+            .iter()
+            .map(|s| Json::str(s))
+            .collect();
+        let b_codes = m
+            .entity_b_account_codes
+            .iter()
+            .map(|s| Json::str(s))
+            .collect();
+        obj.set("entity_a_account_codes", Json::Array(a_codes));
+        obj.set("entity_b_account_codes", Json::Array(b_codes));
+    }
     if let Some(d) = m.day_difference {
         obj.set("day_difference", Json::int(i64::from(d)));
     }
@@ -1287,15 +1285,22 @@ struct SummaryMeta<'a> {
     evidence_sha256: &'a str,
 }
 
-fn fmt_side_ids(tx_ids: &[String], codes: &[String]) -> String {
+fn fmt_side_ids(tx_ids: &[String], codes: &[String], show_accounts: bool) -> String {
     if tx_ids.is_empty() {
         "-".to_string()
+    } else if show_accounts {
+        tx_ids
+            .iter()
+            .zip(codes)
+            .map(|(tx, code)| format!("{tx} [{code}]"))
+            .collect::<Vec<_>>()
+            .join(", ")
     } else {
-        format!("{} [{}]", tx_ids.join(","), codes.join(","))
+        tx_ids.join(",")
     }
 }
 
-fn render_matches(md: &mut String, matches: &[MatchItem]) {
+fn render_matches(md: &mut String, matches: &[MatchItem], show_accounts: bool) {
     let _ = writeln!(md, "## Movement Matching Results\n");
     for m in matches {
         let r = if m.reference.is_empty() {
@@ -1303,8 +1308,8 @@ fn render_matches(md: &mut String, matches: &[MatchItem]) {
         } else {
             &m.reference
         };
-        let a_ids = fmt_side_ids(&m.entity_a_tx_ids, &m.entity_a_account_codes);
-        let b_ids = fmt_side_ids(&m.entity_b_tx_ids, &m.entity_b_account_codes);
+        let a_ids = fmt_side_ids(&m.entity_a_tx_ids, &m.entity_a_account_codes, show_accounts);
+        let b_ids = fmt_side_ids(&m.entity_b_tx_ids, &m.entity_b_account_codes, show_accounts);
         let days = m
             .day_difference
             .map_or_else(|| "n/a".to_string(), |d| format!("{d}d"));
@@ -1437,7 +1442,7 @@ fn render_markdown(
         "- Approval envelope: `pending_independent_review` (independent reviewer sign-off required; any change to `evidence_sha256` invalidates approval).\n"
     );
     render_entity_table(&mut md, meta, a, b);
-    render_matches(&mut md, matches);
+    render_matches(&mut md, matches, a.is_multi_account || b.is_multi_account);
     render_div7a_and_scope(&mut md, div7a);
     md
 }
@@ -1481,8 +1486,9 @@ fn build_exceptions_list(
             ("variance_cents", Json::int(net_diff)),
         ]));
     }
+    let is_multi_tieout = a.is_multi_account || b.is_multi_account;
     for m in matches.iter().filter(|m| m.status.is_exception()) {
-        out.push(match_to_json(m));
+        out.push(match_to_json(m, is_multi_tieout));
     }
     out
 }
@@ -1560,14 +1566,15 @@ fn build_fingerprints_and_txs(cfg: &RunConfig, a: &EntityLedger, b: &EntityLedge
             Json::str(&b.source_fingerprint),
         ),
     ]);
+    let is_multi_tieout = a.is_multi_account || b.is_multi_account;
     let txs: Vec<Json> = a
         .movements
         .iter()
-        .map(|m| movement_to_json(m, &a.entity_id))
+        .map(|m| movement_to_json(m, &a.entity_id, is_multi_tieout))
         .chain(
             b.movements
                 .iter()
-                .map(|m| movement_to_json(m, &b.entity_id)),
+                .map(|m| movement_to_json(m, &b.entity_id, is_multi_tieout)),
         )
         .collect();
     (fps, Json::Array(txs))
@@ -1582,7 +1589,9 @@ fn build_evidence_payload(
     exceptions: Vec<Json>,
     div7a: &Div7aScreening,
 ) -> Json {
+    let is_multi = a.is_multi_account || b.is_multi_account;
     let (fps, txs) = build_fingerprints_and_txs(cfg, a, b);
+    let match_json: Vec<Json> = matches.iter().map(|m| match_to_json(m, is_multi)).collect();
     Json::object([
         ("schema_version", Json::int(1)),
         ("engine_version", Json::str(env!("CARGO_PKG_VERSION"))),
@@ -1614,10 +1623,7 @@ fn build_evidence_payload(
         ),
         ("transactions", txs),
         ("reconciliation_summary", summary),
-        (
-            "match_results",
-            Json::Array(matches.iter().map(match_to_json).collect()),
-        ),
+        ("match_results", Json::Array(match_json)),
         (
             "exceptions_and_limitations",
             build_exceptions_section(exceptions),
@@ -2648,39 +2654,201 @@ mod tests {
         assert_eq!(req_i64(summary, "unmatched_count").unwrap(), 1);
     }
 
+    const LEGACY_ENT_KEYS: &[&str] = &[
+        "entity_id",
+        "counterparty_id",
+        "entity_type",
+        "account_code",
+        "opening_balance_cents",
+        "closing_balance_cents",
+        "computed_closing_cents",
+        "rollforward_variance_cents",
+        "movement_count",
+        "loan_agreement_on_file",
+        "is_upe_balance",
+        "source_fingerprint",
+    ];
+    const LEGACY_TX_KEYS: &[&str] = &[
+        "entity_id",
+        "tx_id",
+        "date",
+        "amount_cents",
+        "reference",
+        "caller_declared_evidence",
+        "evidence_verification_status",
+        "out_of_scope",
+    ];
+    const LEGACY_MATCH_KEYS: &[&str] = &[
+        "status",
+        "reference",
+        "entity_a_tx_ids",
+        "entity_b_tx_ids",
+        "variance_cents",
+        "reason",
+        "day_difference",
+    ];
+
     #[test]
     fn preserves_legacy_single_account_schema_and_markdown() {
-        let ea = ent(
-            ENT_A,
-            ENT_B,
-            "trust",
-            0,
-            5000,
-            r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
-            "",
-        );
-        let eb = ent(
-            ENT_B,
-            ENT_A,
-            "trust",
-            0,
-            -5000,
-            r#"{"tx_id":"TX-002","date":"2026-06-10","amount_cents":-5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
-            "",
-        );
+        let m_a = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let m_b = r#"{"tx_id":"TX-002","date":"2026-06-10","amount_cents":-5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let ea = ent(ENT_A, ENT_B, "trust", 0, 5000, m_a, "");
+        let eb = ent(ENT_B, ENT_A, "trust", 0, -5000, m_b, "");
         let out = run_from_str(&pair_doc(&ea, &eb, "")).unwrap();
         assert!(out.json.at("status").is_str("PASS"));
         assert!(!out.markdown.contains("### Per-Account Breakdown"));
-        let map_a = &out
+        assert!(out.markdown.contains("(A: `TX-001`, B: `TX-002`,"));
+        let payload = out.json.at("evidence_payload");
+        for m in payload.at("entity_mappings").as_array().unwrap() {
+            assert!(m.has_exact_keys(LEGACY_ENT_KEYS));
+        }
+        for tx in payload.at("transactions").as_array().unwrap() {
+            assert!(tx.has_exact_keys(LEGACY_TX_KEYS));
+        }
+        assert!(
+            payload.at("match_results").as_array().unwrap()[0].has_exact_keys(LEGACY_MATCH_KEYS)
+        );
+        assert_eq!(MatchStatus::Matched.as_str(), "matched");
+    }
+
+    #[test]
+    fn offsetting_per_account_rollforward_variances_alone_prevent_pass() {
+        let co = ent(
+            ENT_A,
+            ENT_B,
+            "trust",
+            0,
+            10000,
+            r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            "",
+        );
+        let trust_accts = concat!(
+            r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":-9900},"#,
+            r#"{"account_code":"503-004","opening_balance_cents":0,"closing_balance_cents":-100}"#
+        );
+        let trust_moves = r#"{"tx_id":"TX-101","account_code":"501-004","date":"2026-06-10","amount_cents":-10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#;
+        let trust = multi_ent(ENT_B, ENT_A, "trust", trust_accts, trust_moves, "");
+        let out = run_from_str(&pair_doc(&co, &trust, "")).unwrap();
+        assert!(out.json.at("status").is_str("REVIEW"));
+        let payload = out.json.at("evidence_payload");
+        let summary = payload.at("reconciliation_summary");
+        assert_eq!(req_i64(summary, "net_closing_difference_cents").unwrap(), 0);
+        assert_eq!(req_i64(summary, "matched_count").unwrap(), 1);
+        assert_eq!(req_i64(summary, "exception_count").unwrap(), 2);
+        let trust_map = &payload.at("entity_mappings").as_array().unwrap()[1];
+        assert_eq!(req_i64(trust_map, "rollforward_variance_cents").unwrap(), 0);
+        let excs = payload
+            .at("exceptions_and_limitations")
+            .at("exceptions")
+            .as_array()
+            .unwrap();
+        assert_eq!(excs.len(), 2);
+        assert!(excs[0].at("account_code").is_str("501-004"));
+        assert_eq!(req_i64(&excs[0], "variance_cents").unwrap(), 100);
+        assert!(excs[1].at("account_code").is_str("503-004"));
+        assert_eq!(req_i64(&excs[1], "variance_cents").unwrap(), -100);
+    }
+
+    fn order_independent_case(rev: bool) -> Json {
+        let a = [
+            r#"{"account_code":"501-004","opening_balance_cents":-10000,"closing_balance_cents":-12000}"#,
+            r#"{"account_code":"503-004","opening_balance_cents":-5000,"closing_balance_cents":-8000}"#,
+        ];
+        let m = [
+            r#"{"tx_id":"TX-101","account_code":"501-004","date":"2026-06-10","amount_cents":-2000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            r#"{"tx_id":"TX-102","account_code":"503-004","date":"2026-06-12","amount_cents":-3000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#,
+        ];
+        let c = [
+            r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":2000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            r#"{"tx_id":"TX-002","date":"2026-06-12","amount_cents":3000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#,
+        ];
+        let (i, j) = if rev { (1, 0) } else { (0, 1) };
+        let (c_mv, a_ls, m_ls) = (
+            format!("{},{}", c[i], c[j]),
+            format!("{},{}", a[i], a[j]),
+            format!("{},{}", m[i], m[j]),
+        );
+        let ea = ent(ENT_A, ENT_B, "trust", 15000, 20000, &c_mv, "");
+        let codes = if rev {
+            r#","account_codes":["503-004","501-004"]"#
+        } else {
+            r#","account_codes":["501-004","503-004"]"#
+        };
+        let eb = multi_ent(ENT_B, ENT_A, "trust", &a_ls, &m_ls, codes);
+        let doc = if rev {
+            pair_doc(&eb, &ea, "")
+        } else {
+            pair_doc(&ea, &eb, "")
+        };
+        run_from_str(&doc).unwrap().json
+    }
+
+    #[test]
+    fn multi_account_aggregation_is_order_independent() {
+        let (p1, p2) = (order_independent_case(false), order_independent_case(true));
+        for key in [
+            "entity_mappings",
+            "transactions",
+            "reconciliation_summary",
+            "match_results",
+            "exceptions_and_limitations",
+            "div7a_screening",
+        ] {
+            assert_eq!(
+                pyjson::dumps(p1.at("evidence_payload").at(key), true),
+                pyjson::dumps(p2.at("evidence_payload").at(key), true),
+                "mismatch on {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_explicit_tx_account_pairing_in_ambiguous_matches() {
+        let co = ent(
+            ENT_A,
+            ENT_B,
+            "trust",
+            0,
+            9000,
+            r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":9000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            "",
+        );
+        let trust_accts = concat!(
+            r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":-3000},"#,
+            r#"{"account_code":"503-004","opening_balance_cents":0,"closing_balance_cents":-6000}"#
+        );
+        let trust_moves = concat!(
+            r#"{"tx_id":"TX-101","account_code":"503-004","date":"2026-06-10","amount_cents":-3000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+            r#"{"tx_id":"TX-102","account_code":"501-004","date":"2026-06-10","amount_cents":-3000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+            r#"{"tx_id":"TX-103","account_code":"503-004","date":"2026-06-10","amount_cents":-3000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#
+        );
+        let trust = multi_ent(ENT_B, ENT_A, "trust", trust_accts, trust_moves, "");
+        let out = run_from_str(&pair_doc(&co, &trust, "")).unwrap();
+        assert!(out.markdown.contains(
+            "(A: `TX-001 [1-2100]`, B: `TX-101 [503-004], TX-102 [501-004], TX-103 [503-004]`,"
+        ));
+        let m = &out
             .json
             .at("evidence_payload")
-            .at("entity_mappings")
+            .at("match_results")
             .as_array()
             .unwrap()[0];
-        assert!(map_a.at("account_code").is_str("1-2100"));
-        assert!(map_a.get("tenant_id").is_none());
-        assert!(map_a.get("trustee_capacity").is_none());
-        assert_eq!(MatchStatus::Matched.as_str(), "matched");
+        let b_ids: Vec<String> = m
+            .at("entity_b_tx_ids")
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(to_utf8_str)
+            .collect();
+        let b_codes: Vec<String> = m
+            .at("entity_b_account_codes")
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(to_utf8_str)
+            .collect();
+        assert_eq!(b_ids, vec!["TX-101", "TX-102", "TX-103"]);
+        assert_eq!(b_codes, vec!["503-004", "501-004", "503-004"]);
     }
 
     fn trust_a(extra: &str) -> String {
@@ -2754,6 +2922,19 @@ mod tests {
                 "",
             ),
         ]);
+    }
+
+    #[test]
+    fn rejects_explicit_null_account_code_on_single_account_movement() {
+        let mv = r#"{"tx_id":"TX-001","account_code":null,"date":"2026-06-10","amount_cents":10,"reference":"REF-001"}"#;
+        let err = run_from_str(&pair_doc(
+            &ent(ENT_A, ENT_B, "trust", 0, 0, mv, ""),
+            &ent(ENT_B, ENT_A, "trust", 0, 0, "", ""),
+            "",
+        ))
+        .err()
+        .unwrap();
+        assert!(err.contains("movement 'account_code' must be a string"));
     }
 
     #[test]

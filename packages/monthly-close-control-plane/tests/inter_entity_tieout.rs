@@ -74,11 +74,10 @@ fn cli_inter_entity_tieout_help_and_pass() {
         out_md.to_str().unwrap(),
     ]);
     assert_eq!(pass.status.code(), Some(0), "{pass:?}");
-    assert!(
-        fs::read_to_string(&out_json)
-            .unwrap()
-            .contains("\"status\": \"PASS\"")
-    );
+    let json_text = fs::read_to_string(&out_json).unwrap();
+    assert!(json_text.contains("\"status\": \"PASS\""));
+    assert!(!json_text.contains("\"account_codes\""));
+    assert!(!json_text.contains("\"entity_a_account_codes\""));
     assert!(
         fs::read_to_string(&out_md)
             .unwrap()
@@ -151,7 +150,9 @@ fn cli_inter_entity_tieout_multi_account_trust_vs_company() {
     let json_text = fs::read_to_string(&out_json).unwrap();
     let md_text = fs::read_to_string(&out_md).unwrap();
     assert!(json_text.contains("\"status\": \"PASS\""));
+    assert!(json_text.contains("\"account_codes\""));
     assert!(json_text.contains("\"501-004\""));
     assert!(json_text.contains("\"503-004\""));
     assert!(md_text.contains("### Per-Account Breakdown"));
+    assert!(md_text.contains("TX-001 [501-004]"));
 }
