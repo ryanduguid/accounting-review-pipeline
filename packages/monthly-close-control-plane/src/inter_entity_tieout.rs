@@ -46,6 +46,8 @@ const ENTITY_TYPES: &[&str] = &[
     "partnership",
     "unknown",
 ];
+const TRUST_CAPACITIES: &[&str] = &["corporate_trustee", "individual_trustee", "bare_trustee"];
+const NON_TRUST_CAPACITY: &str = "own_capacity";
 const AI_DECLARATIONS: &[&str] = &[
     "none_declared",
     "ai_assisted_preparation_human_reviewed",
@@ -53,8 +55,19 @@ const AI_DECLARATIONS: &[&str] = &[
 ];
 
 #[derive(Clone, Debug)]
+struct AccountBalance {
+    account_code: String,
+    opening_balance_cents: i64,
+    closing_balance_cents: i64,
+    computed_closing_cents: i64,
+    rollforward_variance_cents: i64,
+    movement_count: usize,
+}
+
+#[derive(Clone, Debug)]
 struct Movement {
     tx_id: String,
+    account_code: String,
     date_str: String,
     date: Date,
     amount_cents: i64,
@@ -73,8 +86,11 @@ impl Movement {
 struct EntityLedger {
     entity_id: String,
     counterparty_id: String,
+    tenant_id: Option<String>,
+    trustee_capacity: Option<String>,
     entity_type: String,
     account_code: String,
+    accounts: Vec<AccountBalance>,
     opening_balance_cents: i64,
     closing_balance_cents: i64,
     computed_closing_cents: i64,
@@ -120,6 +136,8 @@ struct MatchItem {
     reference: String,
     entity_a_tx_ids: Vec<String>,
     entity_b_tx_ids: Vec<String>,
+    entity_a_account_codes: Vec<String>,
+    entity_b_account_codes: Vec<String>,
     variance_cents: i64,
     day_difference: Option<u32>,
     reason: String,
@@ -289,9 +307,210 @@ fn parse_evidence(raw: &Json) -> Result<Vec<String>> {
     Ok(out.into_iter().collect())
 }
 
-fn parse_movement(raw: &Json, period_end: Date, period_start: Option<Date>) -> Result<Movement> {
+struct EntityIdentity<'a> {
+    entity_id: &'a str,
+    counterparty_id: &'a str,
+    tenant_id: Option<&'a str>,
+    trustee_capacity: Option<&'a str>,
+}
+
+fn parse_opt_opaque(raw: &Json, key: &str, prefix: &str) -> Result<Option<String>> {
+    match raw.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => {
+            let s = to_utf8_str(v).ok_or_else(|| format!("field '{key}' must be a string"))?;
+            audit_log::validate_prefixed_opaque(&s, prefix, key)?;
+            Ok(Some(s))
+        }
+    }
+}
+
+fn parse_trustee_capacity(raw: &Json, entity_type: &str) -> Result<Option<String>> {
+    let Some(v) = raw
+        .get("trustee_capacity")
+        .filter(|v| !matches!(v, Json::Null))
+    else {
+        return Ok(None);
+    };
+    let cap = to_utf8_str(v).ok_or("field 'trustee_capacity' must be a string")?;
+    let ok = if entity_type == "trust" {
+        TRUST_CAPACITIES.contains(&cap.as_str())
+    } else {
+        cap == NON_TRUST_CAPACITY
+    };
+    if !ok {
+        return Err("unsupported trustee_capacity for entity_type".into());
+    }
+    Ok(Some(cap))
+}
+
+fn check_opt_field_eq(obj: &Json, key: &str, expected: Option<&str>) -> Result<()> {
+    let Some(v) = obj.get(key).filter(|v| !matches!(v, Json::Null)) else {
+        return Ok(());
+    };
+    let actual = to_utf8_str(v).ok_or_else(|| format!("account field '{key}' must be a string"))?;
+    if expected != Some(actual.as_str()) {
+        return Err(format!(
+            "account '{key}' does not match parent entity identity"
+        ));
+    }
+    Ok(())
+}
+
+fn sum_i128_to_i64(values: impl Iterator<Item = i64>, label: &str) -> Result<i64> {
+    let mut sum: i128 = 0;
+    for v in values {
+        sum += i128::from(v);
+    }
+    i64::try_from(sum).map_err(|_| format!("{label} overflowed i64 cents"))
+}
+
+fn parse_account_entry(item: &Json, id: &EntityIdentity<'_>) -> Result<AccountBalance> {
+    let account_code = req_str(item, "account_code")?;
+    validate_account_code(&account_code)?;
+    check_opt_field_eq(item, "entity_id", Some(id.entity_id))?;
+    check_opt_field_eq(item, "counterparty_id", Some(id.counterparty_id))?;
+    check_opt_field_eq(item, "tenant_id", id.tenant_id)?;
+    check_opt_field_eq(item, "trustee_capacity", id.trustee_capacity)?;
+    let opening_balance_cents = req_i64(item, "opening_balance_cents")?;
+    let closing_balance_cents = req_i64(item, "closing_balance_cents")?;
+    Ok(AccountBalance {
+        account_code,
+        opening_balance_cents,
+        closing_balance_cents,
+        computed_closing_cents: opening_balance_cents,
+        rollforward_variance_cents: 0,
+        movement_count: 0,
+    })
+}
+
+fn validate_account_codes_match(raw: &Json, accounts: &[AccountBalance]) -> Result<()> {
+    let arr = raw
+        .get("account_codes")
+        .and_then(Json::as_array)
+        .ok_or("entity 'account_codes' must be an array")?;
+    let mut declared = BTreeSet::new();
+    for item in arr {
+        let code = to_utf8_str(item).ok_or("account_codes entry must be a string")?;
+        if !declared.insert(code) {
+            return Err("duplicate account_code in 'account_codes'".into());
+        }
+    }
+    let expected: BTreeSet<String> = accounts.iter().map(|a| a.account_code.clone()).collect();
+    if declared != expected {
+        return Err("entity 'account_codes' must exactly match 'accounts' entries".into());
+    }
+    Ok(())
+}
+
+fn parse_multi_accounts(
+    raw: &Json,
+    id: &EntityIdentity<'_>,
+) -> Result<(String, Vec<AccountBalance>, i64, i64)> {
+    if raw.get("opening_balance_cents").is_some() || raw.get("closing_balance_cents").is_some() {
+        return Err(
+            "multi-account entity must declare opening/closing balances in 'accounts', not at entity level"
+                .into(),
+        );
+    }
+    let arr = raw
+        .get("accounts")
+        .and_then(Json::as_array)
+        .ok_or("entity 'accounts' must be an array")?;
+    if arr.is_empty() {
+        return Err("entity 'accounts' list must not be empty".into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut accounts = Vec::with_capacity(arr.len());
+    for item in arr {
+        let acct = parse_account_entry(item, id)?;
+        if !seen.insert(acct.account_code.clone()) {
+            return Err("duplicate account_code within entity 'accounts'".into());
+        }
+        accounts.push(acct);
+    }
+    accounts.sort_by(|a, b| a.account_code.cmp(&b.account_code));
+    let open = sum_i128_to_i64(
+        accounts.iter().map(|a| a.opening_balance_cents),
+        "aggregated opening balance",
+    )?;
+    let close = sum_i128_to_i64(
+        accounts.iter().map(|a| a.closing_balance_cents),
+        "aggregated closing balance",
+    )?;
+    let display = accounts
+        .iter()
+        .map(|a| a.account_code.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok((display, accounts, open, close))
+}
+
+fn parse_entity_accounts(
+    raw: &Json,
+    id: &EntityIdentity<'_>,
+) -> Result<(String, Vec<AccountBalance>, i64, i64, bool)> {
+    let has_single = raw.get("account_code").is_some();
+    let has_accounts = raw.get("accounts").is_some();
+    let has_codes = raw.get("account_codes").is_some();
+    if has_single && (has_accounts || has_codes) {
+        return Err(
+            "entity cannot combine single-account 'account_code' with multi-account declaration"
+                .into(),
+        );
+    }
+    if has_codes && !has_accounts {
+        return Err("multi-account entity must declare per-account balances in 'accounts'".into());
+    }
+    if has_accounts {
+        let (display, accounts, open, close) = parse_multi_accounts(raw, id)?;
+        if has_codes {
+            validate_account_codes_match(raw, &accounts)?;
+        }
+        return Ok((display, accounts, open, close, true));
+    }
+    let account_code = req_str(raw, "account_code")?;
+    validate_account_code(&account_code)?;
+    let open = req_i64(raw, "opening_balance_cents")?;
+    let close = req_i64(raw, "closing_balance_cents")?;
+    let acct = AccountBalance {
+        account_code: account_code.clone(),
+        opening_balance_cents: open,
+        closing_balance_cents: close,
+        computed_closing_cents: open,
+        rollforward_variance_cents: 0,
+        movement_count: 0,
+    };
+    Ok((account_code, vec![acct], open, close, false))
+}
+
+fn resolve_movement_account(
+    raw: &Json,
+    declared: &BTreeSet<&str>,
+    default_code: Option<&str>,
+) -> Result<String> {
+    let code = match raw.get("account_code") {
+        None | Some(Json::Null) => default_code
+            .ok_or("movement missing 'account_code' for multi-account entity")?
+            .to_string(),
+        Some(v) => to_utf8_str(v).ok_or("movement 'account_code' must be a string")?,
+    };
+    if !declared.contains(code.as_str()) {
+        return Err("movement 'account_code' is not in entity's declared account set".into());
+    }
+    Ok(code)
+}
+
+fn parse_movement(
+    raw: &Json,
+    period_end: Date,
+    period_start: Option<Date>,
+    declared: &BTreeSet<&str>,
+    default_code: Option<&str>,
+) -> Result<Movement> {
     let tx_id = req_str(raw, "tx_id")?;
     validate_coded_id(&tx_id, TX_PREFIXES, "tx_id")?;
+    let account_code = resolve_movement_account(raw, declared, default_code)?;
     let date_str = req_str(raw, "date")?;
     let date = isodate::date_fromisoformat(&date_str).ok_or("invalid ISO date in movement")?;
     if date > period_end {
@@ -307,6 +526,7 @@ fn parse_movement(raw: &Json, period_end: Date, period_start: Option<Date>) -> R
     }
     Ok(Movement {
         tx_id,
+        account_code,
         date_str,
         date,
         amount_cents,
@@ -320,34 +540,110 @@ fn parse_movements(
     raw_entity: &Json,
     period_end: Date,
     period_start: Option<Date>,
+    accounts: &[AccountBalance],
+    is_multi: bool,
 ) -> Result<(Vec<Movement>, i64)> {
     let arr = raw_entity
         .get("movements")
         .and_then(Json::as_array)
         .ok_or("entity missing 'movements' array")?;
+    let declared: BTreeSet<&str> = accounts.iter().map(|a| a.account_code.as_str()).collect();
+    let default_code = (!is_multi).then(|| accounts[0].account_code.as_str());
     let mut seen_tx = BTreeSet::new();
     let mut movements = Vec::with_capacity(arr.len());
-    let mut sum_i128: i128 = 0;
     for raw in arr {
-        let mv = parse_movement(raw, period_end, period_start)?;
+        let mv = parse_movement(raw, period_end, period_start, &declared, default_code)?;
         if !seen_tx.insert(mv.tx_id.clone()) {
             return Err("duplicate tx_id within entity ledger".into());
         }
-        sum_i128 = sum_i128
-            .checked_add(i128::from(mv.amount_cents))
-            .ok_or("movement sum overflowed i128 cents")?;
         movements.push(mv);
     }
-    let sum_cents = i64::try_from(sum_i128).map_err(|_| "movement sum overflowed i64 cents")?;
+    let sum_cents = sum_i128_to_i64(movements.iter().map(|m| m.amount_cents), "movement sum")?;
     movements.sort_by(|a, b| {
-        (&a.date_str, &a.tx_id, a.amount_cents, &a.reference).cmp(&(
-            &b.date_str,
-            &b.tx_id,
-            b.amount_cents,
-            &b.reference,
-        ))
+        (
+            &a.date_str,
+            &a.tx_id,
+            &a.account_code,
+            a.amount_cents,
+            &a.reference,
+        )
+            .cmp(&(
+                &b.date_str,
+                &b.tx_id,
+                &b.account_code,
+                b.amount_cents,
+                &b.reference,
+            ))
     });
     Ok((movements, sum_cents))
+}
+
+fn compute_account_rollforwards(
+    accounts: &mut [AccountBalance],
+    movements: &[Movement],
+) -> Result<()> {
+    let mut by_code: BTreeMap<&str, (i128, usize)> = BTreeMap::new();
+    for mv in movements {
+        let entry = by_code.entry(mv.account_code.as_str()).or_default();
+        entry.0 += i128::from(mv.amount_cents);
+        entry.1 += 1;
+    }
+    for acct in accounts {
+        let (sum_i128, count) = by_code
+            .get(acct.account_code.as_str())
+            .copied()
+            .unwrap_or((0, 0));
+        let move_sum =
+            i64::try_from(sum_i128).map_err(|_| "per-account movement sum overflowed i64 cents")?;
+        acct.computed_closing_cents = acct
+            .opening_balance_cents
+            .checked_add(move_sum)
+            .ok_or("per-account computed closing balance overflowed i64 cents")?;
+        acct.rollforward_variance_cents = acct
+            .closing_balance_cents
+            .checked_sub(acct.computed_closing_cents)
+            .ok_or("per-account rollforward variance overflowed i64 cents")?;
+        acct.movement_count = count;
+    }
+    Ok(())
+}
+
+struct ParsedIdentity {
+    entity_id: String,
+    counterparty_id: String,
+    entity_type: String,
+    tenant_id: Option<String>,
+    trustee_capacity: Option<String>,
+}
+
+fn parse_entity_identity(
+    raw: &Json,
+    expected_period: &str,
+    expected_currency: &str,
+) -> Result<ParsedIdentity> {
+    let entity_id = req_str(raw, "entity_id")?;
+    audit_log::validate_prefixed_opaque(&entity_id, "ent_", "entity_id")?;
+    let counterparty_id = req_str(raw, "counterparty_id")?;
+    audit_log::validate_prefixed_opaque(&counterparty_id, "ent_", "counterparty_id")?;
+    let entity_type = req_str(raw, "entity_type")?;
+    if !ENTITY_TYPES.contains(&entity_type.as_str()) {
+        return Err("unsupported entity_type value".into());
+    }
+    let tenant_id = parse_opt_opaque(raw, "tenant_id", "org_")?;
+    let trustee_capacity = parse_trustee_capacity(raw, &entity_type)?;
+    if req_str(raw, "reporting_period")? != expected_period {
+        return Err("entity reporting_period does not match top-level reporting_period".into());
+    }
+    if req_str(raw, "currency")? != expected_currency {
+        return Err("multi-currency is out of scope: entity currency does not match".into());
+    }
+    Ok(ParsedIdentity {
+        entity_id,
+        counterparty_id,
+        entity_type,
+        tenant_id,
+        trustee_capacity,
+    })
 }
 
 fn parse_entity(
@@ -357,49 +653,40 @@ fn parse_entity(
     period_start: Option<Date>,
     expected_currency: &str,
 ) -> Result<EntityLedger> {
-    let entity_id = req_str(raw, "entity_id")?;
-    audit_log::validate_prefixed_opaque(&entity_id, "ent_", "entity_id")?;
-    let counterparty_id = req_str(raw, "counterparty_id")?;
-    audit_log::validate_prefixed_opaque(&counterparty_id, "ent_", "counterparty_id")?;
-    let entity_type = req_str(raw, "entity_type")?;
-    if !ENTITY_TYPES.contains(&entity_type.as_str()) {
-        return Err("unsupported entity_type value".into());
-    }
-    let period = req_str(raw, "reporting_period")?;
-    if period != expected_period {
-        return Err("entity reporting_period does not match top-level reporting_period".into());
-    }
-    let currency = req_str(raw, "currency")?;
-    if currency != expected_currency {
-        return Err("multi-currency is out of scope: entity currency does not match".into());
-    }
-    let account_code = req_str(raw, "account_code")?;
-    validate_account_code(&account_code)?;
-    let opening_balance_cents = req_i64(raw, "opening_balance_cents")?;
-    let closing_balance_cents = req_i64(raw, "closing_balance_cents")?;
+    let pid = parse_entity_identity(raw, expected_period, expected_currency)?;
+    let id = EntityIdentity {
+        entity_id: &pid.entity_id,
+        counterparty_id: &pid.counterparty_id,
+        tenant_id: pid.tenant_id.as_deref(),
+        trustee_capacity: pid.trustee_capacity.as_deref(),
+    };
+    let (account_code, mut accounts, open, close, is_multi) = parse_entity_accounts(raw, &id)?;
     let source_fingerprint = req_str(raw, "source_fingerprint")?;
     validate_sha256_hex(&source_fingerprint, "source_fingerprint")?;
-    let loan_agreement_on_file = opt_bool(raw, "loan_agreement_on_file")?;
-    let is_upe_balance = opt_bool(raw, "is_upe_balance")?;
-    let (movements, movement_sum) = parse_movements(raw, period_end, period_start)?;
-    let computed_closing_cents = opening_balance_cents
+    let (movements, movement_sum) =
+        parse_movements(raw, period_end, period_start, &accounts, is_multi)?;
+    compute_account_rollforwards(&mut accounts, &movements)?;
+    let computed = open
         .checked_add(movement_sum)
         .ok_or("computed closing balance overflowed i64 cents")?;
-    let rollforward_variance_cents = closing_balance_cents
-        .checked_sub(computed_closing_cents)
+    let variance = close
+        .checked_sub(computed)
         .ok_or("rollforward variance overflowed i64 cents")?;
     Ok(EntityLedger {
-        entity_id,
-        counterparty_id,
-        entity_type,
+        entity_id: pid.entity_id,
+        counterparty_id: pid.counterparty_id,
+        tenant_id: pid.tenant_id,
+        trustee_capacity: pid.trustee_capacity,
+        entity_type: pid.entity_type,
         account_code,
-        opening_balance_cents,
-        closing_balance_cents,
-        computed_closing_cents,
-        rollforward_variance_cents,
+        accounts,
+        opening_balance_cents: open,
+        closing_balance_cents: close,
+        computed_closing_cents: computed,
+        rollforward_variance_cents: variance,
         source_fingerprint,
-        loan_agreement_on_file,
-        is_upe_balance,
+        loan_agreement_on_file: opt_bool(raw, "loan_agreement_on_file")?,
+        is_upe_balance: opt_bool(raw, "is_upe_balance")?,
         movements,
     })
 }
@@ -417,6 +704,8 @@ fn pair_item(
         reference: a.reference.clone(),
         entity_a_tx_ids: vec![a.tx_id.clone()],
         entity_b_tx_ids: vec![b.tx_id.clone()],
+        entity_a_account_codes: vec![a.account_code.clone()],
+        entity_b_account_codes: vec![b.account_code.clone()],
         variance_cents,
         day_difference: Some(day_diff),
         reason,
@@ -496,6 +785,16 @@ fn push_unpaired(
         } else {
             vec![mv.tx_id.clone()]
         },
+        entity_a_account_codes: if is_a {
+            vec![mv.account_code.clone()]
+        } else {
+            Vec::new()
+        },
+        entity_b_account_codes: if is_a {
+            Vec::new()
+        } else {
+            vec![mv.account_code.clone()]
+        },
         variance_cents: mv.amount_cents,
         day_difference: None,
         reason: reason.into(),
@@ -508,19 +807,19 @@ fn push_ambiguous_group(
     as_s: &[&Movement],
     bs_s: &[&Movement],
 ) -> Result<()> {
-    let mut net_i128: i128 = 0;
-    for m in as_s.iter().chain(bs_s.iter()) {
-        net_i128 = net_i128
-            .checked_add(i128::from(m.amount_cents))
-            .ok_or("ambiguous group net amount overflowed i128 cents")?;
-    }
-    let net =
-        i64::try_from(net_i128).map_err(|_| "ambiguous group net amount overflowed i64 cents")?;
+    let net = sum_i128_to_i64(
+        as_s.iter().chain(bs_s.iter()).map(|m| m.amount_cents),
+        "ambiguous group net amount",
+    )?;
+    let a_codes: BTreeSet<String> = as_s.iter().map(|m| m.account_code.clone()).collect();
+    let b_codes: BTreeSet<String> = bs_s.iter().map(|m| m.account_code.clone()).collect();
     items.push(MatchItem {
         status: MatchStatus::Ambiguous,
         reference,
         entity_a_tx_ids: as_s.iter().map(|m| m.tx_id.clone()).collect(),
         entity_b_tx_ids: bs_s.iter().map(|m| m.tx_id.clone()).collect(),
+        entity_a_account_codes: a_codes.into_iter().collect(),
+        entity_b_account_codes: b_codes.into_iter().collect(),
         variance_cents: net,
         day_difference: None,
         reason: "multiple candidate movements share the same reference; preserved as ambiguous"
@@ -837,6 +1136,7 @@ fn movement_to_json(m: &Movement, entity_id: &str) -> Json {
     Json::object([
         ("entity_id", Json::str(entity_id)),
         ("tx_id", Json::str(&m.tx_id)),
+        ("account_code", Json::str(&m.account_code)),
         ("date", Json::str(&m.date_str)),
         ("amount_cents", Json::int(m.amount_cents)),
         ("reference", Json::str(&m.reference)),
@@ -852,12 +1152,42 @@ fn movement_to_json(m: &Movement, entity_id: &str) -> Json {
     ])
 }
 
-fn entity_to_json(e: &EntityLedger) -> Json {
+fn account_to_json(a: &AccountBalance) -> Json {
     Json::object([
+        ("account_code", Json::str(&a.account_code)),
+        ("opening_balance_cents", Json::int(a.opening_balance_cents)),
+        ("closing_balance_cents", Json::int(a.closing_balance_cents)),
+        (
+            "computed_closing_cents",
+            Json::int(a.computed_closing_cents),
+        ),
+        (
+            "rollforward_variance_cents",
+            Json::int(a.rollforward_variance_cents),
+        ),
+        ("movement_count", Json::int(a.movement_count as i64)),
+    ])
+}
+
+fn entity_to_json(e: &EntityLedger) -> Json {
+    let mut obj = Json::object([
         ("entity_id", Json::str(&e.entity_id)),
         ("counterparty_id", Json::str(&e.counterparty_id)),
         ("entity_type", Json::str(&e.entity_type)),
         ("account_code", Json::str(&e.account_code)),
+        (
+            "account_codes",
+            Json::Array(
+                e.accounts
+                    .iter()
+                    .map(|a| Json::str(&a.account_code))
+                    .collect(),
+            ),
+        ),
+        (
+            "accounts",
+            Json::Array(e.accounts.iter().map(account_to_json).collect()),
+        ),
         ("opening_balance_cents", Json::int(e.opening_balance_cents)),
         ("closing_balance_cents", Json::int(e.closing_balance_cents)),
         (
@@ -875,7 +1205,14 @@ fn entity_to_json(e: &EntityLedger) -> Json {
         ),
         ("is_upe_balance", Json::Bool(e.is_upe_balance)),
         ("source_fingerprint", Json::str(&e.source_fingerprint)),
-    ])
+    ]);
+    if let Some(tid) = &e.tenant_id {
+        obj.set("tenant_id", Json::str(tid));
+    }
+    if let Some(cap) = &e.trustee_capacity {
+        obj.set("trustee_capacity", Json::str(cap));
+    }
+    obj
 }
 
 fn match_to_json(m: &MatchItem) -> Json {
@@ -889,6 +1226,24 @@ fn match_to_json(m: &MatchItem) -> Json {
         (
             "entity_b_tx_ids",
             Json::Array(m.entity_b_tx_ids.iter().map(|s| Json::str(s)).collect()),
+        ),
+        (
+            "entity_a_account_codes",
+            Json::Array(
+                m.entity_a_account_codes
+                    .iter()
+                    .map(|s| Json::str(s))
+                    .collect(),
+            ),
+        ),
+        (
+            "entity_b_account_codes",
+            Json::Array(
+                m.entity_b_account_codes
+                    .iter()
+                    .map(|s| Json::str(s))
+                    .collect(),
+            ),
         ),
         ("variance_cents", Json::int(m.variance_cents)),
         ("reason", Json::str(&m.reason)),
@@ -932,6 +1287,14 @@ struct SummaryMeta<'a> {
     evidence_sha256: &'a str,
 }
 
+fn fmt_side_ids(tx_ids: &[String], codes: &[String]) -> String {
+    if tx_ids.is_empty() {
+        "-".to_string()
+    } else {
+        format!("{} [{}]", tx_ids.join(","), codes.join(","))
+    }
+}
+
 fn render_matches(md: &mut String, matches: &[MatchItem]) {
     let _ = writeln!(md, "## Movement Matching Results\n");
     for m in matches {
@@ -940,16 +1303,8 @@ fn render_matches(md: &mut String, matches: &[MatchItem]) {
         } else {
             &m.reference
         };
-        let a_ids = if m.entity_a_tx_ids.is_empty() {
-            "-".to_string()
-        } else {
-            m.entity_a_tx_ids.join(",")
-        };
-        let b_ids = if m.entity_b_tx_ids.is_empty() {
-            "-".to_string()
-        } else {
-            m.entity_b_tx_ids.join(",")
-        };
+        let a_ids = fmt_side_ids(&m.entity_a_tx_ids, &m.entity_a_account_codes);
+        let b_ids = fmt_side_ids(&m.entity_b_tx_ids, &m.entity_b_account_codes);
         let days = m
             .day_difference
             .map_or_else(|| "n/a".to_string(), |d| format!("{d}d"));
@@ -1009,6 +1364,29 @@ fn render_entity_table(
             format_cents(e.computed_closing_cents),
             format_cents(e.rollforward_variance_cents)
         );
+    }
+    if a.accounts.len() > 1 || b.accounts.len() > 1 {
+        let _ = writeln!(md, "\n### Per-Account Breakdown\n");
+        let _ = writeln!(
+            md,
+            "| Entity | GL Code | Opening | Closing | Computed | Rollforward Variance | Movements |"
+        );
+        let _ = writeln!(md, "| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+        for e in [a, b] {
+            for acct in &e.accounts {
+                let _ = writeln!(
+                    md,
+                    "| `{}` | `{}` | {} | {} | {} | {} | {} |",
+                    e.entity_id,
+                    acct.account_code,
+                    format_cents(acct.opening_balance_cents),
+                    format_cents(acct.closing_balance_cents),
+                    format_cents(acct.computed_closing_cents),
+                    format_cents(acct.rollforward_variance_cents),
+                    acct.movement_count
+                );
+            }
+        }
     }
     let _ = writeln!(
         md,
@@ -1076,12 +1454,25 @@ fn build_exceptions_list(
 ) -> Vec<Json> {
     let mut out = Vec::new();
     for e in [a, b] {
-        if e.rollforward_variance_cents != 0 {
-            out.push(Json::object([
-                ("kind", Json::str("arithmetic_mismatch")),
-                ("entity_id", Json::str(&e.entity_id)),
-                ("variance_cents", Json::int(e.rollforward_variance_cents)),
-            ]));
+        if e.accounts.len() == 1 {
+            if e.rollforward_variance_cents != 0 {
+                out.push(Json::object([
+                    ("kind", Json::str("arithmetic_mismatch")),
+                    ("entity_id", Json::str(&e.entity_id)),
+                    ("variance_cents", Json::int(e.rollforward_variance_cents)),
+                ]));
+            }
+        } else {
+            for acct in &e.accounts {
+                if acct.rollforward_variance_cents != 0 {
+                    out.push(Json::object([
+                        ("kind", Json::str("arithmetic_mismatch")),
+                        ("entity_id", Json::str(&e.entity_id)),
+                        ("account_code", Json::str(&acct.account_code)),
+                        ("variance_cents", Json::int(acct.rollforward_variance_cents)),
+                    ]));
+                }
+            }
         }
     }
     if net_diff != 0 {
@@ -2150,5 +2541,273 @@ mod tests {
                 .at("outcome")
                 .is_str("statutory_exception_review_required")
         );
+    }
+
+    fn multi_ent(
+        id: &str,
+        cp: &str,
+        etype: &str,
+        accounts: &str,
+        moves: &str,
+        extra: &str,
+    ) -> String {
+        format!(
+            r#"{{"entity_id":"{id}","counterparty_id":"{cp}","entity_type":"{etype}","reporting_period":"2026-06-30","currency":"AUD","accounts":[{accounts}],"source_fingerprint":"{}","movements":[{moves}]{extra}}}"#,
+            fp('b')
+        )
+    }
+
+    #[test]
+    fn multi_account_trust_vs_company_tieout_and_provenance() {
+        let co_moves = concat!(
+            r#"{"tx_id":"TX-001","account_code":"1-2100","date":"2026-06-10","amount_cents":20000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+            r#"{"tx_id":"TX-002","date":"2026-06-12","amount_cents":30000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#
+        );
+        let co = ent(
+            ENT_A,
+            ENT_B,
+            "private_company",
+            100000,
+            150000,
+            co_moves,
+            r#","tenant_id":"org_000000000000000a","trustee_capacity":"own_capacity","loan_agreement_on_file":true"#,
+        );
+        let trust_accts = concat!(
+            r#"{"account_code":"503-004","opening_balance_cents":0,"closing_balance_cents":-30000,"tenant_id":"org_000000000000000b","entity_id":"ent_000000000000000b","counterparty_id":"ent_000000000000000a","trustee_capacity":"corporate_trustee"},"#,
+            r#"{"account_code":"501-004","opening_balance_cents":-100000,"closing_balance_cents":-120000}"#
+        );
+        let trust_moves = concat!(
+            r#"{"tx_id":"TX-101","account_code":"501-004","date":"2026-06-10","amount_cents":-20000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+            r#"{"tx_id":"TX-102","account_code":"503-004","date":"2026-06-14","amount_cents":-30000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#
+        );
+        let trust = multi_ent(
+            ENT_B,
+            ENT_A,
+            "trust",
+            trust_accts,
+            trust_moves,
+            r#","account_codes":["501-004","503-004"],"tenant_id":"org_000000000000000b","trustee_capacity":"corporate_trustee""#,
+        );
+        let out = run_from_str(&pair_doc(&co, &trust, "")).unwrap();
+        let payload = out.json.at("evidence_payload");
+        let summary = payload.at("reconciliation_summary");
+        assert_eq!(req_i64(summary, "net_closing_difference_cents").unwrap(), 0);
+        assert_eq!(req_i64(summary, "matched_count").unwrap(), 1);
+        assert_eq!(req_i64(summary, "timing_difference_count").unwrap(), 1);
+        assert_eq!(req_i64(summary, "exception_count").unwrap(), 0);
+        let trust_map = &payload.at("entity_mappings").as_array().unwrap()[1];
+        assert!(trust_map.at("account_code").is_str("501-004,503-004"));
+        assert!(trust_map.at("tenant_id").is_str("org_000000000000000b"));
+        assert!(trust_map.at("trustee_capacity").is_str("corporate_trustee"));
+        assert_eq!(trust_map.at("accounts").as_array().unwrap().len(), 2);
+        assert!(out.markdown.contains("### Per-Account Breakdown"));
+        assert!(out.markdown.contains("501-004"));
+        assert!(out.markdown.contains("503-004"));
+    }
+
+    #[test]
+    fn multi_account_catches_offsetting_rollforward_unmatched_and_ambiguous() {
+        let co = ent(
+            ENT_A,
+            ENT_B,
+            "trust",
+            0,
+            10000,
+            r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":10000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            "",
+        );
+        // Sub-accounts have +500 / -500 offsetting rollforward variances (net 0) plus unmatched & ambiguous
+        let trust_accts = concat!(
+            r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":-4500},"#,
+            r#"{"account_code":"503-004","opening_balance_cents":0,"closing_balance_cents":-7500}"#
+        );
+        let trust_moves = concat!(
+            r#"{"tx_id":"TX-101","account_code":"501-004","date":"2026-06-10","amount_cents":-5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+            r#"{"tx_id":"TX-102","account_code":"503-004","date":"2026-06-10","amount_cents":-5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+            r#"{"tx_id":"TX-103","account_code":"503-004","date":"2026-06-12","amount_cents":-2000,"reference":"REF-009","evidence":["journal_voucher"]}"#
+        );
+        let trust = multi_ent(ENT_B, ENT_A, "trust", trust_accts, trust_moves, "");
+        let out = run_from_str(&pair_doc(&co, &trust, "")).unwrap();
+        let excs = out
+            .json
+            .at("evidence_payload")
+            .at("exceptions_and_limitations")
+            .at("exceptions")
+            .as_array()
+            .unwrap();
+        let arith_count = excs
+            .iter()
+            .filter(|e| {
+                e.get("kind")
+                    .is_some_and(|v| v.is_str("arithmetic_mismatch"))
+            })
+            .count();
+        assert_eq!(arith_count, 2);
+        let summary = out.json.at("evidence_payload").at("reconciliation_summary");
+        assert_eq!(req_i64(summary, "ambiguous_count").unwrap(), 1);
+        assert_eq!(req_i64(summary, "unmatched_count").unwrap(), 1);
+    }
+
+    #[test]
+    fn preserves_legacy_single_account_schema_and_markdown() {
+        let ea = ent(
+            ENT_A,
+            ENT_B,
+            "trust",
+            0,
+            5000,
+            r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            "",
+        );
+        let eb = ent(
+            ENT_B,
+            ENT_A,
+            "trust",
+            0,
+            -5000,
+            r#"{"tx_id":"TX-002","date":"2026-06-10","amount_cents":-5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]}"#,
+            "",
+        );
+        let out = run_from_str(&pair_doc(&ea, &eb, "")).unwrap();
+        assert!(out.json.at("status").is_str("PASS"));
+        assert!(!out.markdown.contains("### Per-Account Breakdown"));
+        let map_a = &out
+            .json
+            .at("evidence_payload")
+            .at("entity_mappings")
+            .as_array()
+            .unwrap()[0];
+        assert!(map_a.at("account_code").is_str("1-2100"));
+        assert!(map_a.get("tenant_id").is_none());
+        assert!(map_a.get("trustee_capacity").is_none());
+        assert_eq!(MatchStatus::Matched.as_str(), "matched");
+    }
+
+    fn trust_a(extra: &str) -> String {
+        ent(ENT_A, ENT_B, "trust", 0, 0, "", extra)
+    }
+
+    fn multi_a(accounts: &str, moves: &str, extra: &str) -> String {
+        multi_ent(ENT_A, ENT_B, "trust", accounts, moves, extra)
+    }
+
+    fn assert_all_err(cases: &[String]) {
+        let base_b = ent(ENT_B, ENT_A, "trust", 0, 0, "", "");
+        for bad in cases {
+            assert!(run_from_str(&pair_doc(bad, &base_b, "")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_multi_account_declarations() {
+        let ok =
+            r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0}"#;
+        let raw_head = format!(
+            r#"{{"entity_id":"{ENT_A}","counterparty_id":"{ENT_B}","entity_type":"trust","reporting_period":"2026-06-30","currency":"AUD","source_fingerprint":"{}","movements":[]"#,
+            fp('a')
+        );
+        assert_all_err(&[
+            trust_a(&format!(r#","accounts":[{ok}]"#)),
+            trust_a(r#","account_codes":["1-2100"]"#),
+            format!(r#"{raw_head},"account_codes":["501-004"]}}"#),
+            multi_a(ok, "", r#","opening_balance_cents":0"#),
+            multi_a("", "", ""),
+            format!(r#"{raw_head},"accounts":"bad"}}"#),
+            multi_a(&format!("{ok},{ok}"), "", ""),
+            multi_a(ok, "", r#","account_codes":"bad""#),
+            multi_a(ok, "", r#","account_codes":[123]"#),
+            multi_a(ok, "", r#","account_codes":["501-004","501-004"]"#),
+            multi_a(ok, "", r#","account_codes":["503-004"]"#),
+        ]);
+    }
+
+    #[test]
+    fn rejects_invalid_multi_account_movements() {
+        let ok =
+            r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0}"#;
+        assert_all_err(&[
+            multi_a(
+                ok,
+                r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":10,"reference":"REF-001"}"#,
+                "",
+            ),
+            multi_a(
+                ok,
+                r#"{"tx_id":"TX-001","account_code":123,"date":"2026-06-10","amount_cents":10,"reference":"REF-001"}"#,
+                "",
+            ),
+            multi_a(
+                ok,
+                r#"{"tx_id":"TX-001","account_code":"503-004","date":"2026-06-10","amount_cents":10,"reference":"REF-001"}"#,
+                "",
+            ),
+            ent(
+                ENT_A,
+                ENT_B,
+                "trust",
+                0,
+                0,
+                r#"{"tx_id":"TX-001","account_code":"503-004","date":"2026-06-10","amount_cents":10,"reference":"REF-001"}"#,
+                "",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn rejects_identity_and_capacity_mismatches() {
+        let bad_cp = r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0,"counterparty_id":"ent_000000000000000c"}"#;
+        let bad_ten = r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0,"tenant_id":123}"#;
+        let bad_cap = r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0,"trustee_capacity":"bare_trustee"}"#;
+        assert_all_err(&[
+            trust_a(r#","tenant_id":123"#),
+            trust_a(r#","tenant_id":"bad_prefix""#),
+            trust_a(r#","trustee_capacity":123"#),
+            trust_a(r#","trustee_capacity":"own_capacity""#),
+            ent(
+                ENT_A,
+                ENT_B,
+                "private_company",
+                0,
+                0,
+                "",
+                r#","trustee_capacity":"corporate_trustee""#,
+            ),
+            multi_a(bad_cp, "", ""),
+            multi_a(bad_ten, "", ""),
+            multi_a(bad_cap, "", r#","trustee_capacity":"corporate_trustee""#),
+        ]);
+    }
+
+    #[test]
+    fn rejects_multi_account_integer_overflows() {
+        let (max, min) = (i64::MAX, i64::MIN);
+        let acct = |code: &str, o: i64, c: i64| {
+            format!(
+                r#"{{"account_code":"{code}","opening_balance_cents":{o},"closing_balance_cents":{c}}}"#
+            )
+        };
+        let two_zero = format!("{},{}", acct("501-004", 0, 0), acct("503-004", 0, 0));
+        let sum_ovf = format!(
+            r#"{{"tx_id":"TX-001","account_code":"501-004","date":"2026-06-10","amount_cents":{max},"reference":"REF-001"}},{{"tx_id":"TX-002","account_code":"501-004","date":"2026-06-10","amount_cents":1,"reference":"REF-002"}},{{"tx_id":"TX-003","account_code":"503-004","date":"2026-06-10","amount_cents":-10,"reference":"REF-003"}}"#
+        );
+        assert_all_err(&[
+            multi_a(
+                &format!("{},{}", acct("501-004", max, 0), acct("503-004", 1, 0)),
+                "",
+                "",
+            ),
+            multi_a(
+                &format!("{},{}", acct("501-004", 0, max), acct("503-004", 0, 1)),
+                "",
+                "",
+            ),
+            multi_a(&two_zero, &sum_ovf, ""),
+            multi_a(
+                &acct("501-004", max, 0),
+                r#"{"tx_id":"TX-001","account_code":"501-004","date":"2026-06-10","amount_cents":1,"reference":"REF-001"}"#,
+                "",
+            ),
+            multi_a(&acct("501-004", min, 1), "", ""),
+        ]);
     }
 }
