@@ -5,19 +5,26 @@
 #[path = "../../../tests/support/child_profile.rs"]
 mod child_profile;
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> Self {
         let mut p = std::env::temp_dir();
         let unique = format!(
-            "rrg-exc-{}-{}",
+            "rrg-exc-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
         );
         p.push(unique);
         fs::create_dir_all(&p).unwrap();
