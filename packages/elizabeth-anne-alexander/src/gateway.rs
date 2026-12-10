@@ -149,7 +149,7 @@ fn csv_text(value: Option<&str>) -> Json {
 }
 
 pub fn load_tb_snapshot(snapshot: &FileSnapshot) -> Result<Vec<BalanceRow>> {
-    let shown = snapshot.location.display();
+    let shown = crate::redact::path_text(&snapshot.location.display());
     let content = snapshot
         .content
         .strip_prefix(b"\xef\xbb\xbf".as_slice())
@@ -195,7 +195,10 @@ fn balance_row(raw: &crate::pycsv::Row, line: usize, seen: &mut BTreeSet<String>
     };
     let account_id = text_field("AccountID")?;
     if !seen.insert(account_id.clone()) {
-        return refuse(format!("CSV has duplicate AccountID {}.", pytext::repr(&account_id)));
+        return refuse(format!(
+            "CSV has duplicate AccountID {}.",
+            crate::redact::credentials(&pytext::repr(&account_id))
+        ));
     }
     let tenant = text_field("Tenant")?;
     let section = text_field("Section")?;
@@ -602,7 +605,10 @@ fn refuse_section_drift(
     if drifted.is_empty() {
         return Ok(());
     }
-    let listed: Vec<String> = drifted.iter().map(|id| pytext::repr(id)).collect();
+    let listed: Vec<String> = drifted
+        .iter()
+        .map(|id| crate::redact::credentials(&pytext::repr(id)))
+        .collect();
     refuse(format!(
         "Accounts changed section between periods ({}); review the source mapping before comparison.",
         listed.join(", ")
@@ -654,6 +660,11 @@ fn finding_pair(entity: &str, report_date: Date, m: &Movement) -> Result<(Json, 
         ("percent_change", percent_change),
         ("review_reason", Json::str(reason)),
     ]);
+    Ok((model_item, evidence_item(&finding_id, m, row)?))
+}
+
+/// The reviewer-evidence item with credential-shaped substrings redacted.
+fn evidence_item(finding_id: &str, m: &Movement, row: &BalanceRow) -> Result<Json> {
     let source_refs: Vec<Json> = [
         ("source:current", m.current.is_some()),
         ("source:prior", m.prior.is_some()),
@@ -662,16 +673,26 @@ fn finding_pair(entity: &str, report_date: Date, m: &Movement) -> Result<(Json, 
     .filter(|&(_, present)| present)
     .map(|(name, _)| Json::str(name))
     .collect();
-    let evidence_item = Json::object([
-        ("finding_id", Json::str(&finding_id)),
-        ("account_id", Json::str(m.account_id)),
-        ("account_code", Json::str(&row.account_code)),
-        ("account_name", Json::str(&row.account_name)),
+    let account_id = if crate::redact::identifier(m.account_id) {
+        m.account_id.to_owned()
+    } else {
+        crate::redact::credentials(m.account_id)
+    };
+    Ok(Json::object([
+        ("finding_id", Json::str(finding_id)),
+        ("account_id", Json::str(&account_id)),
+        (
+            "account_code",
+            Json::str(&crate::redact::credentials(&row.account_code)),
+        ),
+        (
+            "account_name",
+            Json::str(&crate::redact::credentials(&row.account_name)),
+        ),
         ("current_values", row_values(m.current)?),
         ("prior_values", row_values(m.prior)?),
         ("source_refs", Json::Array(source_refs)),
-    ]);
-    Ok((model_item, evidence_item))
+    ]))
 }
 
 pub struct Evaluation {
@@ -703,6 +724,7 @@ pub(crate) fn evaluate_with(
     policy_path: &Path,
     finder: &Finder,
 ) -> Result<Evaluation> {
+    crate::redact::begin();
     let context_path = resolve_bundled(env, context_path, "samples", "context")?;
     let request_path = resolve_bundled(env, request_path, "samples", "request")?;
     let policy_path = resolve_bundled(env, policy_path, "policy", "policy")?;
@@ -842,6 +864,15 @@ fn contains_source_text(value: &Json, forbidden: &BTreeSet<&str>) -> bool {
     }
 }
 
+fn contains_credential(value: &Json) -> bool {
+    match value {
+        Json::Str(text) => text.to_utf8().is_some_and(|text| crate::redact::has_credential(&text)),
+        Json::Object(pairs) => pairs.iter().any(|(_, value)| contains_credential(value)),
+        Json::Array(items) => items.iter().any(contains_credential),
+        _ => false,
+    }
+}
+
 fn amount_shape(text: &str) -> bool {
     let body = text.strip_prefix('-').unwrap_or(text);
     body.split_once('.').is_some_and(|(int, frac)| {
@@ -925,6 +956,12 @@ pub(crate) fn assert_model_is_redacted(model: &Json, rows: &[&BalanceRow]) -> Re
     {
         return refuse("Internal disclosure assertion failed: model result contains a prohibited source field.");
     }
+    if pairs
+        .iter()
+        .any(|(key, value)| !key.is("run_id") && contains_credential(value))
+    {
+        return refuse("Internal disclosure assertion failed: model result contains a credential-shaped value.");
+    }
     Ok(())
 }
 
@@ -946,7 +983,7 @@ fn resolve_decision(env: &Env, path: &Path) -> Result<Location> {
     }
     refuse(format!(
         "human decision must exist under the bundled samples/ data or the working directory's build/: {}.",
-        crate::pypath::display(&raw)
+        crate::redact::path_text(&crate::pypath::display(&raw))
     ))
 }
 

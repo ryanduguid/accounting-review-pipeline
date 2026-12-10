@@ -162,10 +162,11 @@ fn observations(text: &str) -> Observations {
             let Some(index) = FIELDS.iter().position(|(_, name)| *name == label) else {
                 continue;
             };
-            let raw = Json::str(pytext::strip(raw));
+            let raw_text = crate::redact::credentials(pytext::strip(raw));
+            let raw = Json::str(&raw_text);
             let (value, error) = match field_value(FIELDS[index].0, &raw) {
                 Ok(v) => (Json::str(&v), String::new()),
-                Err(e) => (Json::Null, e),
+                Err(e) => (Json::Null, crate::redact::diagnostic(&e)),
             };
             fields[index].push(Json::object([
                 ("page", Json::int(page as i64 + 1)),
@@ -315,6 +316,7 @@ fn create_intake_with(
     options: IntakeOptions<'_>,
     mut write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
 ) -> Result<std::path::PathBuf> {
+    crate::redact::begin();
     let output = crate::report::require_output_outside_repository(options.output)?;
     if output.exists() {
         return Err(
@@ -668,16 +670,16 @@ pub fn render_document(bundle: &DocumentBundle) -> String {
                 "  observed page {}, line {}: {}",
                 pyjson::dumps(row.at("page"), false),
                 pyjson::dumps(row.at("line"), false),
-                pyjson::dumps(row.at("raw"), false)
+                crate::redact::diagnostic(&pyjson::dumps(row.at("raw"), false))
             ));
             lines.push(format!(
                 "  proposed: {}",
-                pyjson::dumps(row.at("value"), false)
+                crate::redact::diagnostic(&pyjson::dumps(row.at("value"), false))
             ));
             if !row.at("error").is_str("") {
                 lines.push(format!(
                     "  validation: {}",
-                    pyjson::dumps(row.at("error"), false)
+                    crate::redact::diagnostic(&pyjson::dumps(row.at("error"), false))
                 ));
             }
         }
@@ -687,7 +689,7 @@ pub fn render_document(bundle: &DocumentBundle) -> String {
         if let Some(r) = &bundle.review {
             lines.push(format!(
                 "  review: {}",
-                pyjson::dumps(r.at("fields").at(name), true)
+                crate::redact::diagnostic(&pyjson::dumps(r.at("fields").at(name), true))
             ));
         }
     }

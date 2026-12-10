@@ -791,7 +791,11 @@ fn run_evaluate(
         ("evidence", &outputs.evidence),
         ("receipt", &outputs.receipt),
     ] {
-        emit(stdout, &format!("  {name}: {}", crate::pypath::text(path))).map_err(unwritten)?;
+        emit(
+            stdout,
+            &format!("  {name}: {}", crate::redact::path_text(&crate::pypath::text(path))),
+        )
+        .map_err(unwritten)?;
     }
     Ok(())
 }
@@ -844,6 +848,7 @@ pub fn main(args: &[String], env: &Env, stdout: &mut dyn Write, stderr: &mut dyn
         }
         Err(Exit::Error { usage, prog, message }) => {
             let t = argtheme::theme(Stream::Stderr);
+            let message = crate::redact::diagnostic(&message);
             let _ = write!(
                 stderr,
                 "{usage}\n{prog}: {}error:{} {}{message}{}\n",
@@ -857,12 +862,14 @@ pub fn main(args: &[String], env: &Env, stdout: &mut dyn Write, stderr: &mut dyn
         // A diagnostic that cannot be written raised from the handler (exit 1);
         // main settles what that leaves pending on stderr.
         Err(Failure::Gateway(message)) => {
+            let message = crate::redact::diagnostic(&message);
             match emit(stderr, &format!("elizabeth-anne-alexander: blocked: {message}")) {
                 Ok(()) => 2,
                 Err(_) => 1,
             }
         }
         Err(Failure::Crash(message)) => {
+            let message = crate::redact::diagnostic(&message);
             let _ = emit(stderr, &format!("elizabeth-anne-alexander: internal error: {message}"));
             1
         }

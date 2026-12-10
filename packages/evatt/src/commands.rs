@@ -21,6 +21,7 @@ use std::{
 };
 
 fn fail(stderr: &mut dyn Write, message: &str) -> i32 {
+    let message = crate::credentials::diagnostic(message);
     let _ = writeln!(stderr, "error: {message}");
     1
 }
@@ -54,7 +55,7 @@ fn collision(args: &Parsed) -> Result<Option<String>> {
             if same {
                 return Ok(Some(format!(
                     "{name} is {description}, {}; refusing to overwrite it",
-                    files::text(&resolved)
+                    crate::credentials::path_text(&files::text(&resolved))
                 )));
             }
         }
@@ -111,7 +112,12 @@ fn halt(out: &Path, manifest: &Path, path: &Path, result: &Redaction, stdout: &m
     )?;
     files::ignored(path, "the triage file")?;
     files::write(path, &triage(result), "\n")?;
-    let _ = writeln!(stdout, "halted: {}. See {}", halt_message(result), files::text(path));
+    let _ = writeln!(
+        stdout,
+        "halted: {}. See {}",
+        halt_message(result),
+        crate::credentials::path_text(&files::text(path))
+    );
     Ok(2)
 }
 
@@ -139,7 +145,7 @@ fn clean(
         let _ = files::remove(out).and_then(|()| files::remove(manifest));
         return Err(error);
     }
-    let _ = writeln!(stdout, "wrote {}", files::text(out));
+    let _ = writeln!(stdout, "wrote {}", crate::credentials::path_text(&files::text(out)));
     Ok(0)
 }
 
@@ -239,7 +245,7 @@ fn normal(args: &Parsed, stdout: &mut dyn Write) -> Result<i32> {
                 }
             };
             files::write(&out, &restored, ending)?;
-            let _ = writeln!(stdout, "wrote {}", files::text(&out));
+            let _ = writeln!(stdout, "wrote {}", crate::credentials::path_text(&files::text(&out)));
             Ok(0)
         }
         _ => verify_command(&text, &entries, stdout),

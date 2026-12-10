@@ -13,6 +13,7 @@ pub mod pycsv;
 pub mod pyjson;
 pub mod pypath;
 pub mod pytext;
+pub mod redact;
 mod tables;
 pub mod termsize;
 pub mod textwrap;

@@ -156,7 +156,7 @@ fn required_control_names(names: &[String]) -> Result<Vec<String>> {
     {
         return Err(format!(
             "--require-control {} is not a control. Name one of: {}.",
-            pytext::repr(name),
+            crate::redact::credentials(&pytext::repr(name)),
             profiles::CONTROL_NAMES
                 .iter()
                 .copied()
@@ -186,6 +186,7 @@ pub fn review_requiring(
     document_paths: &[PathBuf],
     required_controls: &[String],
 ) -> Result<ReadinessPack> {
+    crate::redact::begin();
     let required_names = required_control_names(required_controls)?;
     if !tolerance.is_finite() || tolerance < Decimal::zero() {
         return Err("tie-out tolerance must be a finite non-negative decimal.".into());
@@ -194,7 +195,7 @@ pub fn review_requiring(
     if !pack_dir.is_dir() {
         return Err(format!(
             "pack directory does not exist: {}.",
-            crate::pypath::text(pack_dir)
+            crate::redact::path_text(&crate::pypath::text(pack_dir))
         ));
     }
     let mut loaded = Loaded::default();
@@ -404,6 +405,7 @@ pub fn review_requiring(
         controls_not_run: Some(controls),
         required_controls,
         producer: None,
+        redacted_credentials: crate::redact::take(),
     })
 }
 

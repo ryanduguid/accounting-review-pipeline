@@ -88,11 +88,12 @@ pub fn out_literal(text: &str) {
     }
 }
 pub fn err(text: &str) {
+    let text = crate::redact::diagnostic(text);
     #[cfg(any(test, feature = "probe"))]
-    if captured(text, true) {
+    if captured(&text, true) {
         return;
     }
-    write(std::io::stderr().lock(), &bytes(text));
+    write(std::io::stderr().lock(), &bytes(&text));
 }
 
 #[macro_export]

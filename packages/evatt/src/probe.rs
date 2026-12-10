@@ -43,7 +43,9 @@ fn patterns_json(text: &str) -> patterns::Result<Json> {
 }
 
 fn detector(request: &Json) -> patterns::Result<Json> {
-    let text = request.at("text").as_pystr().unwrap().to_utf8().unwrap();
+    let raw = request.at("text").as_pystr().unwrap().to_utf8().unwrap();
+    evatt::credentials::begin();
+    let text = evatt::credentials::credentials(&raw);
     let mut result = vec![("patterns".into(), patterns_json(&text)?)];
     let (structured, ambiguous) = patterns::structured_and_ambiguous(&text)?;
     let structured = structured
@@ -83,7 +85,7 @@ fn detector(request: &Json) -> patterns::Result<Json> {
     result.push(("ambiguous".into(), Json::Array(ambiguous)));
     result.push(("nfc".into(), Json::str(&pytext::nfc(&text))));
     add_values(request, &text, &mut result)?;
-    add_pipeline(request, &text, &mut result)?;
+    add_pipeline(request, &raw, &text, &mut result)?;
     Ok(Json::Object(result))
 }
 
@@ -118,9 +120,9 @@ fn add_values(request: &Json, text: &str, result: &mut Pairs) -> patterns::Resul
     }
     Ok(())
 }
-fn add_pipeline(request: &Json, text: &str, result: &mut Pairs) -> patterns::Result<()> {
+fn add_pipeline(request: &Json, raw: &str, text: &str, result: &mut Pairs) -> patterns::Result<()> {
     let entries = entries(request)?;
-    let redacted = evatt::redact::redact(text, &entries)?;
+    let redacted = evatt::redact::redact(raw, &entries)?;
     let counts = Json::Object(
         redacted
             .counts
@@ -136,9 +138,17 @@ fn add_pipeline(request: &Json, text: &str, result: &mut Pairs) -> patterns::Res
         .map(|s| span(text, s.start, s.end, &s.value))
         .collect();
     result.push(("numbers".into(), Json::Array(numbers)));
-    let findings = evatt::verify::findings(text, &entries)?
+    let creds = evatt::credentials::find_credentials(raw);
+    let findings = evatt::verify::findings(raw, &entries)?
         .iter()
-        .map(|f| Json::Array(vec![Json::str(&f.kind), Json::str(&f.value)]))
+        .map(|f| {
+            let overlaps = f.kind == "credential"
+                || creds
+                    .iter()
+                    .any(|c| f.value.contains(c.as_str()) || c.contains(f.value.as_str()));
+            let value = if overlaps { "[REDACTED]" } else { &f.value };
+            Json::Array(vec![Json::str(&f.kind), Json::str(value)])
+        })
         .collect();
     result.push(("findings".into(), Json::Array(findings)));
     Ok(())
