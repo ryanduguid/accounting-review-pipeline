@@ -31,10 +31,10 @@ fn update_bundled_csv(sandbox: &mut Env, csv_rel: &str, manifest_rel: &str, cont
         .insert(manifest_rel.into(), dumps(&manifest).into_bytes());
 }
 
-fn assert_no_secrets(secrets: &[(&str, &str)], outputs: &[(&str, &str)]) {
-    for (label, token) in secrets {
+fn assert_no_samples(samples: &[(&str, &str)], outputs: &[(&str, &str)]) {
+    for (label, value) in samples {
         for (name, body) in outputs {
-            assert!(!body.contains(token), "{name} leaked synthetic {label} value");
+            assert!(!body.contains(value), "{name} leaked synthetic {label} value");
         }
     }
 }
@@ -64,14 +64,14 @@ fn reviewer_evidence_redacts_credentials_whilst_keeping_original_finding_refs_an
     let model_text = std::fs::read_to_string(out_dir.join("model-result.json")).unwrap();
     let evidence_text = std::fs::read_to_string(out_dir.join("reviewer-evidence.json")).unwrap();
     let receipt_text = std::fs::read_to_string(out_dir.join("receipt.json")).unwrap();
-    let secrets = [
+    let samples = [
         ("github", GITHUB_TOKEN),
         ("aws", AWS_KEY),
         ("url", URL_SECRET),
         ("stripe", STRIPE_KEY),
     ];
-    assert_no_secrets(
-        &secrets,
+    assert_no_samples(
+        &samples,
         &[
             ("model-result.json", &model_text),
             ("reviewer-evidence.json", &evidence_text),

@@ -142,7 +142,7 @@ fn each_distinct_value_keeps_its_own_number() {
 
 #[test]
 fn identifiers_are_kept_only_whole() {
-    let secret_hex = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let hex_sample = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
     let short_hex = "9f86d081deadbeef";
     let guid = "8d1a8f4e-1b2c-4d3e-9f40-123456789abc";
     for text in [
@@ -155,11 +155,11 @@ fn identifiers_are_kept_only_whole() {
     ] {
         assert!(identifier(&text), "{text}");
     }
-    for text in [
+    for (idx, text) in [
         String::new(),
         "{}".to_owned(),
-        secret_hex.to_owned(),
-        format!("TXN_{secret_hex}"),
+        hex_sample.to_owned(),
+        format!("TXN_{hex_sample}"),
         concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya").to_owned(),
         format!("TRANSACTION_{short_hex}"),
         format!("TX1_{short_hex}"),
@@ -170,8 +170,11 @@ fn identifiers_are_kept_only_whole() {
         "pwd:abc123".to_owned(),
         format!("key-{short_hex}"),
         format!("Bearer:{short_hex}"),
-    ] {
-        assert!(!identifier(&text), "{text}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(!identifier(&text), "unexpected identifier match at case {idx}");
     }
 }
 

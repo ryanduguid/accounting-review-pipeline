@@ -278,11 +278,36 @@ fn diagnostic_preserves_hex_temp_paths_and_handles_cookies_and_malformed_markers
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
+#[test]
+fn hook_run_hook_io_redacts_credential_bearing_paths_on_stderr() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let session = root.join(format!("session-{GITHUB_TOKEN}.json"));
+    let missing_input = root.join(format!("missing-{STRIPE_KEY}.txt"));
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = hook::run_hook_io(
+        "post-tool",
+        &session,
+        Some(&missing_input),
+        None,
+        std::io::empty(),
+        &mut stdout,
+        &mut stderr,
+    );
+    assert_eq!(code, 1);
+    assert!(stdout.is_empty());
+    let err = String::from_utf8_lossy(&stderr);
+    assert!(!err.contains(GITHUB_TOKEN), "hook stderr leaked session path token");
+    assert!(!err.contains(STRIPE_KEY), "hook stderr leaked input path key");
+    assert!(err.contains(credentials::MARKER), "{err}");
+}
+
 #[cfg(feature = "probe")]
 #[test]
-fn probe_does_not_emit_raw_credential_values_in_findings() {
+fn probe_does_not_emit_raw_credential_values_in_any_response_field() {
     use std::io::Write;
-    let payload = format!("{{\"text\":\"Token {GITHUB_TOKEN}\",\"entries\":[]}}\n");
+    let numeric_pw = concat!("1234", "56782");
+    let payload = format!("{{\"text\":\"Token {GITHUB_TOKEN} password={numeric_pw}\",\"entries\":[]}}\n");
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_evatt-probe"))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -293,11 +318,10 @@ fn probe_does_not_emit_raw_credential_values_in_findings() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let response = String::from_utf8(output.stdout).unwrap();
+    assert!(!response.contains(GITHUB_TOKEN), "probe response leaked provider token");
+    assert!(!response.contains(numeric_pw), "probe response leaked numeric password");
     let doc = evatt::pyjson::loads(response.trim()).unwrap();
     let findings = evatt::pyjson::pretty_ordered(doc.get("findings").unwrap());
-    let redact = evatt::pyjson::pretty_ordered(doc.get("redact").unwrap());
-    assert!(!findings.contains(GITHUB_TOKEN), "probe findings leaked raw credential");
-    assert!(!redact.contains(GITHUB_TOKEN), "probe redact leaked raw credential");
     assert!(
         findings.contains("\"credential\"") && findings.contains("\"[REDACTED]\""),
         "{findings}"

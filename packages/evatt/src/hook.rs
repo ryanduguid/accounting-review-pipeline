@@ -555,6 +555,7 @@ pub fn run_hook_io(
     match dispatch_hook(action, session_path, input_path, output_path, reader, stdout, stderr) {
         Ok(code) => code,
         Err(message) => {
+            let message = crate::credentials::diagnostic(&message);
             let _ = writeln!(stderr, "error: {message}");
             1
         }
