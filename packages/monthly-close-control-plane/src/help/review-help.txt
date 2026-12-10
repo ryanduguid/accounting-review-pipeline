@@ -18,6 +18,8 @@ usage: close-control review [-h] --current CURRENT --prior PRIOR
                             [--gst-absolute-tolerance GST_ABSOLUTE_TOLERANCE]
                             [--gst-percentage-tolerance GST_PERCENTAGE_TOLERANCE]
                             [--contacts CONTACTS]
+                            [--sample SAMPLE]
+                            [--seed SEED]
 
 options:
   -h, --help            show this help message and exit
@@ -75,3 +77,8 @@ options:
                         for 1%
   --contacts CONTACTS   optional ContactID,Name,ABN CSV; runs the contact
                         register checks
+  --sample SAMPLE       optional positive integer count of current trial-balance
+                        accounts to select for additional human inspection,
+                        clamped to population; requires --seed
+  --seed SEED           non-empty UTF-8 string seed for deterministic review
+                        sampling, preserved verbatim; requires --sample
