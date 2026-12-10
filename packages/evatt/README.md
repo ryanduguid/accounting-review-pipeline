@@ -200,11 +200,22 @@ every command asks about the map. It quotes whole residual lines about a real
 document at a path `--out` derived rather than one you typed, so a halt that
 cannot write it safely writes nothing and exits 1.
 
-## Structured identifiers are one-way
+## Structured identifiers and credentials are one-way
 
 `restore` reverses named entities only. A TFN, ABN, ACN, BSB or Medicare number
 replaced by `redact` is gone, and nothing records its value. Hook mode, below, is
 the one place evatt records structured identifiers, and only in its own session map.
+
+Recognised credential-shaped values (such as passwords after secret key names,
+URL passwords, PEM private-key blocks, Bearer tokens, JWTs, AWS keys and
+provider-prefixed tokens) are replaced one-way with `[REDACTED credential 1]`
+onwards before PII processing in both `redact` and `hook post-tool`. Credentials
+are never stored in the entity map, any restoration manifest or `hook`'s session
+map, and `restore` leaves `[REDACTED credential N]` markers untouched. Detection
+is pattern-based for recognised credential-shaped values, not a universal secret
+detector: unrecognised secret forms may still pass through. `verify` also checks
+for residual recognised credential-shaped values whilst treating
+`[REDACTED credential N]` as an intentional one-way marker.
 
 ## Hook mode
 
@@ -600,14 +611,14 @@ when this table, its header or its totals drift from the corpus.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `bank-reconciliation` | 100 | 700 | 0 | 0 | 0 of 0 | 50 | 200 | 100.0% |
 | `client-queries` | 100 | 600 | 0 | 0 | 0 of 0 | 50 | 300 | 100.0% |
-| `close-review` | 100 | 300 | 0 | 0 | 0 of 0 | 50 | 546 | 100.0% |
+| `close-review` | 100 | 300 | 0 | 0 | 0 of 0 | 50 | 400 | 100.0% |
 | `columnar-balances` | 100 | 0 | 0 | 0 | 0 of 0 | 0 | 0 | 0.0% |
 | `columnar-whole-dollars` | 100 | 0 | 0 | 0 | 0 of 0 | 50 | 637 | 100.0% |
 | `director-loan` | 100 | 1000 | 0 | 0 | 199 of 200 | 50 | 100 | 100.0% |
 | `gst-tie-out` | 100 | 800 | 0 | 0 | 100 of 100 | 50 | 200 | 100.0% |
 | `payroll-tie-out` | 100 | 1300 | 0 | 0 | 0 of 0 | 50 | 200 | 100.0% |
 | `split-identifiers` | 100 | 400 | 0 | 0 | 0 of 0 | 0 | 0 | 100.0% |
-| Total | 900 | 5100 | 0 | 0 | 299 of 300 | 350 | 2183 | 88.9% |
+| Total | 900 | 5100 | 0 | 0 | 299 of 300 | 350 | 2037 | 88.9% |
 
 0 misses does not mean nothing gets through. Planted values are the shapes the sweep
 was built for; the hard cases are the blind-spot values, and 299 of 300 passed. Each row repeats one
@@ -629,9 +640,9 @@ to triage any workpaper holding capitalised phrases or a column of whole numbers
 
 The other false candidates here are capitalised phrases such as
 `Business Bank Account`, `Trade Debtors`, `Net GST`, `Fund ABN` and `Director's TFN`,
-month names, and runs of 8 or more digits inside SHA-256 digests. Mapping a phrase or
-a whole-number span as an `entity` clears it. A map cannot clear a run inside a
-digest, because an entry does not match inside a longer word.
+and month names. Mapping a phrase or a whole-number span as an `entity` clears it.
+64-character SHA-256 digests in `close-review` match the 32+ hexadecimal credential
+shape and are replaced one-way by the credential pass before the residual sweep.
 
 ## The entity map
 

@@ -82,6 +82,14 @@ pub fn findings(text: &str, entries: &[Entity]) -> Result<Vec<Finding>> {
         matchers.push(matcher);
     }
     found.extend(carried(&text, entries, &matchers)?);
+    found.extend(
+        crate::credentials::find_credentials(&text)
+            .into_iter()
+            .map(|value| Finding {
+                kind: "credential".into(),
+                value,
+            }),
+    );
     let sanitised = redact::redact_with_matchers(&text, entries, Some(&matchers))?.text;
     found.extend(redact::residual(&sanitised)?.iter().map(|u| Finding {
         kind: u.kind.clone(),

@@ -87,20 +87,26 @@ named by `--session`; evatt refuses a map git does not ignore, a symlinked or
 hard-linked map and, on Unix, one that is not owner-only. `hook pre-tool --out` writes restored identifiers and,
 like `restore --out`, is not guarded.
 
-The hook masks TFNs, ABNs, ACNs and Medicare numbers only. Names, addresses,
-dates of birth, email addresses, phone numbers, BSBs, bank account numbers and
-anything in an image or binary output reach the model in clear; the package
-README's 'What reaches the model in clear' gives the full list. On a non-zero
-exit the hook writes nothing to standard output, and the wrapper must withhold
-the tool result: a host that keeps the result when a hook fails or times out,
-as Claude Code does for a `PostToolUse` hook, passes it to the model unmasked
-(the README's 'Hook mode').
+The hook masks TFNs, ABNs, ACNs and Medicare numbers reversibly into its session
+map, and replaces recognised credential-shaped values one-way with
+`[REDACTED credential 1]` onwards before reversible masking so credentials never
+enter the session map. Detection is pattern-based, not a universal secret
+detector, so unrecognised credential forms may still pass through. Names,
+addresses, dates of birth, email addresses, phone numbers, BSBs, bank account
+numbers and anything in an image or binary output reach the model in clear; the
+package README's 'What reaches the model in clear' gives the full list. On a
+non-zero exit the hook writes nothing to standard output, and the wrapper must
+withhold the tool result: a host that keeps the result when a hook fails or times
+out, as Claude Code does for a `PostToolUse` hook, passes it to the model
+unmasked (the README's 'Hook mode').
 
 ## 6. Limits
 
 Detection is by regular expression and check digit for structured identifiers,
-and by an operator-maintained map for named entities. Neither understands
-context. Contextual re-identification is not addressed here.
+by pattern matching for recognised credential-shaped values, and by an
+operator-maintained map for named entities. None of these understands context,
+and unrecognised credential forms may still pass through. Contextual
+re-identification is not addressed here.
 
 `verify` re-runs that same detection over the output. It catches redaction
 applied wrongly; it does not catch a detection bug, because it uses the

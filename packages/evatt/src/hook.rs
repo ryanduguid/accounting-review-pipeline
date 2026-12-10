@@ -319,6 +319,11 @@ fn write_session_map(file: &mut fs::File, map: &SessionMap, path: &Path) -> Resu
 /// in an identifier's printed form (digits, spaces and hyphens) is keyed on its
 /// digits, so its spellings share a placeholder; any other on its exact text.
 pub fn mask_tool_result(text: &str, map: &mut SessionMap) -> Result<String> {
+    crate::credentials::begin();
+    mask_identifiers(&crate::credentials::credentials(text), map)
+}
+
+fn mask_identifiers(text: &str, map: &mut SessionMap) -> Result<String> {
     let held: Vec<_> = HOOK_PLACEHOLDER
         .find_iter(text)
         .map(|m| {

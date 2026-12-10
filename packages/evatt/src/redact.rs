@@ -952,12 +952,15 @@ pub(crate) fn redact_with_matchers(
     matchers: Option<&[Option<fancy_regex::Regex>]>,
 ) -> Result<Redaction> {
     let text = pytext::nfc(&text.replace("\r\n", "\n"));
-    let (first, mut counts) = structured(&text)?;
+    crate::credentials::begin();
+    let cred = crate::credentials::credentials_traced(&text);
+    let cred_count = crate::credentials::take();
+    let (first, mut counts) = structured(&cred.text)?;
     let (second, entities) = replace_entities(&first.text, entries, matchers)?;
     let origin: Vec<_> = second
         .origin
         .iter()
-        .map(|at| at.and_then(|at| first.origin[at]))
+        .map(|at| at.and_then(|at| first.origin[at]).and_then(|at| cred.origin[at]))
         .collect();
     let mut kept = vec![false; text.len()];
     for at in origin.iter().flatten() {
@@ -974,6 +977,9 @@ pub(crate) fn redact_with_matchers(
     // Entity kinds (client, person, staff, entity) are already one row each
     // and never among the scan's structured kinds.
     counts.extend(entities);
+    if cred_count > 0 {
+        counts.push(("credential".into(), cred_count));
+    }
     Ok(Redaction {
         source: text,
         text: redacted,

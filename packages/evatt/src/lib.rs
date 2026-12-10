@@ -18,6 +18,7 @@ mod argtheme;
 pub mod benchmark;
 pub mod cli;
 mod commands;
+pub mod credentials;
 pub mod disclosure;
 pub mod email;
 pub mod entities;
