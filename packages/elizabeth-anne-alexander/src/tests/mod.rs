@@ -6,6 +6,7 @@
 //! test's name; a comment marks the few whose subject no longer exists.
 
 mod cli_tests;
+mod credential_redaction;
 mod docs;
 mod gateway_tests;
 mod source_gates;
