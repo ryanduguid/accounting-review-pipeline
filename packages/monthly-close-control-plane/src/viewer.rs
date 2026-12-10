@@ -307,32 +307,50 @@ fn verify_producer(producer: &Json) -> Result<()> {
     }
     Ok(())
 }
+const SAMPLED_REQUIRED_FIELDS: [&str; 4] = ["account_id", "account_name", "section", "tenant"];
+
+fn sampled_account_key(item: &Json) -> Result<(String, String)> {
+    if !item.has_exact_keys(&SAMPLED_ACCOUNT_FIELDS) {
+        return Err(format!(
+            "{J}: review_sample.selected_accounts entries must hold exactly {}",
+            SAMPLED_ACCOUNT_FIELDS.join(", ")
+        ));
+    }
+    for key in SAMPLED_ACCOUNT_FIELDS {
+        let Some(value) = item.at(key).as_pystr().and_then(PyStr::to_utf8) else {
+            return Err(format!(
+                "{J}: review_sample.selected_accounts.{key} must be a UTF-8 string"
+            ));
+        };
+        if pytext::control_or_format(&value, false) {
+            return Err(format!(
+                "{J}: review_sample.selected_accounts.{key} contains a control or formatting character"
+            ));
+        }
+        if SAMPLED_REQUIRED_FIELDS.contains(&key)
+            && (value.is_empty() || pytext::strip(&value) != value)
+        {
+            return Err(format!(
+                "{J}: review_sample.selected_accounts.{key} must be non-empty without leading or trailing whitespace"
+            ));
+        }
+    }
+    Ok((
+        item.at("tenant").as_pystr().unwrap().to_utf8().unwrap(),
+        item.at("account_id").as_pystr().unwrap().to_utf8().unwrap(),
+    ))
+}
+
 fn verify_sampled_accounts(accounts: &[Json], seed: &str) -> Result<()> {
     let mut previous: Option<([u8; 32], String, String)> = None;
     for item in accounts {
-        if !item.has_exact_keys(&SAMPLED_ACCOUNT_FIELDS) {
+        let (tenant, account_id) = sampled_account_key(item)?;
+        if previous
+            .as_ref()
+            .is_some_and(|(_, prev_tenant, _)| prev_tenant != &tenant)
+        {
             return Err(format!(
-                "{J}: review_sample.selected_accounts entries must hold exactly {}",
-                SAMPLED_ACCOUNT_FIELDS.join(", ")
-            ));
-        }
-        for key in SAMPLED_ACCOUNT_FIELDS {
-            let Some(value) = item.at(key).as_pystr().and_then(PyStr::to_utf8) else {
-                return Err(format!(
-                    "{J}: review_sample.selected_accounts.{key} must be a UTF-8 string"
-                ));
-            };
-            if pytext::control_or_format(&value, false) {
-                return Err(format!(
-                    "{J}: review_sample.selected_accounts.{key} contains a control or formatting character"
-                ));
-            }
-        }
-        let tenant = item.at("tenant").as_pystr().unwrap().to_utf8().unwrap();
-        let account_id = item.at("account_id").as_pystr().unwrap().to_utf8().unwrap();
-        if pytext::strip(&tenant).is_empty() || pytext::strip(&account_id).is_empty() {
-            return Err(format!(
-                "{J}: review_sample.selected_accounts tenant and account_id must not be empty"
+                "{J}: review_sample.selected_accounts must belong to a single tenant"
             ));
         }
         let key = (

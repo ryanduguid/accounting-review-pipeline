@@ -152,7 +152,11 @@ fn sampling_never_filters_or_suppresses_exceptions() {
         engine::review_close_with_sample(&config, &SampleRequest::new(1, "wave18".into()).unwrap())
             .unwrap();
     assert_eq!(baseline.status, sampled.status);
-    assert_eq!(baseline.exceptions.len(), sampled.exceptions.len());
+    assert!(pyjson::py_eq(
+        report::as_json(&baseline).unwrap().at("exceptions"),
+        report::as_json(&sampled).unwrap().at("exceptions"),
+        true,
+    ));
     assert_eq!(baseline.exceptions.len(), 1);
     let sample = sampled.review_sample.unwrap();
     assert_eq!(sample.population, 4);
@@ -176,6 +180,10 @@ fn cli_rejects_invalid_sample_flags_and_workbench_sampling() {
         ("review", &["--sample", "2"]),
         ("review", &["--seed", "s"]),
         ("review", &["--sample", "0", "--seed", "s"]),
+        (
+            "review",
+            &["--sample", "9223372036854775808", "--seed", "s"],
+        ),
         ("review", &["--sample", "-1", "--seed", "s"]),
         ("review", &["--sample", "1.5", "--seed", "s"]),
         ("review", &["--sample", "2", "--seed", ""]),
@@ -235,7 +243,11 @@ fn viewer_rejects_tampered_selected_accounts_and_markdown_drift() {
         ("extra", Json::str("x")),
         ("account_code", Json::int(1)),
         ("account_name", Json::str("bad\nname")),
+        ("account_name", Json::str("")),
+        ("section", Json::str("")),
         ("account_id", Json::str(" ")),
+        ("account_id", Json::str(" 100")),
+        ("tenant", Json::str("Sample Co ")),
     ];
     for (key, value) in field_cases {
         let mutated = mutate_pack_json(&valid, |doc| {
@@ -245,6 +257,12 @@ fn viewer_rejects_tampered_selected_accounts_and_markdown_drift() {
         });
         assert!(viewer::verify_payloads(&mutated).is_err());
     }
+    let mixed_tenants = mutate_pack_json(&valid, |doc| {
+        if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
+            arr[1].set("tenant", Json::str("Other Co"));
+        }
+    });
+    assert!(viewer::verify_payloads(&mixed_tenants).is_err());
     let swapped = mutate_pack_json(&valid, |doc| {
         if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
             arr.swap(0, 1);
@@ -281,4 +299,22 @@ fn empty_population_sample_renders_consistently() {
             .iter()
             .any(|line| line == "No accounts were selected.")
     );
+}
+
+#[test]
+fn review_help_advertises_sampling_and_workbench_help_omits_it() {
+    let review_help = run_cli(&["review", "--help"]);
+    assert!(review_help.status.success());
+    let review_text = String::from_utf8(review_help.stdout).unwrap();
+    assert!(review_text.contains("--sample") && review_text.contains("--seed"));
+
+    let workbench_help = run_cli(&["workbench", "--help"]);
+    assert!(workbench_help.status.success());
+    let workbench_text = String::from_utf8(workbench_help.stdout).unwrap();
+    assert!(!workbench_text.contains("--sample") && !workbench_text.contains("--seed"));
+
+    let workbench_usage = run_cli(&["workbench"]);
+    assert!(!workbench_usage.status.success());
+    let workbench_err = String::from_utf8(workbench_usage.stderr).unwrap();
+    assert!(!workbench_err.contains("--sample") && !workbench_err.contains("--seed"));
 }

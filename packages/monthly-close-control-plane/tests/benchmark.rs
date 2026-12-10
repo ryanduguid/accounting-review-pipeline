@@ -1053,23 +1053,14 @@ fn run_sixty_account_close(a01_subledger_dollars: i64) -> engine::CloseReviewPac
 #[test]
 fn sixty_account_balanced_close_has_no_false_alarms() {
     let pack = run_sixty_account_close(100_500);
-    assert!(
-        pack.exceptions.is_empty(),
-        "expected no exceptions, got {:?}",
-        pack.exceptions
-    );
+    assert_eq!(pack.exceptions.len(), 0);
     assert_eq!(pack.status, Status::Pass);
 }
 
 #[test]
 fn sixty_account_close_detects_one_planted_exception() {
     let pack = run_sixty_account_close(99_000);
-    assert_eq!(
-        pack.exceptions.len(),
-        1,
-        "expected exactly 1 exception, got {:?}",
-        pack.exceptions
-    );
+    assert_eq!(pack.exceptions.len(), 1);
     assert_eq!(
         pack.exceptions[0].control,
         Control::SubledgerReconciliation.as_str()

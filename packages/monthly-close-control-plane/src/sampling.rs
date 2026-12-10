@@ -44,8 +44,8 @@ pub struct ReviewSample {
 }
 
 pub fn validate_request(request: &SampleRequest) -> Result<()> {
-    if request.requested == 0 {
-        return Err("sample size must be a positive integer.".into());
+    if request.requested == 0 || i64::try_from(request.requested).is_err() {
+        return Err("sample size must be a positive integer up to 9223372036854775807.".into());
     }
     validate_seed(&request.seed)
 }
@@ -135,6 +135,9 @@ mod tests {
     #[test]
     fn request_validation_rejects_invalid_inputs_and_preserves_seed_bytes() {
         assert!(SampleRequest::new(0, "wave18".into()).is_err());
+        if let Ok(too_large) = usize::try_from((i64::MAX as u128) + 1) {
+            assert!(SampleRequest::new(too_large, "wave18".into()).is_err());
+        }
         assert!(SampleRequest::new(1, String::new()).is_err());
         assert!(SampleRequest::new(1, "   \u{00a0} ".into()).is_err());
         assert!(SampleRequest::new(1, "wave\n18".into()).is_err());
@@ -149,11 +152,17 @@ mod tests {
 
     #[test]
     fn selection_is_deterministic_clamped_and_independent_of_account_code() {
+        assert_eq!(
+            crate::hex(&rank_digest("wave18", "T", "A2")),
+            "2434c91e5fe0ab775741223c1f27d5d22547e8b64477aae2feb899f41a7f31fa"
+        );
         let rows = vec![
             row("T", "A1", "1000"),
             row("T", "A2", "2000"),
             row("T", "A3", "3000"),
         ];
+        let mut reversed = rows.clone();
+        reversed.reverse();
         let renamed_codes = vec![
             row("T", "A1", "9001"),
             row("T", "A2", "9002"),
@@ -161,11 +170,21 @@ mod tests {
         ];
         let req = SampleRequest::new(2, "wave18".into()).unwrap();
         let first = select(&rows, &req).unwrap();
+        let from_reversed = select(&reversed, &req).unwrap();
         let second = select(&renamed_codes, &req).unwrap();
+        assert_eq!(first, from_reversed);
         assert_eq!(first.algorithm, ALGORITHM);
         assert_eq!(first.requested, 2);
         assert_eq!(first.population, 3);
         assert_eq!(first.selected, 2);
+        assert_eq!(
+            first
+                .selected_accounts
+                .iter()
+                .map(|a| a.account_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["A2", "A1"]
+        );
         assert_eq!(
             first
                 .selected_accounts

@@ -73,7 +73,8 @@ fn text(command: &str, usage: bool) -> &'static str {
         }};
     }
     match command {
-        "review" | "workbench" => saved!("review"),
+        "review" => saved!("review"),
+        "workbench" => saved!("workbench"),
         "view" => saved!("view"),
         "queue" => saved!("queue"),
         "reconcile" => saved!("reconcile"),
@@ -109,7 +110,7 @@ fn text(command: &str, usage: bool) -> &'static str {
     }
 }
 fn usage_error(command: &str, message: &str) -> i32 {
-    let command = if command == "workbench" {
+    let label = if command == "workbench" {
         "review"
     } else {
         command
@@ -117,10 +118,10 @@ fn usage_error(command: &str, message: &str) -> i32 {
     crate::err!(
         "{}close-control{}: error: {message}\n",
         text(command, true),
-        if command.is_empty() {
+        if label.is_empty() {
             String::new()
         } else {
-            format!(" {command}")
+            format!(" {label}")
         }
     );
     1
@@ -742,12 +743,14 @@ fn sample_options(args: &Arguments) -> Result<Option<SampleRequest>> {
     let requested = samples[0]
         .bytes()
         .all(|b| b.is_ascii_digit())
-        .then(|| samples[0].parse::<usize>().ok())
+        .then(|| samples[0].parse::<i64>().ok())
         .flatten()
         .filter(|&n| n > 0)
+        .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(|| {
             format!(
-                "--sample must be a positive integer, got {}.",
+                "--sample must be a positive integer up to {}, got {}.",
+                i64::MAX,
                 pytext::repr_os(&samples[0])
             )
         })?;

@@ -307,10 +307,19 @@ pub fn review_sample_json(sample: &ReviewSample) -> Json {
         .collect();
     Json::object([
         ("algorithm", Json::str(&sample.algorithm)),
-        ("population", Json::int(sample.population as i64)),
-        ("requested", Json::int(sample.requested as i64)),
+        (
+            "population",
+            Json::Int(num_bigint::BigInt::from(sample.population)),
+        ),
+        (
+            "requested",
+            Json::Int(num_bigint::BigInt::from(sample.requested)),
+        ),
         ("seed", Json::str(&sample.seed)),
-        ("selected", Json::int(sample.selected as i64)),
+        (
+            "selected",
+            Json::Int(num_bigint::BigInt::from(sample.selected)),
+        ),
         ("selected_accounts", Json::Array(accounts)),
     ])
 }
