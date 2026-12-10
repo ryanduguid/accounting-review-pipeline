@@ -193,4 +193,7 @@ pub struct ReadinessPack {
     /// The build that wrote the pack. Only the command line sets it; the
     /// library leaves it unset so its output matches the frozen Python baseline.
     pub producer: Option<crate::pyjson::Json>,
+    /// Number of credential-shaped input values replaced during loading.
+    /// Omitted from JSON and Markdown output when zero.
+    pub redacted_credentials: usize,
 }

@@ -36,7 +36,12 @@ const JSON_MEMBERS: [&str; 9] = [
     "source_sha256",
     "thresholds",
 ];
-const OPTIONAL_MEMBERS: [&str; 3] = ["controls_not_run", "producer", "required_controls"];
+const OPTIONAL_MEMBERS: [&str; 4] = [
+    "controls_not_run",
+    "producer",
+    "redacted_credentials",
+    "required_controls",
+];
 const PRODUCER_FIELDS: [&str; 4] = ["commit", "component", "pack_contract", "version"];
 const FINDING_HEADER: &str = "| Status | Code | Slot | Repeat | Reason |";
 const FINDING_DIVIDER: &str = "| --- | --- | --- | --- | --- |";
@@ -219,6 +224,15 @@ fn verify_producer(producer: &Json) -> Result<()> {
 pub(crate) fn verify_schema(document: &Json) -> Result<()> {
     if let Some(producer) = document.get("producer") {
         verify_producer(producer)?;
+    }
+    if let Some(count) = document.get("redacted_credentials")
+        && !count
+            .as_plain_int()
+            .is_some_and(|n| n.sign() == num_bigint::Sign::Plus)
+    {
+        return Err(format!(
+            "{JSON_NAME}: redacted_credentials must be a positive integer"
+        ));
     }
     let status = document.at("overall_status");
     if !["READY", "NOT_READY", "BLOCKED"]
@@ -896,6 +910,11 @@ pub(crate) fn canonical_pack(
             .collect(),
         _ => Vec::new(),
     };
+    let redacted_credentials = document
+        .get("redacted_credentials")
+        .and_then(Json::as_plain_int)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
     Ok(ReadinessPack {
         status: string(document.at("overall_status")).unwrap(),
         engagement_type: string(document.at("engagement_type")).unwrap(),
@@ -908,6 +927,7 @@ pub(crate) fn canonical_pack(
         controls_not_run,
         required_controls,
         producer: document.get("producer").cloned(),
+        redacted_credentials,
     })
 }
 pub struct VerifiedPack {

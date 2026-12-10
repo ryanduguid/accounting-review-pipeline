@@ -10,7 +10,7 @@ use crate::{
     models::*,
     pycsv::DictReader,
     pyjson::{self, Json, LoadError},
-    pypath, pytext,
+    pypath, pytext, redact,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -73,6 +73,10 @@ pub struct SourceSnapshot {
     pub sha256: String,
 }
 
+fn safe_path(path: &Path) -> String {
+    redact::path_text(&pypath::text(path))
+}
+
 impl SourceSnapshot {
     pub fn new(path: &Path, content: Vec<u8>) -> Self {
         let sha256 = crate::sha256(&content);
@@ -84,11 +88,14 @@ impl SourceSnapshot {
     }
     pub fn capture(path: &Path, label: &str) -> Result<Self> {
         let content = fs::read(path).map_err(|e| {
-            let path = pypath::text(path);
+            let path = safe_path(path);
             if e.kind() == std::io::ErrorKind::NotFound {
                 format!("{label} does not exist: {path}.")
             } else {
-                format!("{label} could not be read: {path} ({e}).")
+                format!(
+                    "{label} could not be read: {path} ({}).",
+                    redact::credentials(&e.to_string())
+                )
             }
         })?;
         Ok(Self::new(path, content))
@@ -97,7 +104,7 @@ impl SourceSnapshot {
         let text = std::str::from_utf8(&self.content).map_err(|_| {
             format!(
                 "{label} could not be read as UTF-8: {}.",
-                pypath::text(&self.path)
+                safe_path(&self.path)
             )
         })?;
         Ok(if bom {
@@ -115,7 +122,7 @@ pub fn parse_iso_date(value: &str, field: &str, path: &Path, row: Option<usize>)
     let where_ = row.map_or(String::new(), |n| format!("row {n} "));
     Err(format!(
         "{}:{where_}{field} must be an ISO date.",
-        pypath::text(path)
+        safe_path(path)
     ))
 }
 
@@ -150,8 +157,8 @@ pub fn parse_money(value: Option<&str>, field: &str, row: usize, path: &Path) ->
     let invalid = || {
         format!(
             "{}: row {row} has invalid {field}: {}.",
-            pypath::text(path),
-            pytext::repr(raw)
+            safe_path(path),
+            redact::credentials(&pytext::repr(raw))
         )
     };
     if !accounting_number(raw) {
@@ -169,7 +176,7 @@ struct CsvRow {
 impl CsvRow {
     fn text(&self, field: &str, empty: bool) -> Result<String> {
         let text = pytext::strip(self.values[field].as_deref().unwrap_or(""));
-        let path = pypath::text(&self.path);
+        let path = safe_path(&self.path);
         if text.is_empty() && !empty {
             return Err(format!("{path}: row {} has an empty {field}.", self.number));
         }
@@ -179,7 +186,18 @@ impl CsvRow {
                 self.number
             ));
         }
-        Ok(text.into())
+        if redact::joins(field) {
+            if text.contains(redact::MARKER) {
+                return Err(format!(
+                    "{path}: row {} {field} holds a redaction marker; marker numbers restart in each run, so it cannot be matched.",
+                    self.number
+                ));
+            }
+            if redact::identifier(text) {
+                return Ok(text.to_owned());
+            }
+        }
+        Ok(redact::credentials(text))
     }
     fn money(&self, field: &str) -> Result<Decimal> {
         parse_money(
@@ -210,7 +228,7 @@ fn csv_rows_optional(
     optional: &[&str],
     label: &str,
 ) -> Result<Vec<CsvRow>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let csv_error =
         || format!("{path}: {label} is not valid CSV: field larger than field limit (131072).");
     let mut reader = DictReader::new(snapshot.text(label, true)?).map_err(|_| csv_error())?;
@@ -226,7 +244,7 @@ fn csv_rows_optional(
     if !duplicates.is_empty() {
         return Err(format!(
             "{path}: duplicate column heading(s): {}.",
-            duplicates.into_iter().collect::<Vec<_>>().join(", ")
+            redact::credentials(&duplicates.into_iter().collect::<Vec<_>>().join(", "))
         ));
     }
     let expected: BTreeSet<_> = required.iter().copied().collect();
@@ -244,7 +262,7 @@ fn csv_rows_optional(
     if !detail.is_empty() {
         return Err(format!(
             "{path}: canonical schema mismatch ({}).",
-            detail.join("; ")
+            redact::credentials(&detail.join("; "))
         ));
     }
     let headers = headers.clone();
@@ -267,7 +285,7 @@ fn csv_rows_optional(
 }
 
 pub fn load_canonical_tb(snapshot: &SourceSnapshot) -> Result<Vec<TrialBalanceRow>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for r in csv_rows(snapshot, &TB_COLUMNS, "Trial-balance file")? {
@@ -309,7 +327,7 @@ pub fn load_canonical_tb(snapshot: &SourceSnapshot) -> Result<Vec<TrialBalanceRo
 }
 
 pub fn load_open_items(snapshot: &SourceSnapshot) -> Result<Vec<OpenItem>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for r in csv_rows(snapshot, &OPEN_COLUMNS, "Open-items file")? {
@@ -349,7 +367,7 @@ pub fn load_open_items(snapshot: &SourceSnapshot) -> Result<Vec<OpenItem>> {
 }
 
 pub fn load_activity_statement(snapshot: &SourceSnapshot) -> Result<Vec<ActivityLabel>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for r in csv_rows(snapshot, &ACTIVITY_COLUMNS, "Activity-statement file")? {
@@ -392,7 +410,7 @@ fn load_control(snapshot: &SourceSnapshot, noun: &str) -> Result<Vec<GstControlR
     if rows.is_empty() {
         return Err(format!(
             "{}: no {noun} rows were supplied.",
-            pypath::text(&snapshot.path)
+            safe_path(&snapshot.path)
         ));
     }
     Ok(rows)
@@ -436,7 +454,7 @@ fn parse_bank_rec_row(r: &CsvRow, path: &str) -> Result<BankRecRow> {
 }
 
 pub fn load_bank_rec(snapshot: &SourceSnapshot) -> Result<Vec<BankRecRow>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for r in csv_rows_optional(
@@ -461,7 +479,7 @@ pub fn load_bank_rec(snapshot: &SourceSnapshot) -> Result<Vec<BankRecRow>> {
 }
 
 pub fn load_tie_out_matrix(snapshot: &SourceSnapshot) -> Result<Vec<TieOutRow>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for r in csv_rows(snapshot, &TIE_COLUMNS, "Tie-out file")? {
@@ -495,7 +513,7 @@ pub fn load_tie_out_matrix(snapshot: &SourceSnapshot) -> Result<Vec<TieOutRow>> 
 }
 
 pub fn load_fs_mapping(snapshot: &SourceSnapshot) -> Result<Vec<FsMappingRow>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut pairs = BTreeSet::new();
     let mut sides = BTreeMap::new();
@@ -538,7 +556,7 @@ pub fn load_fs_mapping(snapshot: &SourceSnapshot) -> Result<Vec<FsMappingRow>> {
 }
 
 pub fn load_prior_findings(snapshot: &SourceSnapshot) -> Result<Vec<PriorFinding>> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for r in csv_rows(snapshot, &PRIOR_COLUMNS, "Prior-findings file")? {
@@ -568,7 +586,7 @@ pub fn load_prior_findings(snapshot: &SourceSnapshot) -> Result<Vec<PriorFinding
 }
 
 fn json(snapshot: &SourceSnapshot, note: bool) -> Result<Json> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let label = if note {
         "Review-note file"
     } else {
@@ -579,12 +597,15 @@ fn json(snapshot: &SourceSnapshot, note: bool) -> Result<Json> {
         LoadError::Invalid => format!("{path}: {name} is not valid JSON."),
         LoadError::DuplicateKey(key) => format!(
             "{path}: {name} could not be read (JSON member {} appears more than once.).",
-            pytext::repr_code_points(&key.0)
+            pytext::repr_os(&redact::credentials(&key.os_text()))
         ),
         LoadError::Crash(msg) if msg.contains("recursion") || msg.contains("Recursion") => {
             format!("{path}: {name} is nested too deeply to read.")
         }
-        LoadError::Crash(msg) => format!("{path}: {name} could not be read ({msg})."),
+        LoadError::Crash(msg) => format!(
+            "{path}: {name} could not be read ({}).",
+            redact::credentials(&msg)
+        ),
     })
 }
 
@@ -623,7 +644,7 @@ fn checked_initials(value: &Json, name: &str, path: &str) -> Result<String> {
             "{path}: {name} contains a control or formatting character."
         ));
     }
-    Ok(pytext::strip(&text).into())
+    Ok(redact::credentials(pytext::strip(&text)))
 }
 
 fn non_empty_str(value: &Json, label: &str, path: &str) -> Result<String> {
@@ -634,7 +655,7 @@ fn non_empty_str(value: &Json, label: &str, path: &str) -> Result<String> {
     if trimmed.is_empty() || pytext::control_or_format(trimmed, false) {
         return Err(format!("{path}: {label} must be a non-empty string."));
     }
-    Ok(trimmed.into())
+    Ok(redact::credentials(trimmed))
 }
 
 fn parse_string_list(document: &Json, key: &str, path: &str) -> Result<Vec<String>> {
@@ -742,7 +763,7 @@ pub struct TbManifest {
 }
 
 pub fn load_tb_manifest(snapshot: &SourceSnapshot) -> Result<TbManifest> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let refused = || {
         format!(
             "{path}: trial balance manifest is not an xero-source-manifest.v1 from xero-trial-balance-export."
@@ -763,7 +784,9 @@ pub fn load_tb_manifest(snapshot: &SourceSnapshot) -> Result<TbManifest> {
         return Err(refused());
     }
     let sha256 = text(value.get("export").and_then(|e| e.get("sha256"))).ok_or_else(refused)?;
-    let organisation = |key: &str| text(value.get("organisation").and_then(|o| o.get(key)));
+    let organisation = |key: &str| {
+        text(value.get("organisation").and_then(|o| o.get(key))).map(|s| redact::credentials(&s))
+    };
     Ok(TbManifest {
         sha256,
         base_currency: organisation("base_currency"),
@@ -773,7 +796,7 @@ pub fn load_tb_manifest(snapshot: &SourceSnapshot) -> Result<TbManifest> {
 
 #[expect(clippy::too_many_lines, reason = "validates every self-review field")]
 pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<SelfReview> {
-    let path = pypath::text(&snapshot.path);
+    let path = safe_path(&snapshot.path);
     let value = json(snapshot, false)?;
     // Only the bas and ias profiles read period_start, so only they may declare one: a
     // key another profile ignored would look checked. The refusal keeps the
@@ -872,7 +895,7 @@ pub fn load_reviewer_acknowledgement(
     };
     let snapshot = SourceSnapshot::capture(path, "Review-note file")?;
     let value = json(&snapshot, true)?;
-    let path_text = pypath::text(path);
+    let path_text = safe_path(path);
     if !value.has_exact_keys(&["reviewer_initials", "reviewed_on", "comment"]) {
         return Err(format!(
             "{path_text}: review note must contain exactly reviewer_initials, reviewed_on, and comment."
@@ -912,6 +935,6 @@ pub fn load_reviewer_acknowledgement(
     Ok(Some(ReviewerAcknowledgement {
         reviewer_initials: initials,
         reviewed_on,
-        comment: pytext::strip(&comment).into(),
+        comment: redact::credentials(pytext::strip(&comment)),
     }))
 }

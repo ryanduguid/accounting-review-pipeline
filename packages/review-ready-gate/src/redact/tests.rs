@@ -1,0 +1,328 @@
+// Copyright 2026 Ryan Duguid
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+
+use super::*;
+
+/// `text` with `{N}` read as marker N and `\n`, `\r`, `\t` and `\u{X}` as
+/// escapes.
+fn expand(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text
+        .replace("\\n", "\n")
+        .replace("\\r", "\r")
+        .replace("\\t", "\t");
+    while let Some(at) = rest.find("\\u{") {
+        let close = at + rest[at..].find('}').unwrap();
+        let code = u32::from_str_radix(&rest[at + 3..close], 16).unwrap();
+        rest.replace_range(at..=close, &char::from_u32(code).unwrap().to_string());
+    }
+    while let Some(open) = rest.find('{') {
+        let close = rest[open..].find('}').map(|end| open + end);
+        let number = close.map(|close| &rest[open + 1..close]);
+        match number.filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            Some(number) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&format!("{MARKER}{number}]"));
+                rest = rest[close.unwrap() + 1..].to_owned();
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = rest[open + 1..].to_owned();
+            }
+        }
+    }
+    out + &rest
+}
+
+/// The text a run makes of `text`, and its count, numbering from 1.
+fn redacted(text: &str) -> (String, usize) {
+    begin();
+    let out = credentials(text);
+    (out, take())
+}
+
+fn check(text: &str, expected: &str) {
+    let expected = expand(expected);
+    let count = expected.matches(MARKER).count();
+    assert_eq!(redacted(text), (expected, count), "{text}");
+}
+
+/// The review's probe inputs and more, one per line: `input` when it is kept as
+/// written, else `input => expected`. Each `|` is removed first; it splits
+/// credential-shaped runs so no line of the table holds a whole one.
+#[test]
+fn every_probe_case_gives_its_expected_text() {
+    let table = include_str!("cases.txt");
+    let mut cases = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let line = line.replace('|', "");
+        let (text, expected) = line.split_once(" => ").unwrap_or((&line, &line));
+        check(&expand(text), expected);
+        cases += 1;
+    }
+    assert!(cases >= 290, "{cases} cases");
+}
+
+#[test]
+fn each_credential_shape_is_replaced_and_counted() {
+    for (text, expected) in [
+        (
+            concat!("Feed token Bearer Zq7Lm2Xv", "9Rt4Kp8W pasted"),
+            "Feed token Bearer {1} pasted",
+        ),
+        (
+            "authorization: bearer  abcdefghijklmnop",
+            "authorization: {1}",
+        ),
+        (concat!("key=AK", "IAQ7XRDW3MFB2LZK5T."), "key={1}."),
+        (concat!("AS", "IAQ7XRDW3MFB2LZK5T"), "{1}"),
+        (
+            concat!("jwt ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJ4In0.c2ln"),
+            "jwt {1}",
+        ),
+        (
+            concat!("jwt=ey", "JhbGciOiJIUzI1NiJ9.ey", "JzdWIiOiJ4In0.c2ln"),
+            "jwt={1}",
+        ),
+        (
+            concat!("hash 9f86d081884c7d65", "9a2feaa0c55ad015 end"),
+            "hash {1} end",
+        ),
+        (
+            concat!("Rk9_vT2-mQ8xLp4ZsW7n", "Bc1YdF6hJg3uKe0aPq5oVi8XtN2r"),
+            "{1}",
+        ),
+        (
+            concat!("ref k3j9x2m8p4q7r1", "t6v0w5y8z2a4b6c8d0"),
+            "ref {1}",
+        ),
+        (
+            concat!(
+                "?sv=2026&sig=Zq7Lm2Xv9Rt4%2BKp8",
+                "Wn3Hs6Jd1Fb5Gc0Ya%3D&se=1"
+            ),
+            "?sv=2026&sig={1}&se=1",
+        ),
+        // The cases table drops `|`, so a YAML literal block is tested here.
+        (
+            concat!("password: |+2\n    Hunt", "er22abc"),
+            "password: |+2\n    {1}",
+        ),
+    ] {
+        check(text, expected);
+    }
+}
+
+#[test]
+fn keyed_secrets_url_passwords_and_provider_tokens_are_replaced() {
+    for (text, expected) in [
+        (concat!("Bearer: Zq7Lm2Xv", "9Rt4Kp8Wn3"), "Bearer: {1}"),
+        (
+            concat!("https://ledger:hunt", "er2@db.example/x"),
+            "https://ledger:{1}@db.example/x",
+        ),
+        (
+            concat!("Server=db;User ID=ledger;Pass", "word=secret123;"),
+            "Server=db;User ID=ledger;Password={1};",
+        ),
+        (concat!("Pass", "word: hunter22 noted"), "Password: {1}"),
+        (
+            concat!("client", "Secret=abcd", "1234efgh"),
+            "clientSecret={1}",
+        ),
+        (
+            concat!(r#"{"pass"#, r#"word":"hun\"ter22abc", "n": 1}"#),
+            r#"{"password":"{1}", "n": 1}"#,
+        ),
+        (
+            concat!("pass", "word=\"hunter22abc\nnext"),
+            "password=\"{1}\nnext",
+        ),
+        (
+            concat!("Pass", "word: hunter22abc\r\nnext line"),
+            "Password: {1}\r\nnext line",
+        ),
+        (
+            concat!("xo", "xb-123456789012-123456789012-abcdefghijklmnop"),
+            "{1}",
+        ),
+        (
+            concat!("GgrcArwV-vZkaOKEbknd", "aaFbaCNYTvKQnOQLVxMe"),
+            "{1}",
+        ),
+        (
+            concat!("9f86d081-884c7d65-9a2f", "eaa0-c55ad015-a3bf4f1b"),
+            "{1}",
+        ),
+    ] {
+        check(text, expected);
+    }
+}
+
+#[test]
+fn a_fully_percent_encoded_credential_is_replaced() {
+    let secret = concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya");
+    let encoded: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
+    check(&format!("token {encoded} end"), "token {1} end");
+}
+
+#[test]
+fn each_distinct_value_keeps_its_own_number() {
+    let first = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let second = concat!("1a86d081884c7d659a2f", "eaa0c55ad016");
+    check(&format!("{first} {second} {first}"), "{1} {2} {1}");
+    // A new run numbers from 1 again.
+    check(second, "{1}");
+}
+
+#[test]
+fn identifiers_are_kept_only_whole() {
+    let hex = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let guid = "8d1a8f4e-1b2c-4d3e-9f40-123456789abc";
+    for text in [
+        guid.to_owned(),
+        format!("{{{}}}", guid.to_uppercase()),
+        hex.to_owned(),
+        format!("TXN_{hex}"),
+        format!("acct:{guid}"),
+        "110".to_owned(),
+    ] {
+        assert!(identifier(&text), "{text}");
+    }
+    for text in [
+        String::new(),
+        "{}".to_owned(),
+        concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya").to_owned(),
+        format!("TRANSACTION_{hex}"),
+        format!("TX1_{hex}"),
+        format!("{guid}-x"),
+        format!("{hex} 1"),
+        // A secret's key name, `key` or `bearer` is no identifier's prefix.
+        concat!("pass", "word:cafe1234").to_owned(),
+        "pwd:abc123".to_owned(),
+        format!("key-{hex}"),
+        format!("Bearer:{hex}"),
+    ] {
+        assert!(!identifier(&text), "{text}");
+    }
+}
+
+#[test]
+fn identifier_columns_and_members_join() {
+    for field in [
+        "AccountID",
+        "transaction_id",
+        "items.item_id",
+        "Tenant",
+        "tenant",
+    ] {
+        assert!(joins(field), "{field}");
+    }
+    for field in ["Description", "Paid", "purpose", "tenants"] {
+        assert!(!joins(field), "{field}");
+    }
+}
+
+#[test]
+fn a_marker_is_recognised_only_whole() {
+    assert!(is_marker("[REDACTED credential 12]"));
+    for text in [
+        "[REDACTED credential ]",
+        "[REDACTED credential 1",
+        "[REDACTED credential x]",
+        "REDACTED credential 1]",
+    ] {
+        assert!(!is_marker(text), "{text}");
+    }
+}
+
+#[test]
+fn accounting_identifiers_and_prose_are_kept() {
+    for text in [
+        "INV-000123",
+        // Split so the client-identifier scan sees no BSB beside its label.
+        concat!("BS", "B 062-000 account 1234 5678"),
+        "ABN 51 824 753 556",
+        "8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+        "8D1A8F4E-1B2C-4D3E-9F40-123456789ABC",
+        "https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+        "TXN_8d1a8f4e-1b2c-4d3e-9f40-123456789abc",
+        "Stmt-2026-07-Acct-182512-Page-3-of-7",
+        "C:/Users/Client/Documents/Exports/FY2026-27/July/TrialBalance_v2_FINAL.csv",
+        "Fabricated invoice to Lumbridge Traders, paid 2026-07-04.",
+        "Bearer bonds held",
+        "Bearer: short",
+        "Password reset requested by client",
+        "Gift token: 12",
+        "https://ledger@example.com/statements?account=1234",
+        "postgres://db.example/ledger",
+        "InterstateFreightSurchargeForJulyBatch",
+        "Paid by bearer cheque short",
+        "https://example.com.au/invoices/2026/july-rent-statement",
+        "https://example.com.au/invoices/2026/july%20rent%20statement%20final",
+        "AKIAshort",
+        "eyJ.only.dots",
+        "Interstate-freight-surcharge-for-July-2026",
+        "deadbeef",
+        "",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(["A".repeat(80), "7".repeat(40)])
+    {
+        check(&text, &text);
+    }
+}
+
+/// Bytes the value scans read for `unit` repeated to fill `size` bytes.
+fn scan_cost(unit: &str, size: usize) -> usize {
+    SCANNED.with(|count| count.set(0));
+    credentials(&unit.repeat(size / unit.len()));
+    SCANNED.with(Cell::get)
+}
+
+#[test]
+fn value_scans_stay_linear_on_hostile_lines() {
+    for unit in [
+        "pass: a ",
+        "pass: \"a pass: 'a pass: \\\"a ",
+        "pass: a:b pass: a,b ",
+        "pass:\u{2009}a pass\u{3000}: a ",
+        "PIN is a PIN \u{2212} a ",
+        "pass: a) ",
+        "password=\\\n",
+        "password: |\n",
+        "Authorization: Bearer\n",
+    ] {
+        let (small, large) = (scan_cost(unit, 16 << 10), scan_cost(unit, 128 << 10));
+        assert!(
+            large <= 10 * small.max(1 << 10),
+            "{unit:?}: {small} then {large}"
+        );
+    }
+}
+
+/// A value followed by a long run of closing brackets is trimmed in one pass:
+/// a rescan of the value for each bracket cut takes minutes at 4 MiB, and one
+/// pass a fraction of a second in a release build.
+#[test]
+fn trimming_a_run_of_closing_brackets_stays_linear() {
+    let text = format!("password: Hun{}{}", "ter22abc", ")".repeat(4 << 20));
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(credentials(&text)).unwrap());
+    let replaced = wait
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("trimming 4 MiB of closing brackets took over a minute");
+    let kept = replaced.trim_end_matches(')');
+    assert_eq!(kept, "password: [REDACTED credential 1]");
+    assert_eq!(replaced.len() - kept.len(), 4 << 20);
+}
+
+/// A quoted value after a `pass` inside a digit-free unquoted value is still
+/// read: the memo of digit-free values skips unquoted values only.
+#[test]
+fn a_quoted_value_inside_a_digit_free_value_is_read() {
+    let replaced = credentials(concat!("pass: a pass: \"b x=Hun", "ter22\""));
+    assert!(!replaced.contains("ter22"), "{replaced}");
+}

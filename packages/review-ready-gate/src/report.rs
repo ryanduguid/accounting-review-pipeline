@@ -307,6 +307,12 @@ pub fn as_json(pack: &ReadinessPack) -> Result<Json> {
     if let Some(producer) = &pack.producer {
         pairs.push((PyStr::from("producer"), producer.clone()));
     }
+    if pack.redacted_credentials > 0 {
+        pairs.push((
+            PyStr::from("redacted_credentials"),
+            Json::int(pack.redacted_credentials as i64),
+        ));
+    }
     Ok(Json::Object(pairs))
 }
 #[expect(
@@ -368,6 +374,12 @@ pub fn as_markdown(pack: &ReadinessPack) -> Result<String> {
                 .map(|required| format!("{} ({})", required.name, required.state))
                 .collect::<Vec<_>>()
                 .join(", ")
+        ));
+    }
+    if pack.redacted_credentials > 0 {
+        lines.push(format!(
+            "- Credential-shaped input values redacted: {}.",
+            pack.redacted_credentials
         ));
     }
     lines.extend(pack.producer.as_ref().map(producer_line));
@@ -534,12 +546,12 @@ pub fn require_output_outside_repository(output: &Path) -> Result<PathBuf> {
         let checkout = enclosing_repository(&resolved)?;
         Ok((resolved, checkout))
     };
-    let (resolved, checkout) = inspect().map_err(|e| format!("{} cannot be examined for an enclosing version-control checkout: {e}. An output this run cannot inspect is refused rather than written to, because a readiness pack names a client's file and its open findings. Point --output somewhere readable.", pypath::text(output)))?;
+    let (resolved, checkout) = inspect().map_err(|e| format!("{} cannot be examined for an enclosing version-control checkout: {}. An output this run cannot inspect is refused rather than written to, because a readiness pack names a client's file and its open findings. Point --output somewhere readable.", crate::redact::path_text(&pypath::text(output)), crate::redact::credentials(&e.to_string())))?;
     if let Some((repo, reason)) = checkout {
         return Err(format!(
             "{} is inside the version-control checkout at {}, {reason}. A readiness pack names a client's file and its open findings, so it belongs in an access-controlled directory outside version control. Point --output somewhere outside that checkout.",
-            pypath::text(output),
-            pypath::text(&repo)
+            crate::redact::path_text(&pypath::text(output)),
+            crate::redact::path_text(&pypath::text(&repo))
         ));
     }
     Ok(resolved)
