@@ -53,7 +53,7 @@ failed. Exit 0 is kept for a pack with no exceptions and exit 1 for bad input.
 | File | Open it to answer |
 | --- | --- |
 | `close-summary.md` | What needs my attention this close? |
-| `exceptions.csv` | Which accounts, by how much and why? Filter it in Excel. |
+| `exceptions.csv` | Which accounts, by how much and why? Import into Excel with explicit text types (see below). |
 | `client-queries.csv` | What would I ask the client? Drafts only; nothing is sent. |
 | `close-review-pack.json` | Exactly which files, thresholds and hashes did this run use? |
 
@@ -69,6 +69,14 @@ would do with each one.
 The pack does not decide anything. For each exception, the reviewer explains
 it, returns it to the preparer or asks the client. Record that decision in
 the firm's own workpaper, not in the pack.
+
+## Opening `exceptions.csv` in Excel
+
+Do not open `exceptions.csv` or other exported CSV registers by double-clicking them in Excel:
+
+- **Avoid identifier coercion.** Double-clicking triggers Excel CSV type inference, which strips leading zeroes from account, ABN, BSB and invoice identifiers, converts long numeric strings to scientific notation and coerces date-like codes. Load the file through Power Query (`Data -> From Text/CSV`) and assign explicit `Text` column types to all identifier columns. Do not match text identifiers with `SUMIFS`, `COUNTIFS` or `AVERAGEIFS`, because those functions coerce numeric-looking text criteria (for example, `'0100'` matching `100`); use exact text comparisons such as `SUMPRODUCT(--(range=key))` or `XLOOKUP`.
+- **Guard against formula injection whilst keeping evidence intact.** Cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return can trigger spreadsheet formula injection when opened in Excel. Never edit or sanitise the pack's `exceptions.csv` in place, because any edit breaks `close-control view` and hash verification; preserve the raw unmodified CSV in the pack for audit evidence and work from a separate spreadsheet-safe sanitised copy for reviewer triage.
+- **Reconcile independently before sign-off.** Do not rely on AI-drafted summary narratives or unverified Excel coercions. Reconcile exception counts and dollar totals in Excel against the deterministic `close-control` CLI output or source register before signing off.
 
 ## Keep the pack with the job
 
