@@ -368,10 +368,7 @@ fn verify_sampled_accounts(accounts: &[Json], seed: &str) -> Result<()> {
     Ok(())
 }
 
-/// Verifies the internal schema, uniqueness and deterministic ranking order of
-/// `review_sample`. Independent recomputation against the full trial balance is
-/// outside what `view` can prove from source hashes alone.
-fn verify_review_sample(sample: &Json) -> Result<()> {
+fn review_sample_request(sample: &Json) -> Result<sampling::SampleRequest> {
     if !sample.has_exact_keys(&REVIEW_SAMPLE_FIELDS) {
         return Err(format!(
             "{J}: review_sample must hold exactly {}",
@@ -388,26 +385,36 @@ fn verify_review_sample(sample: &Json) -> Result<()> {
     let Some(seed) = sample.at("seed").as_pystr().and_then(PyStr::to_utf8) else {
         return Err(format!("{J}: review_sample.seed must be a UTF-8 string"));
     };
-    sampling::validate_seed(&seed).map_err(|error| format!("{J}: review_sample.seed: {error}"))?;
-    let count = |key: &str| {
-        sample
-            .at(key)
-            .as_plain_int()
-            .and_then(ToPrimitive::to_usize)
-    };
-    let Some(requested) = count("requested").filter(|&n| n > 0) else {
+    let Some(requested) = sample
+        .at("requested")
+        .as_plain_int()
+        .and_then(ToPrimitive::to_usize)
+    else {
         return Err(format!(
-            "{J}: review_sample.requested must be a positive integer"
+            "{J}: review_sample.requested must be a positive integer up to {}",
+            i64::MAX
         ));
     };
+    let request = sampling::SampleRequest { requested, seed };
+    sampling::validate_request(&request).map_err(|e| format!("{J}: review_sample: {e}"))?;
+    Ok(request)
+}
+
+/// Verifies the internal schema, uniqueness and deterministic ranking order of
+/// `review_sample`. Independent recomputation against the full trial balance is
+/// outside what `view` can prove from source hashes alone.
+fn verify_review_sample(sample: &Json) -> Result<()> {
+    let request = review_sample_request(sample)?;
+    let count = |k| sample.at(k).as_plain_int().and_then(ToPrimitive::to_usize);
     let (Some(population), Some(selected)) = (count("population"), count("selected")) else {
         return Err(format!(
             "{J}: review_sample.population and selected must be non-negative integers"
         ));
     };
-    if selected > population || selected != requested.min(population) {
+    if selected > population || selected != request.requested.min(population) {
         return Err(format!(
-            "{J}: review_sample.selected ({selected}) must equal min(requested={requested}, population={population})"
+            "{J}: review_sample.selected ({selected}) must equal min(requested={}, population={population})",
+            request.requested
         ));
     }
     let Some(accounts) = sample.at("selected_accounts").as_array() else {
@@ -421,7 +428,7 @@ fn verify_review_sample(sample: &Json) -> Result<()> {
             accounts.len()
         ));
     }
-    verify_sampled_accounts(accounts, &seed)
+    verify_sampled_accounts(accounts, &request.seed)
 }
 
 #[expect(

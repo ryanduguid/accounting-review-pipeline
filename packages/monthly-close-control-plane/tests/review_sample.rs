@@ -87,6 +87,32 @@ fn mutate_pack_json(
     mutated
 }
 
+fn mutate_pack_sample_consistent(
+    payloads: &BTreeMap<String, Vec<u8>>,
+    edit: impl FnOnce(&mut Json),
+) -> BTreeMap<String, Vec<u8>> {
+    let mut mutated = mutate_pack_json(payloads, edit);
+    let doc =
+        pyjson::loads(std::str::from_utf8(&mutated["close-review-pack.json"]).unwrap()).unwrap();
+    let sample_lines = report::review_sample_lines(doc.at("review_sample"));
+    let summary = std::str::from_utf8(&mutated["close-summary.md"]).unwrap();
+    let nl = if summary.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let start = summary.find("## Review sample").unwrap();
+    let end = summary.find("## Human acknowledgement").unwrap();
+    let rebuilt = format!(
+        "{}## Review sample{nl}{nl}{}{nl}{nl}{}",
+        &summary[..start],
+        sample_lines.join(nl),
+        &summary[end..]
+    );
+    mutated.insert("close-summary.md".into(), rebuilt.into_bytes());
+    mutated
+}
+
 #[test]
 fn cli_review_sample_roundtrip_and_view_verification() {
     let dir = TempDir::new();
@@ -149,7 +175,7 @@ fn sampling_never_filters_or_suppresses_exceptions() {
     config.subledger_path = Some(subledger);
     let baseline = engine::review_close(&config).unwrap();
     let sampled =
-        engine::review_close_with_sample(&config, &SampleRequest::new(1, "wave18".into()).unwrap())
+        engine::review_close_with_sample(&config, &SampleRequest::new(1, "wave19".into()).unwrap())
             .unwrap();
     assert_eq!(baseline.status, sampled.status);
     assert!(pyjson::py_eq(
@@ -161,6 +187,12 @@ fn sampling_never_filters_or_suppresses_exceptions() {
     let sample = sampled.review_sample.unwrap();
     assert_eq!(sample.population, 4);
     assert_eq!(sample.selected, 1);
+    assert!(
+        sample
+            .selected_accounts
+            .iter()
+            .all(|account| account.account_id != "110")
+    );
     let invalid = SampleRequest {
         requested: 0,
         seed: "wave18".into(),
@@ -234,22 +266,30 @@ fn viewer_rejects_tampered_review_sample_metadata() {
         }
     });
     assert!(viewer::verify_payloads(&truncated).is_err());
+
+    let clamped = payloads_for_sample(10, "wave18");
+    let oversized_requested = mutate_pack_sample_consistent(&clamped, |doc| {
+        obj_mut(doc, "review_sample").set(
+            "requested",
+            Json::Int(num_bigint::BigInt::from(i64::MAX) + 1),
+        );
+    });
+    let err = viewer::verify_payloads(&oversized_requested).unwrap_err();
+    assert!(
+        err.contains("sample size") || err.contains("requested"),
+        "unexpected error: {err}"
+    );
 }
 
 #[test]
 fn viewer_rejects_tampered_selected_accounts_and_markdown_drift() {
     let valid = payloads_for_sample(2, "wave18");
-    let field_cases: &[(&str, Json)] = &[
+    let schema_cases: &[(&str, Json)] = &[
         ("extra", Json::str("x")),
         ("account_code", Json::int(1)),
         ("account_name", Json::str("bad\nname")),
-        ("account_name", Json::str("")),
-        ("section", Json::str("")),
-        ("account_id", Json::str(" ")),
-        ("account_id", Json::str(" 100")),
-        ("tenant", Json::str("Sample Co ")),
     ];
-    for (key, value) in field_cases {
+    for (key, value) in schema_cases {
         let mutated = mutate_pack_json(&valid, |doc| {
             if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
                 arr[0].set(key, value.clone());
@@ -257,12 +297,6 @@ fn viewer_rejects_tampered_selected_accounts_and_markdown_drift() {
         });
         assert!(viewer::verify_payloads(&mutated).is_err());
     }
-    let mixed_tenants = mutate_pack_json(&valid, |doc| {
-        if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
-            arr[1].set("tenant", Json::str("Other Co"));
-        }
-    });
-    assert!(viewer::verify_payloads(&mixed_tenants).is_err());
     let swapped = mutate_pack_json(&valid, |doc| {
         if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
             arr.swap(0, 1);
@@ -281,6 +315,37 @@ fn viewer_rejects_tampered_selected_accounts_and_markdown_drift() {
         .replace("requested 2", "requested 9");
     md_drift.insert("close-summary.md".into(), summary.into_bytes());
     assert!(viewer::verify_payloads(&md_drift).is_err());
+}
+
+#[test]
+fn viewer_rejects_noncanonical_fields_and_mixed_tenants() {
+    let valid = payloads_for_sample(2, "wave18");
+    let canonical_cases: &[(&str, Json)] = &[
+        ("account_name", Json::str("")),
+        ("section", Json::str("")),
+        ("account_id", Json::str(" ")),
+        ("account_id", Json::str(" 100")),
+        ("tenant", Json::str("Sample Co ")),
+    ];
+    for (key, value) in canonical_cases {
+        let mutated = mutate_pack_sample_consistent(&valid, |doc| {
+            if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
+                arr[0].set(key, value.clone());
+            }
+        });
+        let err = viewer::verify_payloads(&mutated).unwrap_err();
+        assert!(
+            err.contains("without leading or trailing whitespace"),
+            "unexpected error for {key}: {err}"
+        );
+    }
+    let mixed_tenants = mutate_pack_sample_consistent(&valid, |doc| {
+        if let Json::Array(arr) = obj_mut(obj_mut(doc, "review_sample"), "selected_accounts") {
+            arr[1].set("tenant", Json::str("Other Co"));
+        }
+    });
+    let err = viewer::verify_payloads(&mixed_tenants).unwrap_err();
+    assert!(err.contains("single tenant"), "unexpected error: {err}");
 }
 
 #[test]
