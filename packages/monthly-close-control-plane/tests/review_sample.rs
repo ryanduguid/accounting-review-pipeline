@@ -247,6 +247,7 @@ fn viewer_rejects_tampered_review_sample_metadata() {
         ("seed", Json::int(1)),
         ("seed", Json::str("   ")),
         ("requested", Json::int(0)),
+        ("requested", Json::int(-1)),
         ("population", Json::int(-1)),
         ("selected", Json::int(3)),
         ("selected_accounts", Json::Null),

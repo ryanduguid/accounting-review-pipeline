@@ -135,9 +135,8 @@ mod tests {
     #[test]
     fn request_validation_rejects_invalid_inputs_and_preserves_seed_bytes() {
         assert!(SampleRequest::new(0, "wave18".into()).is_err());
-        if let Ok(too_large) = usize::try_from((i64::MAX as u128) + 1) {
-            assert!(SampleRequest::new(too_large, "wave18".into()).is_err());
-        }
+        #[cfg(target_pointer_width = "64")]
+        assert!(SampleRequest::new((i64::MAX as usize) + 1, "wave18".into()).is_err());
         assert!(SampleRequest::new(1, String::new()).is_err());
         assert!(SampleRequest::new(1, "   \u{00a0} ".into()).is_err());
         assert!(SampleRequest::new(1, "wave\n18".into()).is_err());
