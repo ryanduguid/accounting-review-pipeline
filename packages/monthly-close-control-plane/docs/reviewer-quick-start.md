@@ -53,7 +53,7 @@ failed. Exit 0 is kept for a pack with no exceptions and exit 1 for bad input.
 | File | Open it to answer |
 | --- | --- |
 | `close-summary.md` | What needs my attention this close? |
-| `exceptions.csv` | Which accounts, by how much and why? Filter it in Excel. |
+| `exceptions.csv` | Which accounts, by how much and why? Import into Excel with explicit text types (see below). |
 | `client-queries.csv` | What would I ask the client? Drafts only; nothing is sent. |
 | `close-review-pack.json` | Exactly which files, thresholds and hashes did this run use? |
 
@@ -69,6 +69,14 @@ would do with each one.
 The pack does not decide anything. For each exception, the reviewer explains
 it, returns it to the preparer or asks the client. Record that decision in
 the firm's own workpaper, not in the pack.
+
+## Opening `exceptions.csv` in Excel
+
+Do not open `exceptions.csv` or other exported CSV registers by double-clicking them in Excel:
+
+- **Avoid identifier coercion.** Double-clicking triggers Excel CSV type inference, which strips leading zeroes from account, ABN, BSB and invoice identifiers, converts long numeric strings to scientific notation and coerces date-like codes. Load the file through Power Query (`Data -> From Text/CSV`), disable automatic type detection (or remove the auto-generated `Changed Type` step before setting types) and assign explicit `Text` column types to all identifier columns; converting an already coerced column back to `Text` cannot restore lost leading zeroes or precision. Do not match text identifiers with `SUMIFS`, `COUNTIFS` or `AVERAGEIFS`, because those functions coerce numeric-looking text criteria (for example, `'0100'` matching `100`): use `SUMPRODUCT(--(range=key))` to count matches, `SUMPRODUCT(--(range=key), values)` to sum matches, `AVERAGE(FILTER(values, (range=key)*ISNUMBER(values)))` (with explicit handling where no numeric matches exist) to average matches, and `XLOOKUP` only for unique-key lookups (since it returns the first match); wrap comparisons in `EXACT(range, key)` where case matters.
+- **Guard against formula injection whilst keeping evidence intact.** Untrusted CSV fields starting with `=`, `+`, `-` or `@` can execute as formulas in Excel, and leading tabs or carriage returns are injection-risk characters; ordinary CSV quoting alone does not prevent formula injection. Never edit or sanitise the pack's `exceptions.csv` in place, because any edit breaks `close-control view` and hash verification; preserve the raw unmodified CSV in the pack for audit evidence and generate a separate spreadsheet-safe sanitised copy before opening in Excel, operating on parsed CSV fields whilst preserving legitimate negative monetary amounts and identifier semantics.
+- **Reconcile independently before sign-off.** Do not rely on AI-drafted summary narratives or unverified Excel coercions. Reconcile exception counts and dollar totals in Excel against the deterministic `close-control` CLI output or source register before signing off.
 
 ## Keep the pack with the job
 
