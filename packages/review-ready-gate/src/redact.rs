@@ -92,7 +92,7 @@ fn marker(secret: &str) -> String {
 /// (`PGPASSWORD`, `secretAccessKey`), or its last 3 words do with the single
 /// spaces between them removed (`Xero API key`), or it holds one as a part
 /// between `_`, `-` and camel-case changes (`DBPassword`, `aws_secret_key_id`).
-const SECRET_WORDS: [&str; 17] = [
+const SECRET_WORDS: [&str; 21] = [
     "password",
     "passwd",
     "pwd",
@@ -110,12 +110,16 @@ const SECRET_WORDS: [&str; 17] = [
     "authorization",
     "signature",
     "sig",
+    "cookie",
+    "session",
+    "sessionid",
+    "csrf",
 ];
 
 /// Words that make a key name a secret's only as its whole last part, as
-/// they also end ordinary words (`spin`, `bypass`): `card PIN`, `ATO portal
-/// PW`, `pass`.
-const SHORT_WORDS: [&str; 3] = ["pw", "pin", "pass"];
+/// they also end ordinary words (`spin`, `bypass`, `GoogleAccessId`):
+/// `card PIN`, `ATO portal PW`, `pass`, `sid`.
+const SHORT_WORDS: [&str; 4] = ["pw", "pin", "pass", "sid"];
 
 /// Prefixes that providers put on their tokens.
 const PREFIXES: [&str; 16] = [
@@ -146,7 +150,7 @@ const QUOTED: &str = "[quoted REDACTED credential ";
 pub fn credentials(text: &str) -> String {
     words(
         &keyed(&url_passwords(&pem_keys(&text.replace(MARKER, QUOTED)))),
-        true,
+        EntropyMode::All,
     )
 }
 
@@ -156,20 +160,27 @@ pub fn credentials(text: &str) -> String {
 pub fn path_text(text: &str) -> String {
     words(
         &keyed(&url_passwords(&pem_keys(&text.replace(MARKER, QUOTED)))),
-        false,
+        EntropyMode::ExplicitOnly,
     )
 }
 
 /// Redacts credential-shaped substrings from a diagnostic or error message
-/// whilst preserving any `[REDACTED credential N]` markers already issued.
+/// whilst preserving any `[REDACTED credential N]` markers already issued and
+/// avoiding false positives on random hexadecimal filesystem path components.
 pub fn diagnostic(text: &str) -> String {
+    let scan = |chunk: &str| {
+        words(
+            &keyed(&url_passwords(&pem_keys(&chunk.replace(MARKER, QUOTED)))),
+            EntropyMode::SkipPathSegments,
+        )
+    };
     if !text.contains(MARKER) {
-        return credentials(text);
+        return scan(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(MARKER) {
-        out.push_str(&credentials(&rest[..at]));
+        out.push_str(&scan(&rest[..at]));
         let tail = &rest[at + MARKER.len()..];
         let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
         if digits > 0 && tail.as_bytes().get(digits) == Some(&b']') {
@@ -181,8 +192,15 @@ pub fn diagnostic(text: &str) -> String {
             rest = tail;
         }
     }
-    out.push_str(&credentials(rest));
+    out.push_str(&scan(rest));
     out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntropyMode {
+    All,
+    ExplicitOnly,
+    SkipPathSegments,
 }
 
 /// Replaces the body of each PEM private-key block, across lines, up to its
@@ -216,16 +234,18 @@ fn pem_keys(text: &str) -> String {
 }
 
 /// Whether `text` is an accounting system's identifier, kept as written in an
-/// identifier column: a GUID, perhaps in braces, or hexadecimal digits, alone
-/// or after a prefix of up to 8 letters and `_`, `-`, `.` or `:` that is not
-/// a secret's key name, `key` or `bearer`.
+/// identifier column: a GUID, perhaps in braces, or short/non-secret
+/// hexadecimal digits (never 32+ mixed-hex credential shapes), alone or after
+/// a prefix of up to 8 letters and `_`, `-`, `.` or `:` that is not a secret's
+/// key name, `key` or `bearer`.
 pub fn identifier(text: &str) -> bool {
     let bare = text
         .strip_prefix('{')
         .and_then(|inner| inner.strip_suffix('}'))
         .unwrap_or(text);
     let id = |text: &str| {
-        guid(text) || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        guid(text)
+            || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit()) && !hex(text))
     };
     id(bare)
         || bare
@@ -750,9 +770,18 @@ fn url_passwords(text: &str) -> String {
     out
 }
 
+fn is_fs_path_word(gap: &str, core: &str, after: &str) -> bool {
+    let unix_path = (core.starts_with('/') && !core.starts_with("//")
+        || core.starts_with("./")
+        || core.starts_with("../"))
+        && core.contains('/');
+    let windows_path = gap.ends_with('\\') || after.starts_with('\\');
+    unix_path || windows_path
+}
+
 /// Replaces a word after `Bearer` or a JWT whole, and otherwise each
 /// credential-shaped piece of a word between `/`, `=` and `.`.
-fn words(text: &str, include_entropy: bool) -> String {
+fn words(text: &str, mode: EntropyMode) -> String {
     let mut out = String::with_capacity(text.len());
     let mut previous = "";
     let mut rest = text;
@@ -763,6 +792,11 @@ fn words(text: &str, include_entropy: bool) -> String {
         let (word, after) = tail.split_at(end);
         // A sentence's closing full stop is not part of the word.
         let core = word.trim_end_matches('.');
+        let include_entropy = match mode {
+            EntropyMode::All => true,
+            EntropyMode::ExplicitOnly => false,
+            EntropyMode::SkipPathSegments => !is_fs_path_word(gap, core, after),
+        };
         let bearer = previous.eq_ignore_ascii_case("bearer")
             && matches!(gap.trim(), "" | ":" | "\"" | "'")
             && core.len() >= 16;

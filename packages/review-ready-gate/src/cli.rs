@@ -490,7 +490,10 @@ fn gate(args: &Arguments) -> i32 {
         crate::outln!("review-ready: pack may enter manager review. A human still decides.");
     }
     for (name, path) in ["json", "summary", "findings"].iter().zip(outputs) {
-        crate::outln!("  {name}: {}", pypath::text(&path));
+        crate::outln!(
+            "  {name}: {}",
+            crate::redact::path_text(&pypath::text(&path))
+        );
     }
     if pack.status == "READY" { 0 } else { 2 }
 }
@@ -657,7 +660,7 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 Ok(output) => {
                     crate::outln!(
                         "review-ready intake: proposed fields written to {}; human review required.",
-                        pypath::text(&output)
+                        crate::redact::path_text(&pypath::text(&output))
                     );
                     0
                 }

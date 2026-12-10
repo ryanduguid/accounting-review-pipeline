@@ -178,13 +178,14 @@ fn each_distinct_value_keeps_its_own_number() {
 
 #[test]
 fn identifiers_are_kept_only_whole() {
-    let hex = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let secret_hex = concat!("9f86d081884c7d659a2f", "eaa0c55ad015");
+    let short_hex = "9f86d081deadbeef";
     let guid = "8d1a8f4e-1b2c-4d3e-9f40-123456789abc";
     for text in [
         guid.to_owned(),
         format!("{{{}}}", guid.to_uppercase()),
-        hex.to_owned(),
-        format!("TXN_{hex}"),
+        short_hex.to_owned(),
+        format!("TXN_{short_hex}"),
         format!("acct:{guid}"),
         "110".to_owned(),
     ] {
@@ -193,16 +194,18 @@ fn identifiers_are_kept_only_whole() {
     for text in [
         String::new(),
         "{}".to_owned(),
+        secret_hex.to_owned(),
+        format!("TXN_{secret_hex}"),
         concat!("Zq7Lm2Xv9Rt4Kp8W", "n3Hs6Jd1Fb5Gc0Ya").to_owned(),
-        format!("TRANSACTION_{hex}"),
-        format!("TX1_{hex}"),
+        format!("TRANSACTION_{short_hex}"),
+        format!("TX1_{short_hex}"),
         format!("{guid}-x"),
-        format!("{hex} 1"),
+        format!("{short_hex} 1"),
         // A secret's key name, `key` or `bearer` is no identifier's prefix.
         concat!("pass", "word:cafe1234").to_owned(),
         "pwd:abc123".to_owned(),
-        format!("key-{hex}"),
-        format!("Bearer:{hex}"),
+        format!("key-{short_hex}"),
+        format!("Bearer:{short_hex}"),
     ] {
         assert!(!identifier(&text), "{text}");
     }

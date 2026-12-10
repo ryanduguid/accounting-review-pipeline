@@ -3,6 +3,11 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Read-only verification of the three witnesses of a readiness run.
+//!
+//! Policy for legacy packs without `redacted_credentials`: `verify_pack()` is a
+//! read-only integrity check over already-persisted artefacts and does not
+//! rewrite persisted bytes. Credential redaction happens at ingestion (`loader`,
+//! `engine`, `documents`) before persistence.
 use crate::{
     Result,
     decimal::Decimal,

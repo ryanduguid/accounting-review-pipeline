@@ -103,14 +103,14 @@ fn credentials_in_text_descriptions_resolutions_and_json_are_redacted_across_all
     let verified = viewer::verify_pack(&out_dir).unwrap();
     assert!(verified.document.get("redacted_credentials").is_some());
 
-    for secret in [
-        GITHUB_TOKEN,
-        AWS_KEY,
-        STRIPE_KEY,
-        BEARER_TOKEN,
-        URL_SECRET,
-        PASSWORD_SECRET,
-        JWT_TOKEN,
+    for (label, token) in [
+        ("github", GITHUB_TOKEN),
+        ("aws", AWS_KEY),
+        ("stripe", STRIPE_KEY),
+        ("bearer", BEARER_TOKEN),
+        ("url", URL_SECRET),
+        ("password", PASSWORD_SECRET),
+        ("jwt", JWT_TOKEN),
     ] {
         for (name, body) in [
             ("readiness-pack.json", &pack_json),
@@ -119,7 +119,10 @@ fn credentials_in_text_descriptions_resolutions_and_json_are_redacted_across_all
             ("stdout", &stdout),
             ("stderr", &stderr),
         ] {
-            assert!(!body.contains(secret), "{name} leaked {secret}:\n{body}");
+            assert!(
+                !body.contains(token),
+                "{name} leaked synthetic {label} value"
+            );
         }
     }
     assert!(pack_json.contains(redact::MARKER));
@@ -289,4 +292,126 @@ fn viewer_rejects_zero_or_non_integer_redacted_credentials() {
         );
         fs::write(&json_path, original).unwrap();
     }
+}
+
+#[test]
+fn diagnostic_preserves_hex_temp_paths_whilst_redacting_credentials() {
+    redact::begin();
+    let unix_path = "/tmp/reviewready-test-f33b45766b4b0072ed9778bbdcc9e9dc/output";
+    let win_path = r"C:\Users\demo\Temp\reviewready-test-f33b45766b4b0072ed9778bbdcc9e9dc\output";
+    let msg = format!(
+        "output error: {unix_path} and {win_path}; leak /tmp/dir-{GITHUB_TOKEN}/x password={PASSWORD_SECRET} https://svc:{URL_SECRET}@xero.example"
+    );
+    let cleaned = redact::diagnostic(&msg);
+    assert!(cleaned.contains(unix_path), "{cleaned}");
+    assert!(cleaned.contains(win_path), "{cleaned}");
+    assert!(
+        !cleaned.contains(GITHUB_TOKEN),
+        "diagnostic leaked github token"
+    );
+    assert!(
+        !cleaned.contains(PASSWORD_SECRET),
+        "diagnostic leaked password"
+    );
+    assert!(
+        !cleaned.contains(URL_SECRET),
+        "diagnostic leaked url password"
+    );
+}
+
+#[test]
+fn document_intake_and_render_redact_credentials_whilst_preserving_source_bytes() {
+    let tmp = TempDir::new();
+    let source = tmp.join("invoice.txt");
+    let raw_text = format!(
+        "Supplier: Harbour {GITHUB_TOKEN}\nInvoice number: INV-1001\nInvoice date: 2026-03-15\nCurrency: AUD\nTotal: 110.00\nGST: 10.00\n"
+    );
+    let expected_sha = review_ready_gate::sha256(raw_text.as_bytes());
+    fs::write(&source, &raw_text).unwrap();
+    let bundle_dir = tmp.join(format!("bundle-{AWS_KEY}"));
+
+    let output = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
+        .args([
+            "intake",
+            "--synthetic",
+            "--source",
+            source.to_str().unwrap(),
+            "--text",
+            source.to_str().unwrap(),
+            "--text-origin",
+            "manual",
+            "--entity",
+            "Demo Pty Ltd",
+            "--period-end",
+            "2026-03-31",
+            "--output",
+            bundle_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains(AWS_KEY), "intake stdout leaked path key");
+
+    let intake_json = fs::read_to_string(bundle_dir.join("document-intake.json")).unwrap();
+    assert!(intake_json.contains(&expected_sha));
+    assert!(
+        !intake_json.contains(GITHUB_TOKEN),
+        "intake json leaked token"
+    );
+    assert!(intake_json.contains(redact::MARKER));
+
+    let loaded = review_ready_gate::documents::load_document(&bundle_dir).unwrap();
+    let rendered = review_ready_gate::documents::render_document(&loaded);
+    assert!(
+        !rendered.contains(GITHUB_TOKEN),
+        "rendered document leaked token"
+    );
+    assert!(rendered.contains(redact::MARKER));
+}
+
+#[test]
+fn gate_stdout_path_hex_account_id_cookies_and_marker_rejection_work() {
+    let tmp = TempDir::new();
+    let out_dir = tmp.join(format!("out-{GITHUB_TOKEN}"));
+    let output = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
+        .args(["gate", "--profile", "bas", "--pack"])
+        .arg(examples_dir().join("bas-ready"))
+        .args(["--output"])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        !stdout.contains(GITHUB_TOKEN),
+        "gate stdout leaked path token"
+    );
+    assert!(stdout.contains(redact::MARKER));
+
+    // 64-char mixed-hex secret in AccountID must be redacted (not bypassed by identifier()).
+    let hex64 = concat!(
+        "9f86d081884c7d659a2feaa0c55ad015",
+        "a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    );
+    assert!(!redact::identifier(hex64));
+    redact::begin();
+    let cookie = concat!("sess", "9Lm2Xv8Rt4Kp6W");
+    let csrf = concat!("tok", "8Rt4Kp6Wq1Zn3B");
+    let line = format!("Cookie: sessionid={cookie}; csrf={csrf}");
+    let cleaned = redact::credentials(&line);
+    assert!(!cleaned.contains(cookie), "cookie value leaked");
+    assert!(!cleaned.contains(csrf), "csrf value leaked");
+
+    // Existing redaction marker in a joining identifier column is rejected.
+    let marker_csv = tmp.join("marker_tb.csv");
+    fs::write(
+        &marker_csv,
+        "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n\
+         2026-03-31,Demo,Assets,[REDACTED credential 1],Bank,100,10.00,10.00,10.00,10.00\n",
+    )
+    .unwrap();
+    let snap = loader::SourceSnapshot::capture(&marker_csv, "Trial-balance file").unwrap();
+    let err = loader::load_canonical_tb(&snap).unwrap_err();
+    assert!(err.contains("holds a redaction marker"), "{err}");
 }
