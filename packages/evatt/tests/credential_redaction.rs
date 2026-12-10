@@ -209,5 +209,97 @@ fn hook_failure_writes_no_unredacted_result_to_stdout() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "failed hook wrote to stdout");
     let err = String::from_utf8_lossy(&stderr);
-    assert!(!err.contains(STRIPE_KEY), "stderr leaked secret: {err}");
+    assert!(!err.contains(STRIPE_KEY), "stderr leaked synthetic secret");
+}
+
+fn run_cli(args: &[&str]) -> (i32, String, String) {
+    let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = cli::main(&args, &mut stdout, &mut stderr);
+    (
+        code,
+        String::from_utf8_lossy(&stdout).into_owned(),
+        String::from_utf8_lossy(&stderr).into_owned(),
+    )
+}
+
+#[test]
+fn cli_errors_collisions_and_stdout_paths_redact_credentials() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(root.join(".gitignore"), "entities.json\n*.triage.md\n").unwrap();
+    let map_path = root.join("entities.json");
+    fs::write(&map_path, "{\"schema_version\": 1, \"entries\": []}\n").unwrap();
+    let in_path = root.join(format!("notes-{GITHUB_TOKEN}.md"));
+    fs::write(&in_path, "Clean note.\n").unwrap();
+    let (in_s, map_s) = (in_path.to_string_lossy(), map_path.to_string_lossy());
+
+    let (code, _, err) = run_cli(&[GITHUB_TOKEN]);
+    assert_eq!(code, 1);
+    assert!(!err.contains(GITHUB_TOKEN), "argparse stderr leaked token");
+    assert!(err.contains(credentials::MARKER), "{err}");
+
+    let (code, _, err) = run_cli(&["redact", "--in", &in_s, "--map", &map_s, "--out", &in_s]);
+    assert_eq!(code, 1);
+    assert!(!err.contains(GITHUB_TOKEN), "collision stderr leaked token");
+
+    let out_path = root.join(format!("out-{AWS_KEY}.md"));
+    let out_s = out_path.to_string_lossy();
+    let (code, out, err) = run_cli(&["redact", "--in", &in_s, "--map", &map_s, "--out", &out_s]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(!out.contains(AWS_KEY), "stdout leaked output path key");
+    assert!(out.contains(credentials::MARKER), "{out}");
+}
+
+#[test]
+fn diagnostic_preserves_hex_temp_paths_and_handles_cookies_and_malformed_markers() {
+    let unix_path = "/tmp/reviewready-test-f33b45766b4b0072ed9778bbdcc9e9dc/out.md";
+    let diag = credentials::diagnostic(&format!(
+        "{unix_path} [REDACTED credential 1] [REDACTED credential nope] password={PASSWORD_SECRET}"
+    ));
+    assert!(diag.contains(unix_path), "{diag}");
+    assert!(diag.contains("[REDACTED credential 1]"), "{diag}");
+    assert!(diag.contains("[quoted REDACTED credential nope]"), "{diag}");
+    assert!(!diag.contains(PASSWORD_SECRET), "diagnostic leaked password");
+
+    let cookie = concat!("sess", "9Lm2Xv8Rt4Kp6W");
+    let csrf = concat!("tok", "8Rt4Kp6Wq1Zn3B");
+    let found = credentials::find_credentials(&format!(
+        "[REDACTED credential 1] [REDACTED credential nope] Cookie: sessionid={cookie}; csrf={csrf}"
+    ));
+    assert_eq!(found.len(), 2, "{found:?}");
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn probe_does_not_emit_raw_credential_values_in_findings() {
+    use std::io::Write;
+    let payload = format!("{{\"text\":\"Token {GITHUB_TOKEN}\",\"entries\":[]}}\n");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_evatt-probe"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let response = String::from_utf8(output.stdout).unwrap();
+    let doc = evatt::pyjson::loads(response.trim()).unwrap();
+    let findings = evatt::pyjson::pretty_ordered(doc.get("findings").unwrap());
+    let redact = evatt::pyjson::pretty_ordered(doc.get("redact").unwrap());
+    assert!(!findings.contains(GITHUB_TOKEN), "probe findings leaked raw credential");
+    assert!(!redact.contains(GITHUB_TOKEN), "probe redact leaked raw credential");
+    assert!(
+        findings.contains("\"credential\"") && findings.contains("\"[REDACTED]\""),
+        "{findings}"
+    );
 }

@@ -138,7 +138,10 @@ fn add_pipeline(request: &Json, text: &str, result: &mut Pairs) -> patterns::Res
     result.push(("numbers".into(), Json::Array(numbers)));
     let findings = evatt::verify::findings(text, &entries)?
         .iter()
-        .map(|f| Json::Array(vec![Json::str(&f.kind), Json::str(&f.value)]))
+        .map(|f| {
+            let value = if f.kind == "credential" { "[REDACTED]" } else { &f.value };
+            Json::Array(vec![Json::str(&f.kind), Json::str(value)])
+        })
         .collect();
     result.push(("findings".into(), Json::Array(findings)));
     Ok(())

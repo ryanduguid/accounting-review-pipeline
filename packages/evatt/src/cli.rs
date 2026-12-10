@@ -691,6 +691,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> O
             } else {
                 message
             };
+            let message = crate::credentials::diagnostic(&message);
             let _ = write!(stderr, "{usage}\n{prog}: error: {message}\n");
             return Outcome {
                 code: 1,

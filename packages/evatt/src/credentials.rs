@@ -95,7 +95,7 @@ fn marker(secret: &str) -> String {
 /// (`PGPASSWORD`, `secretAccessKey`), or its last 3 words do with the single
 /// spaces between them removed (`Xero API key`), or it holds one as a part
 /// between `_`, `-` and camel-case changes (`DBPassword`, `aws_secret_key_id`).
-const SECRET_WORDS: [&str; 17] = [
+const SECRET_WORDS: [&str; 21] = [
     "password",
     "passwd",
     "pwd",
@@ -113,12 +113,16 @@ const SECRET_WORDS: [&str; 17] = [
     "authorization",
     "signature",
     "sig",
+    "cookie",
+    "session",
+    "sessionid",
+    "csrf",
 ];
 
 /// Words that make a key name a secret's only as its whole last part, as
-/// they also end ordinary words (`spin`, `bypass`): `card PIN`, `ATO portal
-/// PW`, `pass`.
-const SHORT_WORDS: [&str; 3] = ["pw", "pin", "pass"];
+/// they also end ordinary words (`spin`, `bypass`, `GoogleAccessId`):
+/// `card PIN`, `ATO portal PW`, `pass`, `sid`.
+const SHORT_WORDS: [&str; 4] = ["pw", "pin", "pass", "sid"];
 
 /// Prefixes that providers put on their tokens.
 const PREFIXES: [&str; 16] = [
@@ -190,20 +194,74 @@ fn quote_markers(text: &str) -> Traced {
     out
 }
 
-/// `text` with each URL password, keyed secret and credential-shaped word
-/// replaced by its marker, preserving original byte offsets for unmodified text.
-pub(crate) fn credentials_traced(text: &str) -> Traced {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntropyMode {
+    All,
+    ExplicitOnly,
+    SkipPathSegments,
+}
+
+impl EntropyMode {
+    fn include_entropy(self, gap: &str, core: &str, after: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::ExplicitOnly => false,
+            Self::SkipPathSegments => !is_fs_path_word(gap, core, after),
+        }
+    }
+}
+
+fn credentials_traced_mode(text: &str, mode: EntropyMode) -> Traced {
     let s0 = quote_markers(text);
     let s1 = compose(&s0.origin, pem_keys(&s0.text));
     let s2 = compose(&s1.origin, url_passwords(&s1.text));
     let s3 = compose(&s2.origin, keyed(&s2.text));
-    compose(&s3.origin, words(&s3.text))
+    compose(&s3.origin, words(&s3.text, mode))
+}
+
+/// `text` with each URL password, keyed secret and credential-shaped word
+/// replaced by its marker, preserving original byte offsets for unmodified text.
+pub(crate) fn credentials_traced(text: &str) -> Traced {
+    credentials_traced_mode(text, EntropyMode::All)
 }
 
 /// `text` with each URL password, keyed secret and credential-shaped word
 /// replaced by its marker, and marker text it already held marked as quoted.
 pub fn credentials(text: &str) -> String {
     credentials_traced(text).text
+}
+
+/// Redacts explicit credentials from a file path without treating random
+/// hexadecimal temp-directory names as secrets.
+pub fn path_text(text: &str) -> String {
+    credentials_traced_mode(text, EntropyMode::ExplicitOnly).text
+}
+
+/// Redacts credential-shaped substrings from a diagnostic or error message
+/// whilst preserving any `[REDACTED credential N]` markers already issued and
+/// avoiding false positives on random hexadecimal filesystem path components.
+pub fn diagnostic(text: &str) -> String {
+    let scan = |chunk: &str| credentials_traced_mode(chunk, EntropyMode::SkipPathSegments).text;
+    if !text.contains(MARKER) {
+        return scan(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARKER) {
+        out.push_str(&scan(&rest[..at]));
+        let tail = &rest[at + MARKER.len()..];
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && tail.as_bytes().get(digits) == Some(&b']') {
+            let end = at + MARKER.len() + digits + 1;
+            out.push_str(&rest[at..end]);
+            rest = &rest[end..];
+        } else {
+            out.push_str(QUOTED);
+            rest = tail;
+        }
+    }
+    out.push_str(&scan(rest));
+    out
 }
 
 /// Distinct residual credential-shaped values in `text`, ignoring intentional
@@ -777,9 +835,17 @@ fn url_passwords(text: &str) -> Traced {
     out
 }
 
+fn is_fs_path_word(gap: &str, core: &str, after: &str) -> bool {
+    let unix_path =
+        (core.starts_with('/') && !core.starts_with("//") || core.starts_with("./") || core.starts_with("../"))
+            && core.contains('/');
+    let windows_path = gap.ends_with('\\') || after.starts_with('\\');
+    unix_path || windows_path
+}
+
 /// Replaces a word after `Bearer` or a JWT whole, and otherwise each
 /// credential-shaped piece of a word between `/`, `=` and `.`.
-fn words(text: &str) -> Traced {
+fn words(text: &str, mode: EntropyMode) -> Traced {
     let mut out = Traced::with_capacity(text.len());
     let mut previous = "";
     let mut cursor = 0;
@@ -789,14 +855,15 @@ fn words(text: &str) -> Traced {
         out.copy(text, cursor, word_start);
         let tail = &text[word_start..];
         let end = tail.find(|c| !is_word(c)).unwrap_or(tail.len());
-        let word = &tail[..end];
+        let (word, after) = tail.split_at(end);
         // A sentence's closing full stop is not part of the word.
         let core = word.trim_end_matches('.');
+        let include_entropy = mode.include_entropy(gap, core, after);
         let bearer =
             previous.eq_ignore_ascii_case("bearer") && matches!(gap.trim(), "" | ":" | "\"" | "'") && core.len() >= 16;
         // A JWT holds no `/` or `=`, so it is the part after the last of them.
         let last = core.rfind(['/', '=']).map_or(0, |at| at + 1);
-        let whole = if bearer || (base64(core) && shaped(core)) {
+        let whole = if bearer || (base64(core) && shaped(core, include_entropy)) {
             0
         } else if jwt(&core[last..]) {
             last
@@ -809,9 +876,9 @@ fn words(text: &str) -> Traced {
             // Escapes would add case and digit changes, so such a piece is
             // tested decoded.
             let hit = if body.contains('%') {
-                decoded_shaped(body)
+                decoded_shaped(body, include_entropy)
             } else {
-                shaped(body)
+                shaped(body, include_entropy)
             };
             if hit {
                 out.insert(&marker(body));
@@ -847,10 +914,10 @@ fn jwt(word: &str) -> bool {
 }
 
 /// Whether a piece decodes to a credential-shaped piece.
-fn decoded_shaped(word: &str) -> bool {
+fn decoded_shaped(word: &str, include_entropy: bool) -> bool {
     String::from_utf8_lossy(&percent_decoded(word).0)
         .split(|c: char| !is_word(c) || "/=.".contains(c))
-        .any(shaped)
+        .any(|piece| shaped(piece, include_entropy))
 }
 
 /// Whether a word is a GUID such as `8d1a8f4e-1b2c-4d3e-9f40-123456789abc`,
@@ -881,7 +948,7 @@ fn reference(word: &str) -> bool {
             .all(|part| part.len() <= 16 || part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn shaped(word: &str) -> bool {
+fn shaped(word: &str, include_entropy: bool) -> bool {
     let bytes = word.as_bytes();
     let aws = bytes.windows(20).any(|w| {
         (w.starts_with(b"AKIA") || w.starts_with(b"ASIA"))
@@ -890,6 +957,9 @@ fn shaped(word: &str) -> bool {
     let provider = PREFIXES
         .iter()
         .any(|prefix| word.find(prefix).is_some_and(|at| word.len() - at >= 20));
+    if !include_entropy {
+        return aws || provider;
+    }
     // Upper case, lower case or digit for each alphanumeric byte. A random token
     // switches class every few characters; hyphenated prose with a year rarely
     // does, and camel-case prose switches about once every 3 letters.
