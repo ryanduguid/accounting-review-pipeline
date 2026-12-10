@@ -708,6 +708,18 @@ supply, calculation evidence files and an equity schedule with its currency evid
 so the benchmark leaves them out. `tests/calculation_evidence.rs` covers the first,
 and the frozen Python differential (`tools/differential.rs`) exercises the second.
 
+### Multi-account normal-activity stress
+
+A deterministic 60-account balanced close across all 5 account sections (`Assets`,
+`Liabilities`, `Revenue`, `Expenses` and `Equity`) with normal movements inside
+variance thresholds, reconciled subledgers, consistent GST mappings and settlements,
+and satisfied balance policies produces 0 exceptions and an overall `PASS` status.
+A companion fixture introduces 1 subledger balance discrepancy on a single account
+and verifies exactly 1 `subledger_reconciliation` exception on that account with 0
+other exceptions. These tests in `tests/benchmark.rs` are separate from the
+single-condition detection benchmark above and are not included in its reported
+counts.
+
 ## Client queries
 
 An exception says what a control found. A query says what somebody has to ask,

@@ -232,6 +232,18 @@ const CONTACTS_OPTION: &str = concat!(
     "  --contacts CONTACTS   optional ContactID,Name,ABN CSV; runs the contact\n",
     "                        register checks\n",
 );
+/// The review command's sampling options, in its usage and its help.
+const SAMPLE_USAGE: &str = concat!(
+    "                            [--sample SAMPLE]\n",
+    "                            [--seed SEED]\n",
+);
+const SAMPLE_OPTIONS: &str = concat!(
+    "  --sample SAMPLE       optional positive integer count of current trial-balance\n",
+    "                        accounts to select for additional human inspection,\n",
+    "                        clamped to population; requires --seed\n",
+    "  --seed SEED           non-empty UTF-8 string seed for deterministic review\n",
+    "                        sampling, preserved verbatim; requires --sample\n",
+);
 /// The review command's required-control option, in its usage and its help.
 const REQUIRED_CONTROL_USAGE: &str = concat!(
     "[--require-calculation LABEL]\n",
@@ -321,6 +333,8 @@ fn without_native_options(text: &str) -> String {
         ", 'schedule')",
     )
     .replace(DEMO_COMMAND, "")
+    .replace(SAMPLE_USAGE, "")
+    .replace(SAMPLE_OPTIONS, "")
     .replace(CONTACTS_USAGE, "")
     .replace(CONTACTS_OPTION, "")
     .replace(GST_USAGE, "")
@@ -1090,6 +1104,8 @@ mod tests {
         let frozen = without_native_options(&help);
         assert!(!frozen.to_lowercase().contains("gst"), "{frozen}");
         assert!(!frozen.contains("--contacts"), "{frozen}");
+        assert!(!frozen.contains("--sample"), "{frozen}");
+        assert!(!frozen.contains("--seed"), "{frozen}");
         assert!(!frozen.contains("--require-control"), "{frozen}");
         assert!(frozen.contains(
             "[--require-calculation LABEL] --output OUTPUT

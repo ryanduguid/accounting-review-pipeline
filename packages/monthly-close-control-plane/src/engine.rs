@@ -16,6 +16,7 @@ use crate::{
     },
     pyjson::Json,
     pytext, queries, report,
+    sampling::{self, ReviewSample, SampleRequest},
 };
 use std::{
     cmp::Ordering,
@@ -49,6 +50,8 @@ pub struct CloseReviewPack {
     pub producer: Option<Json>,
     /// Credential-shaped input values replaced as the sources were read.
     pub redacted_credentials: usize,
+    /// Optional deterministic hash-ranked reviewer sample over all current TB accounts.
+    pub review_sample: Option<ReviewSample>,
 }
 impl CloseReviewPack {
     pub fn client_queries(&self) -> Result<Vec<ClientQuery>> {
@@ -1008,6 +1011,15 @@ pub fn review_close(config: &ReviewConfig) -> Result<CloseReviewPack> {
     review_with(config, &mut SourceSnapshot::capture)
 }
 
+/// Run the full close controls and attach a deterministic reviewer sample from
+/// the same captured current trial-balance snapshot.
+pub fn review_close_with_sample(
+    config: &ReviewConfig,
+    sample: &SampleRequest,
+) -> Result<CloseReviewPack> {
+    review_with_options(config, Some(sample), &mut SourceSnapshot::capture)
+}
+
 /// The controls `--require-control` accepts: all but the one that reports a
 /// required control missing.
 pub fn requirable_controls() -> impl Iterator<Item = Control> {
@@ -1070,15 +1082,28 @@ fn required_control_exceptions(required: &[RequiredControlRun]) -> Vec<Exception
 
 /// One capture per input keeps parsing and provenance bound to the same bytes.
 /// The capture boundary also allows the frozen-oracle probe to supply snapshots.
-#[expect(
-    clippy::too_many_lines,
-    reason = "captures each input once, then reviews"
-)]
 pub fn review_with(
     config: &ReviewConfig,
     capture: &mut impl FnMut(&Path, &str) -> Result<SourceSnapshot>,
 ) -> Result<CloseReviewPack> {
+    review_with_options(config, None, capture)
+}
+
+/// Internal options-aware path: computes any reviewer sample from the same
+/// immutable `current_rows` snapshot used by the close controls.
+#[expect(
+    clippy::too_many_lines,
+    reason = "captures each input once, then reviews"
+)]
+pub fn review_with_options(
+    config: &ReviewConfig,
+    sample: Option<&SampleRequest>,
+    capture: &mut impl FnMut(&Path, &str) -> Result<SourceSnapshot>,
+) -> Result<CloseReviewPack> {
     crate::redact::begin();
+    if let Some(request) = sample {
+        sampling::validate_request(request)?;
+    }
     if config.mapping_policy_path.is_some() && config.mapping_path.is_none() {
         return Err("A mapping policy requires a supplied account mapping.".into());
     }
@@ -1114,6 +1139,9 @@ pub fn review_with(
     }
     let current_source = capture(&config.current_path, "Trial-balance file")?;
     let current_rows = loader::load_canonical_tb(&current_source)?;
+    let review_sample = sample
+        .map(|request| sampling::select(&current_rows, request))
+        .transpose()?;
     let prior_source = capture(&config.prior_path, "Trial-balance file")?;
     let prior_rows = loader::load_canonical_tb(&prior_source)?;
     let mut optional = |path: &Option<PathBuf>, label: &str| {
@@ -1425,5 +1453,6 @@ pub fn review_with(
         equity_reconciliation: equity_result,
         producer: None,
         redacted_credentials: crate::redact::take(),
+        review_sample,
     })
 }

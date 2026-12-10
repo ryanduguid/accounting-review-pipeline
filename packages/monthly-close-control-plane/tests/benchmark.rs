@@ -12,7 +12,7 @@ mod temp;
 
 use monthly_close_control_plane::{
     engine::{self, ReviewConfig},
-    models::Control,
+    models::{Control, Status},
 };
 use std::{collections::BTreeSet, fs};
 use temp::TempDir;
@@ -848,4 +848,232 @@ fn readme_says_the_benchmark_is_not_recall() {
             "Detection benchmark lost its caveat: {phrase}"
         );
     }
+}
+
+struct StressAccount {
+    section: &'static str,
+    id: String,
+    name: String,
+    code: String,
+    debit: i64,
+    credit: i64,
+    ytd_debit: i64,
+    ytd_credit: i64,
+}
+
+fn stress_row(
+    section: &'static str,
+    prefix: &str,
+    index: usize,
+    base_code: usize,
+    amounts: [i64; 4],
+) -> StressAccount {
+    StressAccount {
+        section,
+        id: format!("{prefix}{index:02}"),
+        name: format!("{section} Account {index:02}"),
+        code: format!("{}", base_code + index),
+        debit: dollars(amounts[0]),
+        credit: dollars(amounts[1]),
+        ytd_debit: dollars(amounts[2]),
+        ytd_credit: dollars(amounts[3]),
+    }
+}
+
+fn push_stress_section(
+    prior: &mut Vec<StressAccount>,
+    current: &mut Vec<StressAccount>,
+    section: &'static str,
+    prefix: &str,
+    base_code: usize,
+    amounts: fn(usize) -> ([i64; 4], [i64; 4]),
+) {
+    for index in 1..=12 {
+        let (p, c) = amounts(index);
+        prior.push(stress_row(section, prefix, index, base_code, p));
+        current.push(stress_row(section, prefix, index, base_code, c));
+    }
+}
+
+fn sixty_account_rows() -> (Vec<StressAccount>, Vec<StressAccount>) {
+    let (mut prior, mut current) = (Vec::with_capacity(60), Vec::with_capacity(60));
+    push_stress_section(&mut prior, &mut current, "Assets", "A", 1000, |_| {
+        ([10_000, 0, 100_000, 0], [500, 0, 100_500, 0])
+    });
+    push_stress_section(&mut prior, &mut current, "Liabilities", "L", 2000, |i| {
+        if i == 2 {
+            ([0, 10_000, 0, 100_000], [0, 200, 0, 100_200])
+        } else {
+            ([0, 5_000, 0, 50_000], [0, 200, 0, 50_200])
+        }
+    });
+    push_stress_section(&mut prior, &mut current, "Revenue", "R", 4000, |_| {
+        ([0, 10_000, 0, 100_000], [0, 500, 0, 100_500])
+    });
+    push_stress_section(&mut prior, &mut current, "Expenses", "X", 5000, |_| {
+        ([10_000, 0, 100_000, 0], [500, 0, 100_500, 0])
+    });
+    push_stress_section(&mut prior, &mut current, "Equity", "E", 3000, |i| {
+        if i <= 10 {
+            ([0, 4_500, 0, 45_000], [0, 300, 0, 45_300])
+        } else {
+            ([0, 5_000, 0, 50_000], [0, 300, 0, 50_300])
+        }
+    });
+    (prior, current)
+}
+
+fn stress_table(header: &str, rows: Vec<String>) -> String {
+    let mut lines = vec![header.to_owned()];
+    lines.extend(rows);
+    format!("{}\n", lines.join("\n"))
+}
+
+fn stress_tb(date: &str, rows: &[StressAccount]) -> String {
+    stress_table(
+        "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit",
+        rows.iter()
+            .map(|a| {
+                format!(
+                    "{date},{TENANT},{},{},{},{},{},{},{},{}",
+                    a.section,
+                    a.id,
+                    a.name,
+                    a.code,
+                    money(a.debit),
+                    money(a.credit),
+                    money(a.ytd_debit),
+                    money(a.ytd_credit)
+                )
+            })
+            .collect(),
+    )
+}
+
+fn stress_gst_mapping() -> String {
+    let mut rows = Vec::with_capacity(60);
+    for i in 1..=12 {
+        rows.push(format!("A{i:02},bas_excluded"));
+        rows.push(format!(
+            "L{i:02},{}",
+            if i == 2 { "gst" } else { "bas_excluded" }
+        ));
+        rows.push(format!(
+            "R{i:02},{}",
+            if i <= 10 { "taxable_sales" } else { "gst_free" }
+        ));
+        rows.push(format!(
+            "X{i:02},{}",
+            if i <= 6 {
+                "creditable_purchases"
+            } else {
+                "gst_free"
+            }
+        ));
+        rows.push(format!("E{i:02},bas_excluded"));
+    }
+    stress_table("AccountID,GSTClass", rows)
+}
+
+fn attach_stress_controls(
+    config: &mut ReviewConfig,
+    current: &[StressAccount],
+    sections: &BTreeSet<&str>,
+    a01_subledger_dollars: i64,
+    write: &impl Fn(&str, String) -> std::path::PathBuf,
+) {
+    config.mapping_path = Some(write(
+        "mapping.csv",
+        stress_table(
+            "AccountID,ReviewGroup",
+            current
+                .iter()
+                .map(|a| format!("{},{}", a.id, a.section))
+                .collect(),
+        ),
+    ));
+    config.mapping_policy_path = Some(write(
+        "mapping_policy.csv",
+        stress_table(
+            "Section,ReviewGroup",
+            sections.iter().map(|s| format!("{s},{s}")).collect(),
+        ),
+    ));
+    config.balance_policy_path = Some(write(
+        "balance_policy.csv",
+        stress_table(
+            "AccountID,ExpectedBalance,ExpectMovement",
+            vec![
+                "A01,debit,yes".into(),
+                "L01,credit,yes".into(),
+                "E01,credit,yes".into(),
+            ],
+        ),
+    ));
+    config.subledger_path = Some(write(
+        "subledger.csv",
+        stress_table(
+            "Tenant,AccountID,SubledgerBalance",
+            vec![
+                format!("{TENANT},A01,{}", money(dollars(a01_subledger_dollars))),
+                format!("{TENANT},L01,{}", money(dollars(-50_200))),
+            ],
+        ),
+    ));
+    config.gst_mapping_path = Some(write("gst_mapping.csv", stress_gst_mapping()));
+    config.gst_settlements_path = Some(write("gst_settlements.csv", "Reference,Amount\n".into()));
+}
+
+fn run_sixty_account_close(a01_subledger_dollars: i64) -> engine::CloseReviewPack {
+    let (prior, current) = sixty_account_rows();
+    assert_eq!(current.len(), 60);
+    assert_eq!(prior.len(), 60);
+    let sections: BTreeSet<&str> = current.iter().map(|a| a.section).collect();
+    assert_eq!(sections.len(), 5);
+    let directory = TempDir::new();
+    let write = |name: &str, body: String| {
+        let path = directory.0.join(name);
+        fs::write(&path, body).unwrap();
+        path
+    };
+    let mut config = ReviewConfig::new(
+        write("current.csv", stress_tb("2026-08-31", &current)),
+        write("prior.csv", stress_tb("2026-07-31", &prior)),
+    );
+    attach_stress_controls(
+        &mut config,
+        &current,
+        &sections,
+        a01_subledger_dollars,
+        &write,
+    );
+    engine::review_close(&config).unwrap()
+}
+
+#[test]
+fn sixty_account_balanced_close_has_no_false_alarms() {
+    let pack = run_sixty_account_close(100_500);
+    assert!(
+        pack.exceptions.is_empty(),
+        "expected no exceptions, got {:?}",
+        pack.exceptions
+    );
+    assert_eq!(pack.status, Status::Pass);
+}
+
+#[test]
+fn sixty_account_close_detects_one_planted_exception() {
+    let pack = run_sixty_account_close(99_000);
+    assert_eq!(
+        pack.exceptions.len(),
+        1,
+        "expected exactly 1 exception, got {:?}",
+        pack.exceptions
+    );
+    assert_eq!(
+        pack.exceptions[0].control,
+        Control::SubledgerReconciliation.as_str()
+    );
+    assert_eq!(pack.exceptions[0].account_id, "A01");
+    assert_eq!(pack.status, Status::Review);
 }

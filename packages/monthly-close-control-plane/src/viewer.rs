@@ -11,7 +11,9 @@ use crate::{
     pyjson::{self, Json, LoadError, PyStr},
     pypath, pytext,
     report::{self, md_cell, note_lines},
+    sampling,
 };
+use num_traits::ToPrimitive;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -31,7 +33,7 @@ const REQUIRED: [&str; 7] = [
     "source_sha256",
     "thresholds",
 ];
-const OPTIONAL: [&str; 7] = [
+const OPTIONAL: [&str; 8] = [
     "client_queries",
     "calculation_evidence",
     "controls_not_run",
@@ -39,6 +41,22 @@ const OPTIONAL: [&str; 7] = [
     "producer",
     "redacted_credentials",
     "required_controls",
+    "review_sample",
+];
+const REVIEW_SAMPLE_FIELDS: [&str; 6] = [
+    "algorithm",
+    "population",
+    "requested",
+    "seed",
+    "selected",
+    "selected_accounts",
+];
+const SAMPLED_ACCOUNT_FIELDS: [&str; 5] = [
+    "account_code",
+    "account_id",
+    "account_name",
+    "section",
+    "tenant",
 ];
 const PRODUCER_FIELDS: [&str; 4] = ["commit", "component", "pack_contract", "version"];
 const THRESHOLDS: [&str; 3] = [
@@ -289,6 +307,105 @@ fn verify_producer(producer: &Json) -> Result<()> {
     }
     Ok(())
 }
+fn verify_sampled_accounts(accounts: &[Json], seed: &str) -> Result<()> {
+    let mut previous: Option<([u8; 32], String, String)> = None;
+    for item in accounts {
+        if !item.has_exact_keys(&SAMPLED_ACCOUNT_FIELDS) {
+            return Err(format!(
+                "{J}: review_sample.selected_accounts entries must hold exactly {}",
+                SAMPLED_ACCOUNT_FIELDS.join(", ")
+            ));
+        }
+        for key in SAMPLED_ACCOUNT_FIELDS {
+            let Some(value) = item.at(key).as_pystr().and_then(PyStr::to_utf8) else {
+                return Err(format!(
+                    "{J}: review_sample.selected_accounts.{key} must be a UTF-8 string"
+                ));
+            };
+            if pytext::control_or_format(&value, false) {
+                return Err(format!(
+                    "{J}: review_sample.selected_accounts.{key} contains a control or formatting character"
+                ));
+            }
+        }
+        let tenant = item.at("tenant").as_pystr().unwrap().to_utf8().unwrap();
+        let account_id = item.at("account_id").as_pystr().unwrap().to_utf8().unwrap();
+        if pytext::strip(&tenant).is_empty() || pytext::strip(&account_id).is_empty() {
+            return Err(format!(
+                "{J}: review_sample.selected_accounts tenant and account_id must not be empty"
+            ));
+        }
+        let key = (
+            sampling::rank_digest(seed, &tenant, &account_id),
+            tenant,
+            account_id,
+        );
+        if previous.as_ref().is_some_and(|prev| prev >= &key) {
+            return Err(format!(
+                "{J}: review_sample.selected_accounts must contain unique accounts in deterministic ranking order"
+            ));
+        }
+        previous = Some(key);
+    }
+    Ok(())
+}
+
+/// Verifies the internal schema, uniqueness and deterministic ranking order of
+/// `review_sample`. Independent recomputation against the full trial balance is
+/// outside what `view` can prove from source hashes alone.
+fn verify_review_sample(sample: &Json) -> Result<()> {
+    if !sample.has_exact_keys(&REVIEW_SAMPLE_FIELDS) {
+        return Err(format!(
+            "{J}: review_sample must hold exactly {}",
+            REVIEW_SAMPLE_FIELDS.join(", ")
+        ));
+    }
+    let algorithm = sample.at("algorithm").as_pystr().and_then(PyStr::to_utf8);
+    if algorithm.as_deref() != Some(sampling::ALGORITHM) {
+        return Err(format!(
+            "{J}: review_sample.algorithm must be {}",
+            sampling::ALGORITHM
+        ));
+    }
+    let Some(seed) = sample.at("seed").as_pystr().and_then(PyStr::to_utf8) else {
+        return Err(format!("{J}: review_sample.seed must be a UTF-8 string"));
+    };
+    sampling::validate_seed(&seed).map_err(|error| format!("{J}: review_sample.seed: {error}"))?;
+    let count = |key: &str| {
+        sample
+            .at(key)
+            .as_plain_int()
+            .and_then(ToPrimitive::to_usize)
+    };
+    let Some(requested) = count("requested").filter(|&n| n > 0) else {
+        return Err(format!(
+            "{J}: review_sample.requested must be a positive integer"
+        ));
+    };
+    let (Some(population), Some(selected)) = (count("population"), count("selected")) else {
+        return Err(format!(
+            "{J}: review_sample.population and selected must be non-negative integers"
+        ));
+    };
+    if selected > population || selected != requested.min(population) {
+        return Err(format!(
+            "{J}: review_sample.selected ({selected}) must equal min(requested={requested}, population={population})"
+        ));
+    }
+    let Some(accounts) = sample.at("selected_accounts").as_array() else {
+        return Err(format!(
+            "{J}: review_sample.selected_accounts must be a list"
+        ));
+    };
+    if accounts.len() != selected {
+        return Err(format!(
+            "{J}: review_sample.selected_accounts length ({}) disagrees with selected ({selected})",
+            accounts.len()
+        ));
+    }
+    verify_sampled_accounts(accounts, &seed)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "checks every pack field in schema order"
@@ -296,6 +413,9 @@ fn verify_producer(producer: &Json) -> Result<()> {
 fn verify_schema(document: &Json) -> Result<()> {
     if let Some(producer) = document.get("producer") {
         verify_producer(producer)?;
+    }
+    if let Some(sample) = document.get("review_sample") {
+        verify_review_sample(sample)?;
     }
     if let Some(count) = document.get("redacted_credentials")
         && !count
@@ -508,7 +628,7 @@ fn rows_match(
     Ok(())
 }
 
-const HEADINGS: [&str; 8] = [
+const HEADINGS: [&str; 9] = [
     "# Monthly Close Review Pack",
     "## Scope",
     "## Source evidence",
@@ -516,6 +636,7 @@ const HEADINGS: [&str; 8] = [
     "## Equity reconciliation",
     "## Exceptions",
     "## Client queries",
+    report::REVIEW_SAMPLE_HEADING,
     "## Human acknowledgement",
 ];
 const QUERY_HEADER: &str =
@@ -595,7 +716,13 @@ fn section_heading(line: &str) -> bool {
             .next()
             .is_some_and(|c| pytext::is_space(c as u32))
 }
-fn verify_headings(lines: &[&str], register: bool, evidence: bool, equity: bool) -> Result<()> {
+fn verify_headings(
+    lines: &[&str],
+    register: bool,
+    evidence: bool,
+    equity: bool,
+    sample: bool,
+) -> Result<()> {
     for (index, line) in lines.iter().enumerate() {
         if indented(line)
             .is_some_and(|s| s.starts_with("```") || s.starts_with("~~~") || s.starts_with('<'))
@@ -613,6 +740,7 @@ fn verify_headings(lines: &[&str], register: bool, evidence: bool, equity: bool)
             (register || s != "## Client queries")
                 && (evidence || s != "## Calculation evidence")
                 && (equity || s != "## Equity reconciliation")
+                && (sample || s != report::REVIEW_SAMPLE_HEADING)
         })
         .collect();
     let found: Vec<_> = lines
@@ -632,6 +760,7 @@ fn verify_headings(lines: &[&str], register: bool, evidence: bool, equity: bool)
         .filter(|&s| {
             (evidence || s != "## Calculation evidence")
                 && (equity || s != "## Equity reconciliation")
+                && (sample || s != report::REVIEW_SAMPLE_HEADING)
         })
         .collect();
     if !register && found == with_register {
@@ -1284,6 +1413,7 @@ fn verify_agreement(
         queries.is_some(),
         !matches!(evidence, Json::Null),
         document.get("equity_reconciliation").is_some(),
+        document.get("review_sample").is_some(),
     )?;
     let status = field(document, "overall_status");
     let mut statuses = Vec::new();
@@ -1356,6 +1486,14 @@ fn verify_agreement(
         &EXCEPTION_FIELDS,
         false,
     )?;
+    if let Some(sample) = document.get("review_sample") {
+        rebuilt_section(
+            &lines,
+            report::REVIEW_SAMPLE_HEADING,
+            &report::review_sample_lines(sample),
+            true,
+        )?;
+    }
     if let Some(queries) = queries {
         let json_queries = document.at("client_queries").as_array().unwrap();
         rows_match(
@@ -1590,6 +1728,10 @@ pub fn render_verified(pack: &VerifiedPack) -> Result<String> {
     match document.get("client_queries") {
         None=>lines.push("This pack was written before the client-query register existed, so it carries none. Its exceptions are unchanged.".into()),
         Some(value)=>{let queries=value.as_array().unwrap();if queries.is_empty(){lines.push("No exception raised a question for the client.".into());}else{let width=queries.len().to_string().len();for (index,item) in queries.iter().enumerate(){lines.push(format!("[{:>width$}] {} {} | {} | {} | difference {}",index+1,field(item,"query_id"),field(item,"control"),absent(&field(item,"tenant")),account(item),absent(&field(item,"difference"))));lines.push(format!("     ask: {}",field(item,"question")));lines.push(format!("     evidence: {}",field(item,"evidence_requested")));}}}
+    }
+    if let Some(sample) = document.get("review_sample") {
+        lines.extend([String::new(), "Review sample".into(), String::new()]);
+        lines.extend(report::review_sample_lines(sample));
     }
     lines.extend([String::new(), "Human acknowledgement".into(), String::new()]);
     let a = document.at("acknowledgement");

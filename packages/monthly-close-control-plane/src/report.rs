@@ -12,6 +12,7 @@ use crate::{
     pycsv,
     pyjson::{self, Json, PyStr},
     pytext,
+    sampling::ReviewSample,
 };
 
 pub const PACK_FILE_NAMES: [&str; 4] = [
@@ -288,6 +289,80 @@ pub fn entry_digest(entry: &Json) -> Result<String> {
             .as_bytes(),
     ))
 }
+pub const REVIEW_SAMPLE_HEADING: &str = "## Review sample";
+
+pub fn review_sample_json(sample: &ReviewSample) -> Json {
+    let accounts = sample
+        .selected_accounts
+        .iter()
+        .map(|a| {
+            Json::object([
+                ("account_code", Json::str(&a.account_code)),
+                ("account_id", Json::str(&a.account_id)),
+                ("account_name", Json::str(&a.account_name)),
+                ("section", Json::str(&a.section)),
+                ("tenant", Json::str(&a.tenant)),
+            ])
+        })
+        .collect();
+    Json::object([
+        ("algorithm", Json::str(&sample.algorithm)),
+        ("population", Json::int(sample.population as i64)),
+        ("requested", Json::int(sample.requested as i64)),
+        ("seed", Json::str(&sample.seed)),
+        ("selected", Json::int(sample.selected as i64)),
+        ("selected_accounts", Json::Array(accounts)),
+    ])
+}
+
+pub fn review_sample_lines(sample: &Json) -> Vec<String> {
+    let str_field =
+        |obj: &Json, key: &str| obj.at(key).as_pystr().expect("validated string").os_text();
+    let int_field = |obj: &Json, key: &str| {
+        obj.at(key)
+            .as_plain_int()
+            .expect("validated int")
+            .to_string()
+    };
+    let accounts = sample.at("selected_accounts").as_array().unwrap();
+    let mut lines = vec![
+        "Deterministic hash-ranked sample across all current trial-balance accounts for additional human inspection. It does not filter or suppress control exceptions.".into(),
+        String::new(),
+        format!("- Algorithm: `{}`", str_field(sample, "algorithm")),
+        format!("- Seed: {}", pytext::repr(&str_field(sample, "seed"))),
+        format!(
+            "- Selected: {} of {} current trial-balance account(s) (requested {}).",
+            int_field(sample, "selected"),
+            int_field(sample, "population"),
+            int_field(sample, "requested")
+        ),
+        String::new(),
+    ];
+    if accounts.is_empty() {
+        lines.push("No accounts were selected.".into());
+    } else {
+        lines.extend([
+            "| Rank | Tenant | Account ID | Account | Section |".into(),
+            "| ---: | --- | --- | --- | --- |".into(),
+        ]);
+        for (index, item) in accounts.iter().enumerate() {
+            lines.push(format!(
+                "| {} | {} | {} | {} | {} |",
+                index + 1,
+                md_cell(&str_field(item, "tenant")),
+                md_cell(&str_field(item, "account_id")),
+                md_cell(&account_name(
+                    &str_field(item, "account_code"),
+                    &str_field(item, "account_name"),
+                    &str_field(item, "account_id"),
+                )),
+                md_cell(&str_field(item, "section")),
+            ));
+        }
+    }
+    lines
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one JSON field per pack field, in order"
@@ -394,6 +469,9 @@ pub fn as_json(pack: &CloseReviewPack) -> Result<Json> {
             "redacted_credentials",
             Json::int(pack.redacted_credentials as i64),
         );
+    }
+    if let Some(sample) = &pack.review_sample {
+        result.set("review_sample", review_sample_json(sample));
     }
     Ok(result)
 }
@@ -577,6 +655,10 @@ pub fn as_markdown(pack: &CloseReviewPack) -> Result<PyStr> {
                 md_cell(&item.evidence_requested)
             ));
         }
+    }
+    if let Some(sample) = &pack.review_sample {
+        lines.extend([String::new(), REVIEW_SAMPLE_HEADING.into(), String::new()]);
+        lines.extend(review_sample_lines(&review_sample_json(sample)));
     }
     lines.extend([
         String::new(),

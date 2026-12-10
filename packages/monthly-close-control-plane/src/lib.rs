@@ -56,6 +56,7 @@ pub mod render;
 pub mod report;
 pub mod rollforward;
 pub mod rules;
+pub mod sampling;
 pub mod schedules;
 pub mod scorecard;
 pub mod signoff;

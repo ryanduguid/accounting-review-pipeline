@@ -10,8 +10,9 @@ use crate::{
     models::Status,
     overdue, payroll, prepost, publication,
     pyjson::{self, Json, PyStr},
-    pypath, pytext, queue, reconciliation, reconciliation_report, render, report, schedules,
-    scorecard, statement, stdio, viewer,
+    pypath, pytext, queue, reconciliation, reconciliation_report, render, report,
+    sampling::SampleRequest,
+    schedules, scorecard, statement, stdio, viewer,
 };
 use num_bigint::BigInt;
 use std::{
@@ -143,7 +144,36 @@ fn status_exit(value: &Json) -> i32 {
 /// The options a command accepts and requires; None for an unknown command.
 fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     Some(match command {
-        "review" | "workbench" => (
+        "review" => (
+            &[
+                "--current",
+                "--prior",
+                "--mapping",
+                "--mapping-policy",
+                "--balance-policy",
+                "--subledger",
+                "--review-note",
+                "--equity-schedule",
+                "--equity-currency",
+                "--equity-currency-evidence",
+                "--calculation-evidence",
+                "--require-calculation",
+                "--require-control",
+                "--output",
+                "--absolute-threshold",
+                "--percentage-threshold",
+                "--reconciliation-tolerance",
+                "--gst-mapping",
+                "--gst-settlements",
+                "--gst-absolute-tolerance",
+                "--gst-percentage-tolerance",
+                "--contacts",
+                "--sample",
+                "--seed",
+            ],
+            &["--current", "--prior", "--output"],
+        ),
+        "workbench" => (
             &[
                 "--current",
                 "--prior",
@@ -667,6 +697,8 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
             "--require-calculation",
             "--require-control",
             "--result",
+            "--sample",
+            "--seed",
         ]
         .contains(&flag)
             || (command == "queue" && flag == "--pack-dir")
@@ -692,6 +724,35 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Arguments>> {
         return Err(format!("unrecognized arguments: {}", unknown.join(" ")));
     }
     Ok(Some(result))
+}
+
+fn sample_options(args: &Arguments) -> Result<Option<SampleRequest>> {
+    let (Some(samples), Some(seeds)) = (args.0.get("--sample"), args.0.get("--seed")) else {
+        if args.0.contains_key("--sample") || args.0.contains_key("--seed") {
+            return Err("--sample and --seed must be supplied together.".into());
+        }
+        return Ok(None);
+    };
+    if samples.len() > 1 {
+        return Err("--sample must not be repeated.".into());
+    }
+    if seeds.len() > 1 {
+        return Err("--seed must not be repeated.".into());
+    }
+    let requested = samples[0]
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| samples[0].parse::<usize>().ok())
+        .flatten()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| {
+            format!(
+                "--sample must be a positive integer, got {}.",
+                pytext::repr_os(&samples[0])
+            )
+        })?;
+    let seed = args.literal("--seed")?;
+    SampleRequest::new(requested, seed).map(Some)
 }
 
 #[expect(
@@ -774,7 +835,12 @@ fn review(command: &str, args: &Arguments) -> i32 {
         config.reconciliation_tolerance = args.decimal("--reconciliation-tolerance", "0.01");
         config.gst_absolute_tolerance = args.decimal("--gst-absolute-tolerance", "1.00");
         config.gst_percentage_tolerance = args.decimal("--gst-percentage-tolerance", "0.01");
-        engine::review_close(&config)
+        let sample = sample_options(args)?;
+        if let Some(sample) = sample.as_ref() {
+            engine::review_close_with_sample(&config, sample)
+        } else {
+            engine::review_close(&config)
+        }
     };
     let mut pack = match input() {
         Ok(pack) => pack,
