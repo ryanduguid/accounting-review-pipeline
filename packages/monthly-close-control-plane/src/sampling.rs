@@ -78,6 +78,10 @@ pub fn rank_digest(seed: &str, tenant: &str, account_id: &str) -> [u8; 32] {
 /// Select `min(requested, population)` accounts in deterministic ranking order.
 pub fn select(rows: &[TrialBalanceRow], request: &SampleRequest) -> Result<ReviewSample> {
     validate_request(request)?;
+    Ok(select_validated(rows, request))
+}
+
+pub(crate) fn select_validated(rows: &[TrialBalanceRow], request: &SampleRequest) -> ReviewSample {
     let population = rows.len();
     let selected = request.requested.min(population);
     let mut ranked: Vec<_> = rows
@@ -101,14 +105,14 @@ pub fn select(rows: &[TrialBalanceRow], request: &SampleRequest) -> Result<Revie
             section: row.section.clone(),
         })
         .collect();
-    Ok(ReviewSample {
+    ReviewSample {
         algorithm: ALGORITHM.into(),
         seed: request.seed.clone(),
         requested: request.requested,
         population,
         selected,
         selected_accounts,
-    })
+    }
 }
 
 #[cfg(test)]

@@ -1139,9 +1139,7 @@ pub fn review_with_options(
     }
     let current_source = capture(&config.current_path, "Trial-balance file")?;
     let current_rows = loader::load_canonical_tb(&current_source)?;
-    let review_sample = sample
-        .map(|request| sampling::select(&current_rows, request))
-        .transpose()?;
+    let review_sample = sample.map(|request| sampling::select_validated(&current_rows, request));
     let prior_source = capture(&config.prior_path, "Trial-balance file")?;
     let prior_rows = loader::load_canonical_tb(&prior_source)?;
     let mut optional = |path: &Option<PathBuf>, label: &str| {

@@ -316,6 +316,13 @@ fn viewer_rejects_tampered_selected_accounts_and_markdown_drift() {
         .replace("requested 2", "requested 9");
     md_drift.insert("close-summary.md".into(), summary.into_bytes());
     assert!(viewer::verify_payloads(&md_drift).is_err());
+
+    let mut missing_heading = valid.clone();
+    let summary = String::from_utf8(missing_heading["close-summary.md"].clone())
+        .unwrap()
+        .replace("## Review sample", "Review sample");
+    missing_heading.insert("close-summary.md".into(), summary.into_bytes());
+    assert!(viewer::verify_payloads(&missing_heading).is_err());
 }
 
 #[test]
