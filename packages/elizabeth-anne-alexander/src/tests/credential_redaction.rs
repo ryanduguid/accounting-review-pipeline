@@ -31,10 +31,10 @@ fn update_bundled_csv(sandbox: &mut Env, csv_rel: &str, manifest_rel: &str, cont
         .insert(manifest_rel.into(), dumps(&manifest).into_bytes());
 }
 
-fn assert_no_secrets(secrets: &[&str], outputs: &[(&str, &str)]) {
-    for secret in secrets {
+fn assert_no_secrets(secrets: &[(&str, &str)], outputs: &[(&str, &str)]) {
+    for (label, token) in secrets {
         for (name, body) in outputs {
-            assert!(!body.contains(secret), "{name} leaked {secret}:\n{body}");
+            assert!(!body.contains(token), "{name} leaked synthetic {label} value");
         }
     }
 }
@@ -64,8 +64,14 @@ fn reviewer_evidence_redacts_credentials_whilst_keeping_original_finding_refs_an
     let model_text = std::fs::read_to_string(out_dir.join("model-result.json")).unwrap();
     let evidence_text = std::fs::read_to_string(out_dir.join("reviewer-evidence.json")).unwrap();
     let receipt_text = std::fs::read_to_string(out_dir.join("receipt.json")).unwrap();
+    let secrets = [
+        ("github", GITHUB_TOKEN),
+        ("aws", AWS_KEY),
+        ("url", URL_SECRET),
+        ("stripe", STRIPE_KEY),
+    ];
     assert_no_secrets(
-        &[GITHUB_TOKEN, AWS_KEY, URL_SECRET, STRIPE_KEY],
+        &secrets,
         &[
             ("model-result.json", &model_text),
             ("reviewer-evidence.json", &evidence_text),
@@ -82,7 +88,11 @@ fn reviewer_evidence_redacts_credentials_whilst_keeping_original_finding_refs_an
     );
     assert!(model_text.contains(&expected_acct_ref), "model_text: {model_text}");
 
-    let (model_json, evidence_json, receipt_json) = (parse(&model_text), parse(&evidence_text), parse(&receipt_text));
+    assert_receipt_matches(&model_text, &evidence_text, &receipt_text);
+}
+
+fn assert_receipt_matches(model_text: &str, evidence_text: &str, receipt_text: &str) {
+    let (model_json, evidence_json, receipt_json) = (parse(model_text), parse(evidence_text), parse(receipt_text));
     assert_eq!(
         text(get(&receipt_json, &["result_sha256"])),
         format!("sha256:{}", sha256_hex(&canonical_json(&model_json)))
@@ -151,4 +161,48 @@ fn redact_has_credential_preserves_thread_local_state() {
     assert!(!redact::has_credential("ordinary accounting memo"));
     assert!(redact::has_credential(&format!("token={PASSWORD_SECRET}")));
     assert_eq!(redact::take(), 0);
+}
+
+#[test]
+fn diagnostic_preserves_hex_temp_paths_and_valid_markers_whilst_quoting_malformed_ones() {
+    redact::begin();
+    let issued = redact::credentials(&format!("token={PASSWORD_SECRET}"));
+    let unix_path = "/tmp/reviewready-test-f33b45766b4b0072ed9778bbdcc9e9dc/output";
+    let cleaned = redact::diagnostic(&format!(
+        "{issued}; {unix_path}; /tmp/dir-{GITHUB_TOKEN}/x; [REDACTED credential nope]"
+    ));
+    assert!(cleaned.contains("[REDACTED credential 1]"), "{cleaned}");
+    assert!(cleaned.contains(unix_path), "{cleaned}");
+    assert!(!cleaned.contains(GITHUB_TOKEN), "diagnostic leaked github token");
+    assert!(cleaned.contains("[quoted REDACTED credential nope]"), "{cleaned}");
+}
+
+#[test]
+fn mixed_hex_account_id_and_cookie_session_credentials_are_redacted() {
+    let dir = TempDir::new();
+    let mut sandbox = env(dir.path());
+    let hex64 = concat!("9f86d081884c7d659a2feaa0c55ad015", "a3bf4f1b2b0b822cd15d6c15b0f00a08");
+    let cookie = concat!("sess", "9Lm2Xv8Rt4Kp6W");
+    let mut current = shipped(CURRENT_CSV);
+    current.push_str(&format!(
+        "2026-06-30,Demo Entity Pty Ltd,Revenue,{hex64},Cookie: sessionid={cookie},4095,0.00,0.00,0.00,15000.00\n"
+    ));
+    current
+        .push_str("2026-06-30,Demo Entity Pty Ltd,Assets,acct-offset2,Offset Clearing,1098,0.00,0.00,15000.00,0.00\n");
+    update_bundled_csv(&mut sandbox, CURRENT_CSV, CURRENT_MANIFEST, &current);
+
+    let mut args = EVALUATE.to_vec();
+    args.extend(["--out", "build/hex-cookie"]);
+    let result = run(&sandbox, &args);
+    assert_eq!(result.code, 0, "stderr: {}", result.err);
+    let evidence_text = std::fs::read_to_string(dir.path().join("build/hex-cookie/reviewer-evidence.json")).unwrap();
+    assert!(
+        !evidence_text.contains(hex64),
+        "reviewer evidence leaked 64-hex account id"
+    );
+    assert!(
+        !evidence_text.contains(cookie),
+        "reviewer evidence leaked session cookie"
+    );
+    assert!(evidence_text.contains(redact::MARKER));
 }
