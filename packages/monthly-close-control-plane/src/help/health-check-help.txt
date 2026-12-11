@@ -1,8 +1,11 @@
 usage: close-control health-check [-h] [--contacts CONTACTS]
                                   [--transactions TRANSACTIONS]
                                   [--trial-balance TRIAL_BALANCE]
+                                  [--account-classes ACCOUNT_CLASSES]
                                   [--bank-summary BANK_SUMMARY]
-                                  [--as-of AS_OF] [--stale-days STALE_DAYS]
+                                  [--as-of AS_OF] [--period-start PERIOD_START]
+                                  [--period-end PERIOD_END]
+                                  [--stale-days STALE_DAYS]
                                   [--duplicate-window-days DAYS]
                                   [--concentration-pct PCT]
                                   [--audit-log AUDIT_LOG]
@@ -18,9 +21,15 @@ options:
                         Xero Account Transactions CSV export
   --trial-balance TRIAL_BALANCE
                         Xero Trial Balance CSV export
+  --account-classes ACCOUNT_CLASSES
+                        AccountCode,AccountClass CSV for inverse normal balance and suspense/clearing checks
   --bank-summary BANK_SUMMARY
                         Xero Bank Summary CSV export
   --as-of AS_OF         as-of date YYYY-MM-DD for stale bank checks
+  --period-start PERIOD_START
+                        optional period start date YYYY-MM-DD for pre-period posting checks (requires --period-end)
+  --period-end PERIOD_END
+                        period end date YYYY-MM-DD for out-of-period posting checks
   --stale-days STALE_DAYS
                         stale unreconciled bank threshold in days (default: 30)
   --duplicate-window-days DAYS
