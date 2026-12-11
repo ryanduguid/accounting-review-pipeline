@@ -325,19 +325,11 @@ fn checked_tx_amount(debit: i128, credit: i128, row_num: usize) -> Result<i128> 
         .ok_or_else(|| format!("account transactions CSV row {row_num}: debit - credit overflow"))
 }
 
-fn checked_tb_closing(
-    opening: i128,
-    debit: i128,
-    credit: i128,
-    row_num: usize,
-    code: &str,
-) -> Result<i128> {
+fn checked_tb_closing(opening: i128, debit: i128, credit: i128, row_num: usize) -> Result<i128> {
     opening
         .checked_add(debit)
         .and_then(|v| v.checked_sub(credit))
-        .ok_or_else(|| {
-            format!("trial balance CSV row {row_num} (account {code}): balance arithmetic overflow")
-        })
+        .ok_or_else(|| format!("trial balance CSV row {row_num}: balance arithmetic overflow"))
 }
 
 fn load_transactions(path: &Path) -> Result<Vec<TxRow>> {
@@ -752,7 +744,7 @@ fn parse_tb_row<'a>(
     let debit = parse_cents_strict(table.cell(row, "Debit"), "TB Debit")?;
     let credit = parse_cents_strict(table.cell(row, "Credit"), "TB Credit")?;
     let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
-    if checked_tb_closing(opening, debit, credit, row_num, code)? != closing {
+    if checked_tb_closing(opening, debit, credit, row_num)? != closing {
         return Err(format!(
             "trial balance CSV row {row_num}: Opening + Debit - Credit does not equal ClosingBalance"
         ));
@@ -1196,8 +1188,8 @@ mod tests {
     #[test]
     fn health_check_fails_closed_on_i128_overflow() {
         assert!(checked_tx_amount(i128::MAX, -1, 2).is_err());
-        assert!(checked_tb_closing(i128::MAX, 1, 0, 2, "100").is_err());
-        assert!(checked_tb_closing(i128::MIN, 0, 1, 2, "100").is_err());
+        assert!(checked_tb_closing(i128::MAX, 1, 0, 2).is_err());
+        assert!(checked_tb_closing(i128::MIN, 0, 1, 2).is_err());
         let mk_tx = |row_num, contact: &str, amount_cents| TxRow {
             row_num,
             date: isodate::date_fromisoformat("2026-10-01").unwrap(),
@@ -1233,7 +1225,7 @@ mod tests {
     #[test]
     fn health_check_account_classes_inverse_suspense_and_unmapped_coverage() {
         const TB: &str = "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n\
-            100,Cash,0.00,100.00,0.00,100.00\n101,Secret Receivable,0.00,0.00,50.00,-50.00\n\
+            100,Cash,0.00,100.00,0.00,100.00\nSECRET_ACC,Secret Receivable,0.00,0.00,50.00,-50.00\n\
             105,Accum Depn,0.00,25.00,0.00,25.00\n200,Creditors,0.00,40.00,0.00,40.00\n\
             205,Contra Liab,0.00,0.00,10.00,-10.00\n300,Share Capital,0.00,10.00,0.00,10.00\n\
             305,Drawings Contra,0.00,0.00,15.00,-15.00\n400,Sales,0.00,20.00,0.00,20.00\n\
@@ -1241,7 +1233,7 @@ mod tests {
             505,Purchase Rebates,0.00,12.00,0.00,12.00\n600,Bank Overdraft,0.00,0.00,500.00,-500.00\n\
             800,Suspense,0.00,10.00,0.00,10.00\n801,Clearing Zero,0.00,0.00,0.00,0.00\n\
             802,Clearing Open,0.00,0.00,25.00,-25.00\n999,Unmapped Account,0.00,1.00,0.00,1.00\n";
-        const CLS: &str = "AccountCode,AccountClass\n100,asset\n101,asset\n105,contra_asset\n\
+        const CLS: &str = "AccountCode,AccountClass\n100,asset\nSECRET_ACC,asset\n105,contra_asset\n\
             200,liability\n205,contra_liability\n300,equity\n305,contra_equity\n400,revenue\n\
             405,contra_revenue\n500,expense\n505,contra_expense\n600,either_sign\n\
             800,suspense\n801,clearing\n802,clearing\n";
@@ -1257,7 +1249,11 @@ mod tests {
         .unwrap();
         let dumped = pyjson::dumps(&report, false);
         assert!(report.at("status").is_str("REVIEW"));
-        assert!(!dumped.contains("Secret Receivable") && !dumped.contains("score"));
+        assert!(
+            !dumped.contains("Secret Receivable")
+                && !dumped.contains("SECRET_ACC")
+                && !dumped.contains("score")
+        );
         let findings = report.at("findings").as_array().unwrap();
         let count_code = |c: &str| {
             findings
