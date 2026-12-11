@@ -592,13 +592,11 @@ fn load_account_classes(path: &Path) -> Result<BTreeMap<String, AccountClass>> {
                 "account classes CSV row {row_num}: blank AccountCode"
             ));
         }
-        let raw_class = table.cell(row, "AccountClass");
-        let class = AccountClass::parse(raw_class).ok_or_else(|| {
-            format!("account classes CSV row {row_num}: unknown AccountClass '{raw_class}'")
-        })?;
+        let class = AccountClass::parse(table.cell(row, "AccountClass"))
+            .ok_or_else(|| format!("account classes CSV row {row_num}: unknown AccountClass"))?;
         if map.insert(code.to_string(), class).is_some() {
             return Err(format!(
-                "account classes CSV row {row_num}: duplicate AccountCode '{code}'"
+                "account classes CSV row {row_num}: duplicate AccountCode"
             ));
         }
     }
@@ -668,7 +666,7 @@ fn tb_finding(
         finding_code,
         risk,
         opaque_ref: audit_log::hash_ref(key, "acc", code),
-        where_to_fix: format!("Trial balance row {row_num} (account code {code})"),
+        where_to_fix: format!("Trial balance row {row_num}"),
         evidence_summary,
     }
 }
@@ -733,6 +731,35 @@ fn check_tb_account_class(
     }
 }
 
+fn parse_tb_row<'a>(
+    table: &'a CsvTable,
+    row_num: usize,
+    row: &'a [String],
+    seen: &mut BTreeSet<&'a str>,
+) -> Result<(&'a str, i128, i128, i128, i128)> {
+    let code = table.cell(row, "AccountCode");
+    if code.is_empty() {
+        return Err(format!(
+            "trial balance CSV row {row_num}: blank AccountCode"
+        ));
+    }
+    if !seen.insert(code) {
+        return Err(format!(
+            "trial balance CSV row {row_num}: duplicate AccountCode"
+        ));
+    }
+    let opening = parse_cents_strict(table.cell(row, "OpeningBalance"), "TB OpeningBalance")?;
+    let debit = parse_cents_strict(table.cell(row, "Debit"), "TB Debit")?;
+    let credit = parse_cents_strict(table.cell(row, "Credit"), "TB Credit")?;
+    let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
+    if checked_tb_closing(opening, debit, credit, row_num, code)? != closing {
+        return Err(format!(
+            "trial balance CSV row {row_num}: Opening + Debit - Credit does not equal ClosingBalance"
+        ));
+    }
+    Ok((code, opening, debit, credit, closing))
+}
+
 fn check_trial_balance(
     key: &[u8],
     path: &Path,
@@ -748,18 +775,11 @@ fn check_trial_balance(
         "ClosingBalance",
     ];
     let table = CsvTable::load(path, &cols, "trial balance CSV")?;
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut unmapped: usize = 0;
     for (row_num, row) in table.rows() {
-        let code = table.cell(row, "AccountCode");
-        let opening = parse_cents_strict(table.cell(row, "OpeningBalance"), "TB OpeningBalance")?;
-        let debit = parse_cents_strict(table.cell(row, "Debit"), "TB Debit")?;
-        let credit = parse_cents_strict(table.cell(row, "Credit"), "TB Credit")?;
-        let closing = parse_cents_strict(table.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
-        if checked_tb_closing(opening, debit, credit, *row_num, code)? != closing {
-            return Err(format!(
-                "trial balance CSV row {row_num} (account {code}): Opening + Debit - Credit does not equal ClosingBalance"
-            ));
-        }
+        let (code, opening, debit, credit, closing) =
+            parse_tb_row(&table, *row_num, row, &mut seen)?;
         if opening != 0 && debit == 0 && credit == 0 {
             findings.push(tb_finding(
                 key,
@@ -1256,78 +1276,134 @@ mod tests {
     #[test]
     fn health_check_account_classes_fail_closed_validation() {
         let dir = TempDir::new();
-        let tb = dir.join("tb.csv");
-        fs::write(
-            &tb,
-            "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Cash,0.00,10.00,0.00,10.00\n",
-        )
-        .unwrap();
-        let ok_classes = dir.join("ok.csv");
-        fs::write(&ok_classes, "AccountCode,AccountClass\n100,asset\n").unwrap();
-        assert!(
-            run(&HealthCheckConfig {
-                contacts: Some(&ok_classes),
-                account_classes: Some(&ok_classes),
-                ..Default::default()
-            })
-            .is_err()
+        let (tb, contacts, ok_classes) = (
+            dir.join("tb.csv"),
+            dir.join("contacts.csv"),
+            dir.join("ok.csv"),
         );
-        for (name, body) in [
-            ("blank.csv", "AccountCode,AccountClass\n,asset\n"),
-            ("unknown.csv", "AccountCode,AccountClass\n100,magic\n"),
+        fs::write(&tb, "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Cash,0.00,10.00,0.00,10.00\n").unwrap();
+        fs::write(&contacts, "ContactName,TaxNumber\nAlpha Pty Ltd,\n").unwrap();
+        fs::write(&ok_classes, "AccountCode,AccountClass\n100,asset\n").unwrap();
+        let err = run(&HealthCheckConfig {
+            contacts: Some(&contacts),
+            account_classes: Some(&ok_classes),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(err.contains("--account-classes requires --trial-balance"));
+        for (name, body, leak) in [
+            ("blank.csv", "AccountCode,AccountClass\n,asset\n", "asset"),
+            (
+                "unknown.csv",
+                "AccountCode,AccountClass\n100,SENSITIVE_NAME\n",
+                "SENSITIVE_NAME",
+            ),
             (
                 "dup.csv",
-                "AccountCode,AccountClass\n100,asset\n100,expense\n",
+                "AccountCode,AccountClass\nSECRET_CODE,asset\nSECRET_CODE,expense\n",
+                "SECRET_CODE",
             ),
         ] {
             let f = dir.join(name);
             fs::write(&f, body).unwrap();
-            assert!(
-                run(&HealthCheckConfig {
-                    trial_balance: Some(&tb),
-                    account_classes: Some(&f),
-                    ..Default::default()
-                })
-                .is_err(),
-                "{name}"
-            );
+            let e = run(&HealthCheckConfig {
+                trial_balance: Some(&tb),
+                account_classes: Some(&f),
+                ..Default::default()
+            })
+            .unwrap_err();
+            assert!(!e.contains(leak), "{name} leaked {leak}: {e}");
         }
     }
 
     #[test]
-    fn health_check_out_of_period_postings_and_missing_evidence() {
-        const TXS: &str = "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n\
-            2026-08-15,400,Alpha,Pre31,R1,GST,10.00,0.00\n2026-09-15,400,Alpha,Pre8,R2,GST,11.00,0.00\n\
-            2026-09-28,400,Alpha,Pre1,R3,GST,12.00,0.00\n2026-10-15,400,Alpha,InPeriod,R4,GST,13.00,0.00\n\
-            2026-11-05,400,Alpha,Post1,R5,GST,14.00,0.00\n2026-11-15,400,Alpha,Post8,R6,GST,15.00,0.00\n\
-            2026-12-15,400,Alpha,Post31,R7,GST,16.00,0.00\n";
+    fn health_check_trial_balance_rejects_blank_and_duplicate_codes_without_leaking() {
         let dir = TempDir::new();
-        let (txs, tb) = (dir.join("txs.csv"), dir.join("tb.csv"));
+        for (name, body) in [
+            (
+                "tb_blank.csv",
+                "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n,Cash,0.00,10.00,0.00,10.00\n",
+            ),
+            (
+                "tb_dup.csv",
+                "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\nSECRET_ACC,Cash,0.00,10.00,0.00,10.00\nSECRET_ACC,Cash2,0.00,10.00,0.00,10.00\n",
+            ),
+        ] {
+            let f = dir.join(name);
+            fs::write(&f, body).unwrap();
+            let e = run(&HealthCheckConfig {
+                trial_balance: Some(&f),
+                ..Default::default()
+            })
+            .unwrap_err();
+            assert!(!e.contains("SECRET_ACC"), "{name} leaked code: {e}");
+        }
+    }
+
+    #[test]
+    fn health_check_out_of_period_boundaries_and_endpoints() {
+        const TXS: &str = "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n\
+            2026-08-31,400,Alpha,Pre31,R1,GST,10.00,0.00\n2026-09-01,400,Alpha,Pre30,R2,GST,11.00,0.00\n\
+            2026-09-23,400,Alpha,Pre8,R3,GST,12.00,0.00\n2026-09-24,400,Alpha,Pre7,R4,GST,13.00,0.00\n\
+            2026-09-30,400,Alpha,Pre1,R5,GST,14.00,0.00\n2026-10-01,400,Alpha,StartDay,R6,GST,15.00,0.00\n\
+            2026-10-31,400,Alpha,EndDay,R7,GST,16.00,0.00\n2026-11-01,400,Alpha,Post1,R8,GST,17.00,0.00\n\
+            2026-11-07,400,Alpha,Post7,R9,GST,18.00,0.00\n2026-11-08,400,Alpha,Post8,R10,GST,19.00,0.00\n\
+            2026-11-30,400,Alpha,Post30,R11,GST,20.00,0.00\n2026-12-01,400,Alpha,Post31,R12,GST,21.00,0.00\n";
+        let dir = TempDir::new();
+        let txs = dir.join("txs.csv");
         fs::write(&txs, TXS).unwrap();
-        fs::write(&tb, "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Cash,0.00,10.00,0.00,10.00\n").unwrap();
-        let p_start = isodate::date_fromisoformat("2026-10-01");
-        let p_end = isodate::date_fromisoformat("2026-10-31");
         let report = run(&HealthCheckConfig {
             transactions: Some(&txs),
-            period_start: p_start,
-            period_end: p_end,
+            period_start: isodate::date_fromisoformat("2026-10-01"),
+            period_end: isodate::date_fromisoformat("2026-10-31"),
             ..Default::default()
         })
         .unwrap();
-        let oops: Vec<_> = report
+        let by_row: BTreeMap<String, String> = report
             .at("findings")
             .as_array()
             .unwrap()
             .iter()
             .filter(|f| f.at("finding_code").is_str("OUT_OF_PERIOD_POSTING"))
+            .map(|f| {
+                (
+                    f.at("where_to_fix").as_pystr().unwrap().to_utf8().unwrap(),
+                    f.at("risk").as_pystr().unwrap().to_utf8().unwrap(),
+                )
+            })
             .collect();
-        assert_eq!(oops.len(), 6);
-        for level in ["High", "Medium", "Low"] {
+        assert_eq!(by_row.len(), 10);
+        for (row, risk) in [
+            (2, "High"),
+            (3, "Medium"),
+            (4, "Medium"),
+            (5, "Low"),
+            (6, "Low"),
+            (9, "Low"),
+            (10, "Low"),
+            (11, "Medium"),
+            (12, "Medium"),
+            (13, "High"),
+        ] {
+            let key = format!("Account transactions row {row} (Date)");
             assert_eq!(
-                oops.iter().filter(|f| f.at("risk").is_str(level)).count(),
-                2
+                by_row.get(&key).map(String::as_str),
+                Some(risk),
+                "row {row}"
             );
         }
+    }
+
+    #[test]
+    fn health_check_period_missing_evidence_and_invalid_bounds() {
+        let dir = TempDir::new();
+        let (txs, tb) = (dir.join("txs.csv"), dir.join("tb.csv"));
+        fs::write(&txs, "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-10-15,400,Alpha,Ok,R1,GST,10.00,0.00\n").unwrap();
+        fs::write(&tb, "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n100,Cash,0.00,10.00,0.00,10.00\n").unwrap();
+        let (p_start, p_end) = (
+            isodate::date_fromisoformat("2026-10-01"),
+            isodate::date_fromisoformat("2026-10-31"),
+        );
         let missing = run(&HealthCheckConfig {
             trial_balance: Some(&tb),
             period_end: p_end,
