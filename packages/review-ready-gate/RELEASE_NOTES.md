@@ -1,3 +1,12 @@
+# v1.3.0
+
+## Added
+
+- Pattern-based one-way credential redaction across `review-ready-gate` outputs,
+  persisted reports and error diagnostics (`ReadinessPack::redacted_credentials`),
+  reducing the risk of accidental exposure of recognised token and key formats
+  whilst preserving original `SourceSnapshot` bytes and SHA-256 digests (#831).
+
 # v1.2.1
 
 ## Fixed
