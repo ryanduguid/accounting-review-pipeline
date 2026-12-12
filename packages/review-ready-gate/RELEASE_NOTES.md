@@ -2,9 +2,10 @@
 
 ## Added
 
-- One-way credential and secret redaction across `review-ready-gate` outputs and
-  error diagnostics so raw tokens, API keys and credentials cannot leak into
-  review packs or logs.
+- Pattern-based one-way credential redaction across `review-ready-gate` outputs,
+  persisted reports and error diagnostics (`ReadinessPack::redacted_credentials`),
+  reducing the risk of accidental exposure of recognised token and key formats
+  whilst preserving original `SourceSnapshot` bytes and SHA-256 digests (#831).
 
 # v1.2.1
 

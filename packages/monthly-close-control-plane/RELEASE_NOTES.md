@@ -10,6 +10,8 @@
   8-30 and 31+ day buckets plus `MISSING_EVIDENCE` when `--transactions` is
   absent), whilst preserving strictly PII-free opaque references and fail-closed
   blank/duplicate account-code validation (#832).
+- Deterministic review sampling (`--sample` and `--seed`) and 60-account
+  stress benchmarks (#829).
 
 # v1.5.1
 
