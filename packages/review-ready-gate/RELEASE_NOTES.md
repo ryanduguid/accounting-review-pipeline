@@ -1,3 +1,11 @@
+# v1.3.0
+
+## Added
+
+- One-way credential and secret redaction across `review-ready-gate` outputs and
+  error diagnostics so raw tokens, API keys and credentials cannot leak into
+  review packs or logs.
+
 # v1.2.1
 
 ## Fixed

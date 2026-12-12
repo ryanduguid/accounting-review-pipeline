@@ -46,7 +46,7 @@ fn native_commands_run_from_an_empty_directory() {
     let version = review_ready(&dir, "--version", &[]);
     assert_eq!(
         String::from_utf8(version.stdout).unwrap().trim_end(),
-        "review-ready 1.2.1"
+        "review-ready 1.3.0"
     );
 
     exits(

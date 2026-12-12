@@ -1,3 +1,16 @@
+# v1.6.0
+
+## Added
+
+- `close-control health-check`: added deterministic close-control checks for
+  inverse normal balances (`--account-classes <CSV>`, emitting
+  `INVERSE_NORMAL_BALANCE`, `NON_ZERO_SUSPENSE_CLEARING` and
+  `UNMAPPED_ACCOUNT_COVERAGE`) and out-of-period postings (`--period-end` and
+  optional `--period-start`, emitting `OUT_OF_PERIOD_POSTING` across 1-7,
+  8-30 and 31+ day buckets plus `MISSING_EVIDENCE` when `--transactions` is
+  absent), whilst preserving strictly PII-free opaque references and fail-closed
+  blank/duplicate account-code validation (#832).
+
 # v1.5.1
 
 `v1.5.0` was not published after macOS release testing caught `/var`
