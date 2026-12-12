@@ -329,8 +329,11 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--contacts",
                 "--transactions",
                 "--trial-balance",
+                "--account-classes",
                 "--bank-summary",
                 "--as-of",
+                "--period-start",
+                "--period-end",
                 "--stale-days",
                 "--duplicate-window-days",
                 "--concentration-pct",
@@ -1131,20 +1134,31 @@ fn run_health_check(args: &Arguments) -> Result<i32> {
     let contacts = args.optional_path("--contacts");
     let transactions = args.optional_path("--transactions");
     let trial_balance = args.optional_path("--trial-balance");
+    let account_classes = args.optional_path("--account-classes");
     let bank_summary = args.optional_path("--bank-summary");
-    let as_of = match args.0.get("--as-of").and_then(|v| v.last()) {
-        Some(raw) => Some(
-            isodate::date_fromisoformat(raw).ok_or("invalid --as-of date; expected YYYY-MM-DD")?,
-        ),
-        None => None,
+    let parse_opt_date = |flag: &str| -> Result<Option<isodate::Date>> {
+        match args.0.get(flag).and_then(|v| v.last()) {
+            Some(raw) => {
+                Ok(Some(isodate::date_fromisoformat(raw).ok_or_else(|| {
+                    format!("invalid {flag} date; expected YYYY-MM-DD")
+                })?))
+            }
+            None => Ok(None),
+        }
     };
+    let as_of = parse_opt_date("--as-of")?;
+    let period_start = parse_opt_date("--period-start")?;
+    let period_end = parse_opt_date("--period-end")?;
     let hash_key = load_optional_hmac_key(args, "--hash-key-file", "--hash-key-env")?;
     let config = health_check::HealthCheckConfig {
         contacts: contacts.as_deref(),
         transactions: transactions.as_deref(),
         trial_balance: trial_balance.as_deref(),
+        account_classes: account_classes.as_deref(),
         bank_summary: bank_summary.as_deref(),
         as_of,
+        period_start,
+        period_end,
         stale_days: opt_i32(args, "--stale-days", 30)?,
         duplicate_window_days: opt_i32(args, "--duplicate-window-days", 7)?,
         concentration_pct: i128::from(opt_i32(args, "--concentration-pct", 30)?),
