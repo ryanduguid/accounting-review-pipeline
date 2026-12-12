@@ -1,3 +1,10 @@
+# v1.6.1
+
+`v1.6.0` was not published after GitHub's `windows-latest` runner image removed
+`unzip` during `cargo-auditable` installation. `v1.6.1` pins
+`ryanduguid/release-policy` `v0.12.1` (`c86cd151`) and ships all `v1.6.0`
+changes.
+
 # v1.6.0
 
 ## Added
