@@ -110,7 +110,7 @@ commits unreachable from every branch and tag. GitHub refuses a reusable-workflo
 unreachable commit before any job starts, which is how the `review-ready-gate/v0.1.4` tag
 produced no release. Every active root release caller now pins a policy commit that descends
 from the squash-landed Python 3.14 migration: the source-archive caller pins v0.10.0's `e645c9a`
-and the 2 native binary callers pin v0.6.0's `c804e3f`. Earlier releases
+and the 2 native binary callers pin v0.12.1's `c86cd15`. Earlier releases
 pinned `a601f1d`, `0f7ca4c`, `ca5492b`, `d7039ef` and `1058bbf`. The reusable workflows remain reachable at those immutable commits.
 `tools/xtask/tests/consistency.rs` holds the README and the release recipes to whatever the
 callers pin today.
