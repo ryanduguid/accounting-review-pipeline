@@ -186,7 +186,7 @@ Each active release caller uses its own namespaced annotated tag, `<component>/v
 through a root caller pinned to a Release Policy commit. `accounting-excel-toolkit/v*` calls the
 source-archive workflow at v0.10.0's
 `e645c9aec7653b7d01ced6a3745d4ec4452565f2`. `monthly-close-control-plane/v*` and
-`review-ready-gate/v*` call the native binary workflow at v0.6.0's
+`review-ready-gate/v*` call the native binary workflow at v0.12.1's
 `c86cd15102fbf27987a4559ba0128053d2483f8e`, which publishes the command for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.
 One tag publishes exactly one component; the
