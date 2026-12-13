@@ -6,6 +6,9 @@ Do not open a public issue containing exploit details, credentials or client dat
 Include the component directory, the gate or refusal you believe is bypassed and a fabricated
 reproduction.
 
+Discuss the fix and the timing of public disclosure with the maintainer in the
+private advisory. Use only fabricated data in public examples.
+
 Only `packages/xero-trial-balance-export/` may contain OAuth, Xero API, HTTP-client, token or
 Xero-credential handling, and only its own release path may ever reference publishing
 secrets. Every review package, the Excel adapter and the Power BI application consume
