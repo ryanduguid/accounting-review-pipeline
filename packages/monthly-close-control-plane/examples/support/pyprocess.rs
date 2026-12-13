@@ -476,12 +476,27 @@ pub mod tests {
 
     #[cfg(target_os = "linux")]
     fn alive(pid: u32) -> bool {
-        // A killed orphan stays a zombie until init reaps it.
         let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
             return false;
         };
+        live_stat(&stat)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn live_stat(stat: &str) -> bool {
+        // Linux can report X (formerly x) between zombie state Z and removal.
         let state = stat.rsplit(") ").next().unwrap_or("Z");
-        !state.starts_with('Z')
+        !state.starts_with(['Z', 'X', 'x'])
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reaping_a_zombie_does_not_make_it_live_again() {
+        assert!(!live_stat("42 (worker) Z 1"));
+        assert!(!live_stat("42 (worker) X 1"));
+        assert!(!live_stat("42 (worker) x 1"));
+        assert!(live_stat("42 (worker) X) S 1"));
+        assert!(live_stat("42 (worker) R 1"));
     }
 
     #[cfg(all(unix, not(target_os = "linux")))]
