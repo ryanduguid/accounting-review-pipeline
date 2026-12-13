@@ -561,7 +561,7 @@ mod tests {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(&denied)
             .unwrap();
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         // SAFETY: the handle is open and the buffer is a live FILE_DISPOSITION_INFO of
         // the size passed.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
