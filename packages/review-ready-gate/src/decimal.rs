@@ -352,6 +352,9 @@ impl PartialOrd for Decimal {
 }
 
 fn place_point(digits: &str, dotplace: i128, sci: bool) -> (String, String) {
+    // A broken size check must fail the test before the allocator aborts the process.
+    #[cfg(test)]
+    assert!(dotplace.unsigned_abs() <= 1 << 30);
     let len = digits.len() as i128;
     if dotplace <= 0 && (sci || dotplace < 0) {
         (
@@ -495,6 +498,8 @@ fn rescale(value: &Decimal, exp: i128, rounding: Rounding) -> Decimal {
         return finite(value.negative, "0".into(), exp);
     }
     if value.exp >= exp {
+        #[cfg(test)]
+        assert!(value.exp.abs_diff(exp) <= 1 << 30);
         let padded = value.digits.clone() + &"0".repeat((value.exp - exp) as usize);
         return finite(value.negative, padded, exp);
     }
