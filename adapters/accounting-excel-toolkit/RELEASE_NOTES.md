@@ -1,3 +1,20 @@
+# v1.0.3
+
+Released 14 December 2026.
+
+The Power Query and VBA files keep their behaviour.
+
+## Changed
+
+- Simplified the ABN Power Query check (`Fx.ABNIsValid`), the reviewer line in `modWorkpaperFormat.bas`, CSV quoted-field handling (`transactions::csv`), JSON exponent formatting (`aged::json`), decimal digit lookup (`aged::text`) and the native Excel acceptance script, with no change in results (#805).
+- Documented `exceptions.csv` safety and reconciliation guardrails for Excel review in `vba/README.md` (#828).
+- Updated locked dependencies: `serde`, `serde_core` and `serde_derive` from the yanked 1.0.229 to 1.0.230, `serde_json` to 1.0.157 and `sha2` to 0.11.3 (#816, #854).
+- Moved the duplicated test process helper into `tests/common/fork_storm.rs` (#805).
+
+## Known issues
+
+- `CompareFormulaRanges` in `vba/modFormulaCompare.bas` still has no recorded native VBA acceptance.
+
 # v1.0.2
 
 Released 7 December 2026.
