@@ -788,9 +788,49 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
     Assert-True $threwRetain "Expected backup-retention recovery message naming backup path"
     Assert-True (Test-Path -LiteralPath $bak2 -PathType Leaf) "Backup binary was lost when restore failed"
     Assert-True (((& $bak2 --version).Trim()) -ceq "close-control 1.6.0") "Retained backup binary identity mismatch"
-    Write-Pass "File.Replace failure restores original binary or retains backup with explicit recovery path"
 
-    # 18. Hop-by-hop redirect validation and real loopback HTTP redirect tests (S2)
+    # Also exercise failed swap through Install-CloseControl itself so its finally block is verified (I3)
+    $relDir = Join-Path $caseDir "release"
+    $destDir = Join-Path $caseDir "e2e-bin"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    [void][System.IO.Directory]::CreateDirectory($destDir)
+    $e2eExisting = Join-Path $destDir "close-control.exe"
+    [System.IO.File]::Copy($StubOldExe, $e2eExisting, $true)
+    $zp = Join-Path $relDir $ArchiveName
+    Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $retainedBakPath = $null
+    $threwE2eRetain = $false
+    try {
+        Install-CloseControl `
+            -ResolvedVersion $PinnedVersion `
+            -ResolvedInstallDir $destDir `
+            -InstallDirExplicit $true `
+            -OverrideBaseUrl (ConvertTo-FileUri $relDir) `
+            -ReplaceAction {
+                param($src, $dst, $bak)
+                [void]$src
+                [System.IO.File]::Move($dst, $bak)
+                [void][System.IO.Directory]::CreateDirectory($dst)
+                throw [System.IO.IOException]::new("Simulated end-to-end replace failure with blocked destination")
+            }
+    }
+    catch {
+        if ($_.Exception.Message -cmatch "retained at '([^']+)'") {
+            $retainedBakPath = $Matches[1]
+            $threwE2eRetain = $true
+        }
+    }
+    Assert-True $threwE2eRetain "Install-CloseControl did not emit backup-retention recovery message"
+    Assert-True (Test-Path -LiteralPath $retainedBakPath -PathType Leaf) "Install-CloseControl finally block deleted retained backup"
+    Assert-True (((& $retainedBakPath --version).Trim()) -ceq "close-control 1.6.0") "Install-CloseControl retained backup identity mismatch"
+    $e2eStages = @(Get-ChildItem -LiteralPath $destDir -Filter ".close-control.tmp.*" -Force -ErrorAction SilentlyContinue)
+    Assert-True ($e2eStages.Count -eq 0) "Install-CloseControl left staging file behind after swap failure"
+    Write-Pass "File.Replace failure restores original binary or retains backup through Install-CloseControl finally"
+
+    # 18. Hop-by-hop redirect validation and real loopback HTTP redirect tests (S2, S6)
     $httpsOrigin = [System.Uri]"https://github.com/ryanduguid/accounting-review-pipeline/releases/download/monthly-close-control-plane/v1.6.1/SHA256SUMS"
     $goodCdn = Resolve-ValidatedRedirectUri -CurrentUri $httpsOrigin -LocationHeader "https://objects.githubusercontent.com/asset?sig=abc" -RequireHttps $true
     Assert-True ($goodCdn.Scheme -ceq "https") "Valid HTTPS CDN redirect should be accepted"
@@ -804,6 +844,27 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
         try { [void](Resolve-ValidatedRedirectUri -CurrentUri $httpsOrigin -LocationHeader $badLoc -RequireHttps $true) }
         catch { $threwRedir = $true }
         Assert-True $threwRedir "HTTPS redirect to '$badLoc' unexpectedly allowed"
+    }
+
+    # S2: intermediate HTTPS hop must never downgrade to HTTP even when RequireHttps was initially false
+    $threwMidDowngrade = $false
+    try { [void](Resolve-ValidatedRedirectUri -CurrentUri $httpsOrigin -LocationHeader "http://127.0.0.1:8080/downgrade" -RequireHttps $false) }
+    catch { $threwMidDowngrade = $_.Exception.Message -like "*Refusing insecure redirect from HTTPS*" }
+    Assert-True $threwMidDowngrade "Intermediate HTTPS->HTTP downgrade unexpectedly allowed"
+
+    # S6: explicit :80 on 127.0.0.1/localhost (and relative hops from it) allowed, portless http://127.0.0.1/x rejected
+    $port80Origin = [System.Uri]"http://127.0.0.1:80/v1/SHA256SUMS"
+    $relFrom80 = Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader "../v2/SHA256SUMS" -RequireHttps $false
+    Assert-True ($relFrom80.Port -eq 80 -and $relFrom80.AbsolutePath -ceq "/v2/SHA256SUMS") "Relative redirect from explicit :80 should be accepted"
+    $relHop2From80 = Resolve-ValidatedRedirectUri -CurrentUri $relFrom80 -LocationHeader "/v3/SHA256SUMS" -RequireHttps $false
+    Assert-True ($relHop2From80.Port -eq 80 -and $relHop2From80.AbsolutePath -ceq "/v3/SHA256SUMS") "Second relative redirect from explicit :80 should preserve explicit port"
+    $absPort80 = Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader "http://localhost:80/v2/SHA256SUMS" -RequireHttps $false
+    Assert-True ($absPort80.Host -ceq "localhost" -and $absPort80.Port -eq 80) "Absolute localhost:80 redirect should be accepted"
+    foreach ($portlessLoc in @("http://127.0.0.1/x", "http://localhost/x", "//127.0.0.1/x")) {
+        $threwPortless = $false
+        try { [void](Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader $portlessLoc -RequireHttps $false) }
+        catch { $threwPortless = $true }
+        Assert-True $threwPortless "Portless localhost redirect '$portlessLoc' unexpectedly allowed"
     }
 
     $caseDir = Join-Path $WorkRoot "loopback-redirect"

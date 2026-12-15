@@ -169,8 +169,9 @@ function Resolve-ValidatedRedirectUri {
     if (-not [string]::IsNullOrEmpty($targetUri.UserInfo) -or $targetUri.OriginalString -match '\Ahttps?://[^/]*@') {
         throw "Refusing redirect containing userinfo: '$($targetUri.AbsoluteUri)'."
     }
+    $mustUseHttps = $RequireHttps -or [string]::Equals($CurrentUri.Scheme, "https", [System.StringComparison]::OrdinalIgnoreCase)
     $scheme = $targetUri.Scheme.ToLowerInvariant()
-    if ($RequireHttps) {
+    if ($mustUseHttps) {
         if ($scheme -cne "https") {
             throw "Refusing insecure redirect from HTTPS to '${scheme}://'."
         }
@@ -189,8 +190,24 @@ function Resolve-ValidatedRedirectUri {
         if ($targetUri.Host -cne "127.0.0.1" -and $targetUri.Host -cne "localhost") {
             throw "Refusing redirect from localhost HTTP to external host '$($targetUri.Host)'."
         }
-        if ($targetUri.IsDefaultPort -or $targetUri.Port -lt 1 -or $targetUri.Port -gt 65535) {
+        $authoritySource = $CurrentUri.OriginalString
+        $authorityPattern = '\Ahttp://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(/|\?|#|\z)'
+        if ($trimmedLocation -cmatch '\Ahttp://') {
+            $authoritySource = $trimmedLocation
+        }
+        elseif ($trimmedLocation -cmatch '\A//') {
+            $authoritySource = $trimmedLocation
+            $authorityPattern = '\A//(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(/|\?|#|\z)'
+        }
+        if ($authoritySource -cnotmatch $authorityPattern) {
             throw "Refusing redirect to localhost HTTP without an explicit valid port."
+        }
+        $explicitPort = [int]$Matches[2]
+        if ($explicitPort -lt 1 -or $explicitPort -gt 65535 -or $targetUri.Port -ne $explicitPort) {
+            throw "Refusing redirect to localhost HTTP without an explicit valid port."
+        }
+        if ($explicitPort -eq 80) {
+            return [System.Uri]("http://$($targetUri.Host):80$($targetUri.PathAndQuery)")
         }
         return $targetUri
     }
@@ -244,6 +261,12 @@ function Get-ReleaseFile {
                             -CurrentUri $currentUri `
                             -LocationHeader $response.Headers.Location.OriginalString `
                             -RequireHttps $requireHttps
+                        if ([string]::Equals($currentUri.Scheme, "https", [System.StringComparison]::OrdinalIgnoreCase)) {
+                            $requireHttps = $true
+                            [Net.ServicePointManager]::SecurityProtocol = (
+                                [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                            )
+                        }
                         continue
                     }
                     if (-not $response.IsSuccessStatusCode) {
@@ -544,7 +567,8 @@ function Install-CloseControl {
         [bool]$SourceDigestExplicit = $false,
         [string]$PinSignerDigest,
         [bool]$SignerDigestExplicit = $false,
-        [string]$OverrideBaseUrl
+        [string]$OverrideBaseUrl,
+        [scriptblock]$ReplaceAction
     )
 
     Assert-StrictVersion -Value $ResolvedVersion
@@ -638,7 +662,7 @@ function Install-CloseControl {
             catch {
                 throw "Could not replace '$destBin' (the executable may be in use by a running process). Close running close-control processes and re-run install.ps1; existing binary was preserved. Detail: $($_.Exception.Message)"
             }
-            Invoke-SafeBinarySwap -StagePath $stagePath -DestinationPath $destBin -BackupPath $backupPath
+            Invoke-SafeBinarySwap -StagePath $stagePath -DestinationPath $destBin -BackupPath $backupPath -ReplaceAction $ReplaceAction
             $stagePath = $null
             $swapSucceeded = $true
         }
