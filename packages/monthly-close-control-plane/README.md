@@ -27,10 +27,14 @@ in the Accounting Review Pipeline. The `monthly-close-control-plane`
 distribution and `close-control` command remain compatibility identifiers.
 
 `close-control` is a standalone Rust binary. Install from this directory with
-`cargo install --locked --path .`, or download the Linux, macOS or Windows
-(x86_64 or arm64) executable from its `monthly-close-control-plane/v<version>` GitHub
-Release and verify it as [RELEASING.md](RELEASING.md#verify-a-release)
-describes.
+`cargo install --locked --path .`, run the verified user-local installer from a
+checkout ([`install.sh`](install.sh) on Linux and macOS,
+[`install.ps1`](install.ps1) on Windows, passing `--verify-attestation` or
+`-VerifyAttestation` for GitHub provenance verification alongside `SHA256SUMS`
+integrity; direct pinned-tag script downloads apply from the next release tag
+that ships them), or download the Linux, macOS or Windows (x86_64 or arm64)
+executable from its `monthly-close-control-plane/v<version>` GitHub Release and
+verify it as [RELEASING.md](RELEASING.md#verify-a-release) describes.
 
 A small, **review-first** monthly-close control pack for a validated trial-balance export. You point it at a current and a prior trial balance and it hands you an exception pack for close review:
 
