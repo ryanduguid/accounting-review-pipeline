@@ -109,6 +109,29 @@ Download `close-control` (Monthly Close Controls) or `review-ready` (Workpaper R
 
 Download an explicit tag, never `latest`, and verify the archive against the release's signed `SHA256SUMS` and attestations before extracting it, using the recipe in [Monthly Close Controls](packages/monthly-close-control-plane/RELEASING.md#verify-a-release) or [Workpaper Review Gate](packages/review-ready-gate/RELEASING.md#verify-a-release). The archive holds the executable with its `LICENSE`, `NOTICE` and `README.md`; put the executable on your PATH.
 
+For `close-control`, you can also use the verified user-local installer ([`install.sh`](packages/monthly-close-control-plane/install.sh) on Linux and macOS, [`install.ps1`](packages/monthly-close-control-plane/install.ps1) on Windows). Download the installer from a pinned release tag (never mutable `main` and never piped straight into a shell), inspect it and then run it:
+
+Linux and macOS:
+
+```bash
+curl --proto '=https' --proto-redir '=https' -fsSLO \
+  https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v1.6.1/packages/monthly-close-control-plane/install.sh
+less install.sh
+sh install.sh
+```
+
+Windows (PowerShell):
+
+```powershell
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v1.6.1/packages/monthly-close-control-plane/install.ps1 -OutFile install.ps1
+Get-Content install.ps1 | Out-Host -Paging
+.\install.ps1
+```
+
+Each installer fetches the pinned `monthly-close-control-plane/v1.6.1` archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation. `install.sh` and `install.ps1` were added after `monthly-close-control-plane/v1.6.1` was tagged, so until the next tagged release publishes them at that tag URL, run them from a checkout of this repository instead (they still download and verify the published `monthly-close-control-plane/v1.6.1` release assets).
+
+`SHA256SUMS` checks download integrity against the release asset list whilst publisher provenance authentication comes from GitHub's immutable-release and build provenance attestations. Pass `--verify-attestation` (`sh install.sh --verify-attestation`) or `-VerifyAttestation` (`.\install.ps1 -VerifyAttestation`) with the GitHub CLI (`gh`) to verify GitHub provenance attestations for both `SHA256SUMS` and the archive before extraction, or run the full commit-pinned recipe in [RELEASING.md](packages/monthly-close-control-plane/RELEASING.md#verify-a-release).
+
 For another platform, or for the Xero exporter and the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
 
 ## Reproduce the sample pack

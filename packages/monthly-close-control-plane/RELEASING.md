@@ -11,9 +11,10 @@ tag only with the owner's explicit approval for that release.
 ## Before tagging
 
 1. In a reviewed pull request, set the same version in `VERSION`, the
-   `[package] version` in `Cargo.toml` and `Cargo.lock` and `version` in the
-   Claude Code plugin's `.claude-plugin/plugin.json`, and make the first line
-   of `RELEASE_NOTES.md` exactly `# vMAJOR.MINOR.PATCH`. The whole file becomes
+   `[package] version` in `Cargo.toml` and `Cargo.lock`, `version` in the
+   Claude Code plugin's `.claude-plugin/plugin.json`, and the default versions
+   in `install.sh` and `install.ps1`, and make the first line of
+   `RELEASE_NOTES.md` exactly `# vMAJOR.MINOR.PATCH`. The whole file becomes
    the release body.
 2. From this directory, run the component checks:
 

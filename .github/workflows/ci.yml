@@ -590,6 +590,14 @@ jobs:
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo test --locked --release --test release_smoke
+      - name: test the verified Unix release installer
+        if: env.SELECTED == 'true' && runner.os == 'Linux' && matrix.package_dir == 'packages/monthly-close-control-plane'
+        run: bash tests/install_sh_test.sh
+      - name: test the verified Windows release installer
+        if: env.SELECTED == 'true' && runner.os == 'Windows' && matrix.package_dir == 'packages/monthly-close-control-plane'
+        run: |
+          pwsh -NoProfile -NonInteractive -File tests/install_ps1_test.ps1
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/install_ps1_test.ps1
 
       - name: Restore Evatt test binaries for coverage reporting
         if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/evatt')
@@ -690,6 +698,8 @@ jobs:
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: test
         run: cargo test --locked --all-features
+      - name: test the verified Unix release installer
+        run: bash tests/install_sh_test.sh
 
   upload-coverage:
     needs: [changes, rust, python-coverage, windows-workspace]

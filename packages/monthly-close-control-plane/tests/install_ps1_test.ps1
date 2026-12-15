@@ -1,0 +1,571 @@
+# Copyright 2026 Ryan Duguid
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Additional terms under AGPL-3.0 section 7(b): see NOTICE.
+
+# Deterministic offline test suite for packages/monthly-close-control-plane/install.ps1.
+# Fabricates local release ZIP archives and tiny native stub executables; makes zero network calls.
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+    $PSNativeCommandUseErrorActionPreference = $false
+}
+
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$PkgDir = Split-Path -Parent $PSScriptRoot
+$Installer = Join-Path $PkgDir "install.ps1"
+$VersionFile = Join-Path $PkgDir "VERSION"
+$PinnedVersion = (Get-Content -LiteralPath $VersionFile -Raw).Trim()
+
+$CurrentShellExe = (Get-Process -Id $PID).Path
+$CscExe = Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (-not (Test-Path -LiteralPath $CscExe -PathType Leaf)) {
+    $CscExe = Join-Path $env:SystemRoot "Microsoft.NET\Framework\v4.0.30319\csc.exe"
+}
+if (-not (Test-Path -LiteralPath $CscExe -PathType Leaf)) {
+    throw "csc.exe is required to compile tiny local fixture executables for install.ps1 tests."
+}
+
+$WorkRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mccp-install-ps1-test-" + [Guid]::NewGuid().ToString("N"))
+[void][System.IO.Directory]::CreateDirectory($WorkRoot)
+
+$script:PassCount = 0
+
+function Write-Pass {
+    param([string]$Message)
+    $script:PassCount++
+    Write-Output "PASS: $Message"
+}
+
+function Assert-True {
+    param([bool]$Condition, [string]$Message)
+    if (-not $Condition) {
+        throw "ASSERTION FAILED: $Message"
+    }
+}
+
+function Assert-Contains {
+    param([string]$Text, [string]$Expected, [string]$Context)
+    if ($Text -notlike "*$Expected*") {
+        throw "ASSERTION FAILED ($Context): expected output to contain '$Expected', got:`n$Text"
+    }
+}
+
+function New-StubExe {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutputExe,
+        [Parameter(Mandatory = $true)][string]$VersionLine
+    )
+    $srcPath = $OutputExe + ".cs"
+    $escaped = $VersionLine.Replace('\', '\\').Replace('"', '\"')
+    $code = @"
+using System;
+using System.Threading;
+class StubCloseControl {
+    static int Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--hold") {
+            Thread.Sleep(60000);
+            return 0;
+        }
+        if (args.Length == 1 && args[0] == "--version") {
+            Console.WriteLine("$escaped");
+            return 0;
+        }
+        return 1;
+    }
+}
+"@
+    [System.IO.File]::WriteAllText($srcPath, $code, [System.Text.Encoding]::UTF8)
+    $cscOut = & $CscExe /nologo /target:exe /out:$OutputExe $srcPath 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "csc.exe failed building stub exe: $cscOut"
+    }
+    Remove-Item -LiteralPath $srcPath -Force
+}
+
+function New-FakeGhExe {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutputExe
+    )
+    $srcPath = $OutputExe + ".cs"
+    $code = @"
+using System;
+using System.IO;
+class FakeGh {
+    static int Main(string[] args) {
+        var logFile = Environment.GetEnvironmentVariable("FAKE_GH_LOG");
+        if (!string.IsNullOrEmpty(logFile)) {
+            File.AppendAllText(logFile, string.Join(" ", args) + Environment.NewLine);
+        }
+        var codeStr = Environment.GetEnvironmentVariable("FAKE_GH_EXIT");
+        int code = 0;
+        if (!string.IsNullOrEmpty(codeStr)) { int.TryParse(codeStr, out code); }
+        return code;
+    }
+}
+"@
+    [System.IO.File]::WriteAllText($srcPath, $code, [System.Text.Encoding]::UTF8)
+    $cscOut = & $CscExe /nologo /target:exe /out:$OutputExe $srcPath 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "csc.exe failed building fake gh.exe: $cscOut"
+    }
+    Remove-Item -LiteralPath $srcPath -Force
+}
+
+function Add-ZipTextEntry {
+    param(
+        [System.IO.Compression.ZipArchive]$Archive,
+        [string]$EntryName,
+        [string]$Text,
+        [int]$ExternalAttributes = -2119958528 # 0x81A40000 (regular file 0644)
+    )
+    $entry = $Archive.CreateEntry($EntryName)
+    $entry.ExternalAttributes = $ExternalAttributes
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $stream = $entry.Open()
+    try { $stream.Write($bytes, 0, $bytes.Length) }
+    finally { $stream.Dispose() }
+}
+
+function Add-ZipFileEntry {
+    param(
+        [System.IO.Compression.ZipArchive]$Archive,
+        [string]$EntryName,
+        [string]$SourceFile,
+        [int]$ExternalAttributes = -2115174400 # 0x81ED0000 (regular file 0755)
+    )
+    $entry = $Archive.CreateEntry($EntryName)
+    $entry.ExternalAttributes = $ExternalAttributes
+    $bytes = [System.IO.File]::ReadAllBytes($SourceFile)
+    $stream = $entry.Open()
+    try { $stream.Write($bytes, 0, $bytes.Length) }
+    finally { $stream.Dispose() }
+}
+
+function New-ZipFixture {
+    param(
+        [Parameter(Mandatory = $true)][string]$ZipPath,
+        [Parameter(Mandatory = $true)][string]$StubExePath,
+        [string]$Mode = "valid"
+    )
+    if (Test-Path -LiteralPath $ZipPath) {
+        Remove-Item -LiteralPath $ZipPath -Force
+    }
+    $fs = [System.IO.File]::Create($ZipPath)
+    try {
+        $zip = [System.IO.Compression.ZipArchive]::new($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            if ($Mode -ne "missing-bin" -and $Mode -ne "symlink") {
+                Add-ZipFileEntry -Archive $zip -EntryName "close-control.exe" -SourceFile $StubExePath
+            }
+            Add-ZipTextEntry -Archive $zip -EntryName "LICENSE" -Text "AGPL-3.0-or-later`n"
+            Add-ZipTextEntry -Archive $zip -EntryName "NOTICE" -Text "Copyright 2026 Ryan Duguid`n"
+            Add-ZipTextEntry -Archive $zip -EntryName "README.md" -Text "# Monthly Close Controls`n"
+
+            switch ($Mode) {
+                "traversal-slash" { Add-ZipTextEntry -Archive $zip -EntryName "../escape.txt" -Text "escape" }
+                "traversal-backslash" { Add-ZipTextEntry -Archive $zip -EntryName "..\escape.txt" -Text "escape" }
+                "absolute" { Add-ZipTextEntry -Archive $zip -EntryName "/etc/evil" -Text "escape" }
+                "drive" { Add-ZipTextEntry -Archive $zip -EntryName "C:/evil.exe" -Text "escape" }
+                "symlink" {
+                    # 0xA1FF0000 as signed Int32 = -1577123840 (Unix S_IFLNK)
+                    Add-ZipTextEntry -Archive $zip -EntryName "close-control.exe" -Text "target" -ExternalAttributes -1577123840
+                }
+                "reparse" {
+                    # Windows FILE_ATTRIBUTE_REPARSE_POINT (0x0400)
+                    Add-ZipTextEntry -Archive $zip -EntryName "README.md" -Text "reparse" -ExternalAttributes 0x0400
+                }
+                "extra" { Add-ZipTextEntry -Archive $zip -EntryName "unexpected.txt" -Text "surprise" }
+                "valid" { }
+                "missing-bin" { }
+                default { throw "Unknown fixture mode: $Mode" }
+            }
+        }
+        finally {
+            $zip.Dispose()
+        }
+    }
+    finally {
+        $fs.Dispose()
+    }
+}
+
+function Write-Sha256Sums {
+    param(
+        [Parameter(Mandatory = $true)][string]$SumsPath,
+        [Parameter(Mandatory = $true)][string]$ArchiveName,
+        [Parameter(Mandatory = $true)][string]$Digest,
+        [string]$Style = "crlf"
+    )
+    $other = "0" * 64
+    switch ($Style) {
+        "crlf" {
+            $text = "$other  monthly-close-control-plane-1.6.1.zip`r`n$Digest  $ArchiveName`r`n"
+        }
+        "lf-star" {
+            $text = "$other *monthly-close-control-plane-1.6.1.zip`n$Digest *$ArchiveName`n"
+        }
+        "duplicate" {
+            $text = "$Digest  $ArchiveName`r`n$Digest  $ArchiveName`r`n"
+        }
+        "missing" {
+            $text = "$other  monthly-close-control-plane-1.6.1.zip`r`n"
+        }
+        "malformed" {
+            $text = "not-a-valid-hash  $ArchiveName`r`n"
+        }
+        default { throw "Unknown sums style: $Style" }
+    }
+    [System.IO.File]::WriteAllBytes($SumsPath, [System.Text.Encoding]::UTF8.GetBytes($text))
+}
+
+function Invoke-InstallerProcess {
+    param(
+        [string[]]$InstallerArgs,
+        [string]$IsolatedTempDir,
+        [hashtable]$ExtraEnv = @{}
+    )
+    [void][System.IO.Directory]::CreateDirectory($IsolatedTempDir)
+    $savedEnv = @{}
+    $toSet = @{
+        TEMP = $IsolatedTempDir
+        TMP  = $IsolatedTempDir
+    }
+    foreach ($k in $ExtraEnv.Keys) {
+        $toSet[$k] = $ExtraEnv[$k]
+    }
+    foreach ($k in $toSet.Keys) {
+        $savedEnv[$k] = [System.Environment]::GetEnvironmentVariable($k, "Process")
+        [System.Environment]::SetEnvironmentVariable($k, $toSet[$k], "Process")
+    }
+    try {
+        $shellArgs = @("-NoProfile", "-NonInteractive")
+        if ([System.IO.Path]::GetFileNameWithoutExtension($CurrentShellExe) -ieq "powershell") {
+            $shellArgs += @("-ExecutionPolicy", "Bypass")
+        }
+        $shellArgs += @("-File", $Installer)
+        $shellArgs += $InstallerArgs
+
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $output = & $CurrentShellExe @shellArgs 2>&1
+            $exitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $prevEap
+        }
+        return [pscustomobject]@{
+            ExitCode = $exitCode
+            Output   = (($output | ForEach-Object { $_.ToString() }) -join "`n")
+        }
+    }
+    finally {
+        foreach ($k in $savedEnv.Keys) {
+            [System.Environment]::SetEnvironmentVariable($k, $savedEnv[$k], "Process")
+        }
+    }
+}
+
+function Assert-TempDirClean {
+    param([string]$TempDir, [string]$Context)
+    $leftovers = @(Get-ChildItem -LiteralPath $TempDir -Force -ErrorAction SilentlyContinue)
+    if ($leftovers.Count -ne 0) {
+        $names = ($leftovers | ForEach-Object { $_.Name }) -join ', '
+        throw "ASSERTION FAILED: $Context left temporary files behind: $names"
+    }
+}
+
+function To-FileUri {
+    param([string]$DirPath)
+    return ([System.Uri]::new((Resolve-Path -LiteralPath $DirPath).Path)).AbsoluteUri.TrimEnd('/')
+}
+
+try {
+    # Dot-source install.ps1 to inspect host target and unit-test Resolve-CloseControlTarget.
+    . $Installer
+    $HostArch = Get-HostWindowsArchitecture
+    $HostTarget = Resolve-CloseControlTarget -RunningOnWindows $true -Architecture $HostArch
+    $ArchiveName = "monthly-close-control-plane-$PinnedVersion-$HostTarget.zip"
+
+    $StubValidExe = Join-Path $WorkRoot "stub-valid.exe"
+    $StubOldExe = Join-Path $WorkRoot "stub-old.exe"
+    $StubWrongVerExe = Join-Path $WorkRoot "stub-wrong.exe"
+    New-StubExe -OutputExe $StubValidExe -VersionLine "close-control $PinnedVersion"
+    New-StubExe -OutputExe $StubOldExe -VersionLine "close-control 1.6.0"
+    New-StubExe -OutputExe $StubWrongVerExe -VersionLine "close-control 9.9.9"
+
+    # 1. Default version sync against packages/monthly-close-control-plane/VERSION
+    $installerText = [System.IO.File]::ReadAllText($Installer, [System.Text.Encoding]::UTF8)
+    Assert-True ($installerText -cmatch '\[string\]\$Version\s*=\s*"([^"]+)"') "Could not locate default Version parameter in install.ps1"
+    Assert-True ($Matches[1] -ceq $PinnedVersion) "install.ps1 default Version '$($Matches[1])' != VERSION '$PinnedVersion'"
+    Write-Pass "default version matches packages/monthly-close-control-plane/VERSION ($PinnedVersion)"
+
+    # 2. Target resolution matrix (including unsupported arch and non-Windows)
+    Assert-True ((Resolve-CloseControlTarget -RunningOnWindows $true -Architecture "X64") -ceq "x86_64-pc-windows-msvc") "X64 mapping"
+    Assert-True ((Resolve-CloseControlTarget -RunningOnWindows $true -Architecture "AMD64") -ceq "x86_64-pc-windows-msvc") "AMD64 mapping"
+    Assert-True ((Resolve-CloseControlTarget -RunningOnWindows $true -Architecture "Arm64") -ceq "aarch64-pc-windows-msvc") "Arm64 mapping"
+    foreach ($badArch in @("X86", "Arm", "S390x")) {
+        $threw = $false
+        try { [void](Resolve-CloseControlTarget -RunningOnWindows $true -Architecture $badArch) }
+        catch { $threw = $_.Exception.Message -like "*Unsupported Windows architecture*" }
+        Assert-True $threw "Expected unsupported arch error for $badArch"
+    }
+    $threwOs = $false
+    try { [void](Resolve-CloseControlTarget -RunningOnWindows $false -Architecture "X64") }
+    catch { $threwOs = $_.Exception.Message -like "*install.sh*" }
+    Assert-True $threwOs "Expected non-Windows OS rejection"
+    Write-Pass "target resolution accepts X64/Arm64 and fails closed on unsupported OS/arch"
+
+    # 3. Valid install into path with spaces + CRLF SHA256SUMS + clean upgrade
+    $caseDir = Join-Path $WorkRoot "valid-spaces"
+    $relDir = Join-Path $caseDir "release dir with spaces"
+    $destDir = Join-Path $caseDir "install dir with spaces\bin"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    $zipPath = Join-Path $relDir $ArchiveName
+    New-ZipFixture -ZipPath $zipPath -StubExePath $StubValidExe -Mode "valid"
+    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "crlf"
+
+    $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+    Assert-True ($res.ExitCode -eq 0) "Valid install failed (exit $($res.ExitCode)): $($res.Output)"
+    Assert-Contains -Text $res.Output -Expected "Installed close-control $PinnedVersion" -Context "valid-install"
+    $installedExe = Join-Path $destDir "close-control.exe"
+    Assert-True (Test-Path -LiteralPath $installedExe -PathType Leaf) "Installed binary missing"
+    $verOut = (& $installedExe --version).Trim()
+    Assert-True ($verOut -ceq "close-control $PinnedVersion") "Unexpected installed version: $verOut"
+    Assert-TempDirClean -TempDir $tmpDir -Context "valid-install"
+    Write-Pass "valid install with spaces in paths and CRLF SHA256SUMS"
+
+    # 4. LF + '*' SHA256SUMS and in-place replacement of existing binary
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "lf-star"
+    [System.IO.File]::Copy($StubOldExe, $installedExe, $true)
+    $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+    Assert-True ($res.ExitCode -eq 0) "Upgrade install failed: $($res.Output)"
+    Assert-True (((& $installedExe --version).Trim()) -ceq "close-control $PinnedVersion") "Upgrade did not replace binary"
+    $leftoverStage = @(Get-ChildItem -LiteralPath $destDir -Filter ".close-control.*" -Force -ErrorAction SilentlyContinue)
+    Assert-True ($leftoverStage.Count -eq 0) "Upgrade left staging/backup files behind"
+    Assert-TempDirClean -TempDir $tmpDir -Context "upgrade-install"
+    Write-Pass "LF + '*' SHA256SUMS and clean in-place upgrade"
+
+    # 5. Reject invalid versions (including 'latest')
+    foreach ($badVer in @("latest", "v$PinnedVersion", "1.6", "01.6.1", "../1.6.1")) {
+        $res = Invoke-InstallerProcess -InstallerArgs @("-Version", $badVer, "-InstallDir", (Join-Path $WorkRoot "unused")) -IsolatedTempDir (Join-Path $WorkRoot "tmp-badver")
+        Assert-True ($res.ExitCode -ne 0) "Invalid version '$badVer' unexpectedly succeeded"
+        Assert-Contains -Text $res.Output -Expected "Invalid version" -Context "bad-version-$badVer"
+    }
+    Write-Pass "rejects invalid versions including 'latest'"
+
+    # 6. Unavailable release
+    $emptyRel = Join-Path $WorkRoot "empty-rel"
+    $tmpEmpty = Join-Path $WorkRoot "tmp-empty"
+    [void][System.IO.Directory]::CreateDirectory($emptyRel)
+    $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", (Join-Path $WorkRoot "bin-empty"), "-ReleaseBaseUrl", (To-FileUri $emptyRel)) -IsolatedTempDir $tmpEmpty
+    Assert-True ($res.ExitCode -ne 0) "Unavailable release unexpectedly succeeded"
+    Assert-Contains -Text $res.Output -Expected "not found" -Context "unavailable-release"
+    Assert-TempDirClean -TempDir $tmpEmpty -Context "unavailable-release"
+    Write-Pass "unavailable release fails closed and cleans up temp dir"
+
+    # 7. Hash mismatch preserves existing binary
+    $caseDir = Join-Path $WorkRoot "hash-mismatch"
+    $relDir = Join-Path $caseDir "release"
+    $destDir = Join-Path $caseDir "bin"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    [void][System.IO.Directory]::CreateDirectory($destDir)
+    $existingExe = Join-Path $destDir "close-control.exe"
+    [System.IO.File]::Copy($StubOldExe, $existingExe, $true)
+    New-ZipFixture -ZipPath (Join-Path $relDir $ArchiveName) -StubExePath $StubValidExe -Mode "valid"
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest ("a" * 64) -Style "crlf"
+
+    $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+    Assert-True ($res.ExitCode -ne 0) "Hash mismatch unexpectedly succeeded"
+    Assert-Contains -Text $res.Output -Expected "SHA-256 mismatch" -Context "hash-mismatch"
+    Assert-True (((& $existingExe --version).Trim()) -ceq "close-control 1.6.0") "Hash mismatch clobbered existing binary"
+    Assert-TempDirClean -TempDir $tmpDir -Context "hash-mismatch"
+    Write-Pass "hash mismatch fails closed and preserves existing binary"
+
+    # 8. Duplicate, missing and malformed SHA256SUMS
+    foreach ($pair in @(
+            @("duplicate", "appears 2 times"),
+            @("missing", "was not found"),
+            @("malformed", "Malformed SHA256SUMS")
+        )) {
+        $style = $pair[0]
+        $expectedMsg = $pair[1]
+        $caseDir = Join-Path $WorkRoot "sums-$style"
+        $relDir = Join-Path $caseDir "release"
+        $tmpDir = Join-Path $caseDir "tmp"
+        [void][System.IO.Directory]::CreateDirectory($relDir)
+        $zp = Join-Path $relDir $ArchiveName
+        New-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
+        $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+        Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style $style
+
+        $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", (Join-Path $caseDir "bin"), "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+        Assert-True ($res.ExitCode -ne 0) "sums-$style unexpectedly succeeded"
+        Assert-Contains -Text $res.Output -Expected $expectedMsg -Context "sums-$style"
+        Assert-TempDirClean -TempDir $tmpDir -Context "sums-$style"
+    }
+    Write-Pass "rejects duplicate, missing and malformed SHA256SUMS entries"
+
+    # 9. Corrupt ZIP archive with matching SHA256SUMS
+    $caseDir = Join-Path $WorkRoot "corrupt-zip"
+    $relDir = Join-Path $caseDir "release"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    $corruptZip = Join-Path $relDir $ArchiveName
+    [System.IO.File]::WriteAllText($corruptZip, "not a zip archive", [System.Text.Encoding]::UTF8)
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $corruptZip).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", (Join-Path $caseDir "bin"), "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+    Assert-True ($res.ExitCode -ne 0) "Corrupt ZIP unexpectedly succeeded"
+    Assert-TempDirClean -TempDir $tmpDir -Context "corrupt-zip"
+    Write-Pass "corrupt ZIP archive rejected"
+
+    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, extra, missing-bin)
+    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "extra", "missing-bin")) {
+        $caseDir = Join-Path $WorkRoot "malicious-$mode"
+        $relDir = Join-Path $caseDir "release"
+        $destDir = Join-Path $caseDir "bin"
+        $tmpDir = Join-Path $caseDir "tmp"
+        [void][System.IO.Directory]::CreateDirectory($relDir)
+        $zp = Join-Path $relDir $ArchiveName
+        New-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode $mode
+        $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+        Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+        $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+        Assert-True ($res.ExitCode -ne 0) "malicious-$mode unexpectedly succeeded"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $destDir "close-control.exe"))) "malicious-$mode installed binary"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpDir "escape.txt"))) "malicious-$mode escaped temp dir"
+        Assert-TempDirClean -TempDir $tmpDir -Context "malicious-$mode"
+    }
+    Write-Pass "rejects ZIP path traversal, drive/UNC paths, symlinks, reparse points, extra entries and missing binary"
+
+    # 11. Staged version mismatch preserves existing binary
+    $caseDir = Join-Path $WorkRoot "staged-version-mismatch"
+    $relDir = Join-Path $caseDir "release"
+    $destDir = Join-Path $caseDir "bin"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    [void][System.IO.Directory]::CreateDirectory($destDir)
+    $existingExe = Join-Path $destDir "close-control.exe"
+    [System.IO.File]::Copy($StubOldExe, $existingExe, $true)
+    $zp = Join-Path $relDir $ArchiveName
+    New-ZipFixture -ZipPath $zp -StubExePath $StubWrongVerExe -Mode "valid"
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+    Assert-True ($res.ExitCode -ne 0) "staged-version-mismatch unexpectedly succeeded"
+    Assert-Contains -Text $res.Output -Expected "identity mismatch" -Context "staged-version-mismatch"
+    Assert-True (((& $existingExe --version).Trim()) -ceq "close-control 1.6.0") "staged-version-mismatch clobbered existing binary"
+    $leftoverStage = @(Get-ChildItem -LiteralPath $destDir -Filter ".close-control.*" -Force -ErrorAction SilentlyContinue)
+    Assert-True ($leftoverStage.Count -eq 0) "staged-version-mismatch left staging file behind"
+    Assert-TempDirClean -TempDir $tmpDir -Context "staged-version-mismatch"
+    Write-Pass "preserves existing binary and cleans staging file on --version mismatch"
+
+    # 12. Locked running executable replacement fails cleanly and preserves existing binary
+    $caseDir = Join-Path $WorkRoot "locked-running-exe"
+    $relDir = Join-Path $caseDir "release"
+    $destDir = Join-Path $caseDir "bin"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    [void][System.IO.Directory]::CreateDirectory($destDir)
+    $existingExe = Join-Path $destDir "close-control.exe"
+    [System.IO.File]::Copy($StubOldExe, $existingExe, $true)
+    $zp = Join-Path $relDir $ArchiveName
+    New-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $holder = Start-Process -FilePath $existingExe -ArgumentList "--hold" -PassThru -WindowStyle Hidden
+    try {
+        Start-Sleep -Milliseconds 300
+        $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (To-FileUri $relDir)) -IsolatedTempDir $tmpDir
+        Assert-True ($res.ExitCode -ne 0) "Locked running exe replacement unexpectedly succeeded"
+        Assert-Contains -Text $res.Output -Expected "existing binary was preserved" -Context "locked-exe"
+    }
+    finally {
+        if (-not $holder.HasExited) {
+            Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+            $holder.WaitForExit(5000) | Out-Null
+        }
+    }
+    Assert-True (((& $existingExe --version).Trim()) -ceq "close-control 1.6.0") "Locked exe test corrupted existing binary"
+    $leftoverStage = @(Get-ChildItem -LiteralPath $destDir -Filter ".close-control.*" -Force -ErrorAction SilentlyContinue)
+    Assert-True ($leftoverStage.Count -eq 0) "Locked exe failure left staging/backup files behind"
+    Assert-TempDirClean -TempDir $tmpDir -Context "locked-exe"
+    Write-Pass "running/locked executable replacement fails cleanly and preserves existing binary"
+
+    # 13. Optional -VerifyAttestation invokes gh attestation verify and fails closed
+    $caseDir = Join-Path $WorkRoot "attestation"
+    $relDir = Join-Path $caseDir "release"
+    $shimDir = Join-Path $caseDir "shims"
+    $destDir = Join-Path $caseDir "bin"
+    $tmpDir = Join-Path $caseDir "tmp"
+    $logFile = Join-Path $caseDir "gh.log"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    [void][System.IO.Directory]::CreateDirectory($shimDir)
+    New-FakeGhExe -OutputExe (Join-Path $shimDir "gh.exe")
+    $zp = Join-Path $relDir $ArchiveName
+    New-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $srcSha = "1" * 40
+    $sigSha = "2" * 40
+    $extraEnv = @{
+        PATH         = "$shimDir;$env:PATH"
+        FAKE_GH_LOG  = $logFile
+        FAKE_GH_EXIT = "0"
+    }
+    $res = Invoke-InstallerProcess -InstallerArgs @(
+        "-InstallDir", $destDir,
+        "-ReleaseBaseUrl", (To-FileUri $relDir),
+        "-VerifyAttestation",
+        "-SourceDigest", $srcSha,
+        "-SignerDigest", $sigSha
+    ) -IsolatedTempDir $tmpDir -ExtraEnv $extraEnv
+    Assert-True ($res.ExitCode -eq 0) "Attestation pass failed: $($res.Output)"
+    $ghLog = [System.IO.File]::ReadAllText($logFile, [System.Text.Encoding]::UTF8)
+    Assert-Contains -Text $ghLog -Expected "attestation verify" -Context "attestation-log"
+    Assert-Contains -Text $ghLog -Expected "SHA256SUMS" -Context "attestation-sums"
+    Assert-Contains -Text $ghLog -Expected $ArchiveName -Context "attestation-archive"
+    Assert-Contains -Text $ghLog -Expected "--source-ref refs/tags/monthly-close-control-plane/v$PinnedVersion" -Context "attestation-ref"
+    Assert-Contains -Text $ghLog -Expected "--signer-workflow ryanduguid/release-policy/.github/workflows/release-binary.yml" -Context "attestation-workflow"
+    Assert-Contains -Text $ghLog -Expected "--source-digest $srcSha" -Context "attestation-source"
+    Assert-Contains -Text $ghLog -Expected "--signer-digest $sigSha" -Context "attestation-signer"
+
+    $extraEnv["FAKE_GH_EXIT"] = "1"
+    $res = Invoke-InstallerProcess -InstallerArgs @(
+        "-InstallDir", (Join-Path $caseDir "bin-fail"),
+        "-ReleaseBaseUrl", (To-FileUri $relDir),
+        "-VerifyAttestation"
+    ) -IsolatedTempDir $tmpDir -ExtraEnv $extraEnv
+    Assert-True ($res.ExitCode -ne 0) "Attestation failure unexpectedly succeeded"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $caseDir "bin-fail\close-control.exe"))) "Attestation failure installed binary"
+    Assert-TempDirClean -TempDir $tmpDir -Context "attestation-fail"
+    Write-Pass "optional -VerifyAttestation passes expected pins and fails closed on error"
+
+    # 14. Reject insecure remote HTTP override URL
+    $res = Invoke-InstallerProcess -InstallerArgs @(
+        "-InstallDir", (Join-Path $WorkRoot "bin-http"),
+        "-ReleaseBaseUrl", "http://example.invalid/releases"
+    ) -IsolatedTempDir (Join-Path $WorkRoot "tmp-http")
+    Assert-True ($res.ExitCode -ne 0) "Insecure HTTP base URL unexpectedly succeeded"
+    Assert-Contains -Text $res.Output -Expected "Unsupported release base URL" -Context "insecure-http"
+    Write-Pass "rejects non-localhost http:// base URL override"
+
+    Write-Output "All $($script:PassCount) install.ps1 checks passed."
+}
+finally {
+    if (Test-Path -LiteralPath $WorkRoot) {
+        Remove-Item -LiteralPath $WorkRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
