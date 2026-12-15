@@ -862,7 +862,9 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
     Assert-True ($absPort80.Host -ceq "localhost" -and $absPort80.Port -eq 80) "Absolute localhost:80 redirect should be accepted"
     $absUpperPort80 = Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader "HTTP://127.0.0.1:80/v2/SHA256SUMS" -RequireHttps $false
     Assert-True ($absUpperPort80.Host -ceq "127.0.0.1" -and $absUpperPort80.Port -eq 80) "Uppercase HTTP://127.0.0.1:80 redirect should be accepted"
-    foreach ($portlessLoc in @("http://127.0.0.1/x", "http://localhost/x", "HTTP://localhost/x", "Http://127.0.0.1/x", "//127.0.0.1/x", "//localhost/x")) {
+    $schemeRelUpperPort80 = Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader "//LOCALHOST:80/v2/SHA256SUMS" -RequireHttps $false
+    Assert-True ($schemeRelUpperPort80.Host -ceq "localhost" -and $schemeRelUpperPort80.Port -eq 80) "Scheme-relative //LOCALHOST:80 redirect should be accepted"
+    foreach ($portlessLoc in @("http://127.0.0.1/x", "http://localhost/x", "HTTP://localhost/x", "Http://127.0.0.1/x", "//127.0.0.1/x", "//localhost/x", "\/localhost/x", "/\localhost/x", "\\localhost/x", "\/127.0.0.1/x")) {
         $threwPortless = $false
         try { [void](Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader $portlessLoc -RequireHttps $false) }
         catch { $threwPortless = $true }

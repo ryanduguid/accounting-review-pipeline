@@ -158,7 +158,7 @@ function Resolve-ValidatedRedirectUri {
         [Parameter(Mandatory = $true)][string]$LocationHeader,
         [Parameter(Mandatory = $true)][bool]$RequireHttps
     )
-    if ([string]::IsNullOrWhiteSpace($LocationHeader) -or $LocationHeader -match '[\r\n\t]') {
+    if ([string]::IsNullOrWhiteSpace($LocationHeader) -or $LocationHeader -match '[\r\n\t\\]') {
         throw "Refusing redirect with empty or invalid Location header."
     }
     $trimmedLocation = $LocationHeader.Trim()
@@ -189,7 +189,7 @@ function Resolve-ValidatedRedirectUri {
         if ($trimmedLocation -match '\A[A-Za-z][A-Za-z0-9+.-]*:') {
             $authoritySource = $trimmedLocation
         }
-        elseif ($trimmedLocation -match '\A//') {
+        elseif ($trimmedLocation -match '\A[/\\]{2}') {
             $authoritySource = $trimmedLocation
             $authorityPattern = '\A//(127\.0\.0\.1|(?i:localhost)):([1-9][0-9]{0,4})(/|\?|#|\z)'
         }
