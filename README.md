@@ -19,6 +19,8 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15430/badge)](https://www.bestpractices.dev/projects/15430)
 [![SLSA provenance](.github/assets/badges/slsa.svg)](https://github.com/ryanduguid/accounting-review-pipeline/attestations)
 [![VirusTotal](.github/assets/badges/virustotal.svg)](https://github.com/ryanduguid/accounting-review-pipeline/releases)<br>
+[![Weekly dependency audit](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/dependency-audit-weekly.yml/badge.svg?branch=main)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/dependency-audit-weekly.yml)
+[![Dependency status](https://deps.rs/repo/github/ryanduguid/accounting-review-pipeline/status.svg?path=packages/monthly-close-control-plane)](https://deps.rs/repo/github/ryanduguid/accounting-review-pipeline?path=packages/monthly-close-control-plane)
 [![licence: AGPL-3.0-or-later](.github/assets/badges/licence.svg)](LICENSE)
 [![Open in GitHub Codespaces](.github/assets/badges/github.svg)](https://codespaces.new/ryanduguid/accounting-review-pipeline)
 
