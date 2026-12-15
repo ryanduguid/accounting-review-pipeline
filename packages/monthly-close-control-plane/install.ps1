@@ -171,33 +171,27 @@ function Resolve-ValidatedRedirectUri {
     }
     $mustUseHttps = $RequireHttps -or [string]::Equals($CurrentUri.Scheme, "https", [System.StringComparison]::OrdinalIgnoreCase)
     $scheme = $targetUri.Scheme.ToLowerInvariant()
-    if ($mustUseHttps) {
-        if ($scheme -cne "https") {
-            throw "Refusing insecure redirect from HTTPS to '${scheme}://'."
-        }
-        if ([string]::IsNullOrWhiteSpace($targetUri.Host)) {
-            throw "Refusing redirect with missing host."
-        }
-        return $targetUri
-    }
     if ($scheme -ceq "https") {
         if ([string]::IsNullOrWhiteSpace($targetUri.Host)) {
             throw "Refusing redirect with missing host."
         }
         return $targetUri
     }
+    if ($mustUseHttps) {
+        throw "Refusing insecure redirect from HTTPS to '${scheme}://'."
+    }
     if ($scheme -ceq "http") {
         if ($targetUri.Host -cne "127.0.0.1" -and $targetUri.Host -cne "localhost") {
             throw "Refusing redirect from localhost HTTP to external host '$($targetUri.Host)'."
         }
         $authoritySource = $CurrentUri.OriginalString
-        $authorityPattern = '\Ahttp://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(/|\?|#|\z)'
-        if ($trimmedLocation -cmatch '\Ahttp://') {
+        $authorityPattern = '\A(?i:http)://(127\.0\.0\.1|(?i:localhost)):([1-9][0-9]{0,4})(/|\?|#|\z)'
+        if ($trimmedLocation -match '\A[A-Za-z][A-Za-z0-9+.-]*:') {
             $authoritySource = $trimmedLocation
         }
-        elseif ($trimmedLocation -cmatch '\A//') {
+        elseif ($trimmedLocation -match '\A//') {
             $authoritySource = $trimmedLocation
-            $authorityPattern = '\A//(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(/|\?|#|\z)'
+            $authorityPattern = '\A//(127\.0\.0\.1|(?i:localhost)):([1-9][0-9]{0,4})(/|\?|#|\z)'
         }
         if ($authoritySource -cnotmatch $authorityPattern) {
             throw "Refusing redirect to localhost HTTP without an explicit valid port."

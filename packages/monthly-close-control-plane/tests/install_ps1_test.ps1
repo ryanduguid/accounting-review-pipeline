@@ -46,7 +46,7 @@ function Assert-True {
     }
 }
 
-function Assert-Contains {
+function Assert-Substring {
     param([string]$Text, [string]$Expected, [string]$Context)
     if ($Text -notlike "*$Expected*") {
         throw "ASSERTION FAILED ($Context): expected output to contain '$Expected', got:`n$Text"
@@ -267,7 +267,7 @@ function Write-ZipFixture {
     }
 }
 
-function Write-Sha256Sums {
+function Write-Sha256Manifest {
     param(
         [Parameter(Mandatory = $true)][string]$SumsPath,
         [Parameter(Mandatory = $true)][string]$ArchiveName,
@@ -403,11 +403,11 @@ try {
     $zipPath = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zipPath -StubExePath $StubValidExe -Mode "valid"
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "crlf"
 
     $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
     Assert-True ($res.ExitCode -eq 0) "Valid install failed (exit $($res.ExitCode)): $($res.Output)"
-    Assert-Contains -Text $res.Output -Expected "Installed close-control $PinnedVersion" -Context "valid-install"
+    Assert-Substring -Text $res.Output -Expected "Installed close-control $PinnedVersion" -Context "valid-install"
     $installedExe = Join-Path $destDir "close-control.exe"
     Assert-True (Test-Path -LiteralPath $installedExe -PathType Leaf) "Installed binary missing"
     $verOut = (& $installedExe --version).Trim()
@@ -416,7 +416,7 @@ try {
     Write-Pass "valid install with spaces in paths and CRLF SHA256SUMS"
 
     # 4. LF + '*' SHA256SUMS and in-place replacement of existing binary
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "lf-star"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "lf-star"
     [System.IO.File]::Copy($StubOldExe, $installedExe, $true)
     $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
     Assert-True ($res.ExitCode -eq 0) "Upgrade install failed: $($res.Output)"
@@ -430,7 +430,7 @@ try {
     foreach ($badVer in @("latest", "v$PinnedVersion", "1.6", "01.6.1", "../1.6.1")) {
         $res = Invoke-InstallerProcess -InstallerArgs @("-Version", $badVer, "-InstallDir", (Join-Path $WorkRoot "unused")) -IsolatedTempDir (Join-Path $WorkRoot "tmp-badver")
         Assert-True ($res.ExitCode -ne 0) "Invalid version '$badVer' unexpectedly succeeded"
-        Assert-Contains -Text $res.Output -Expected "Invalid version" -Context "bad-version-$badVer"
+        Assert-Substring -Text $res.Output -Expected "Invalid version" -Context "bad-version-$badVer"
     }
     Write-Pass "rejects invalid versions including 'latest'"
 
@@ -440,7 +440,7 @@ try {
     [void][System.IO.Directory]::CreateDirectory($emptyRel)
     $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", (Join-Path $WorkRoot "bin-empty"), "-ReleaseBaseUrl", (ConvertTo-FileUri $emptyRel)) -IsolatedTempDir $tmpEmpty
     Assert-True ($res.ExitCode -ne 0) "Unavailable release unexpectedly succeeded"
-    Assert-Contains -Text $res.Output -Expected "not found" -Context "unavailable-release"
+    Assert-Substring -Text $res.Output -Expected "not found" -Context "unavailable-release"
     Assert-TempDirClean -TempDir $tmpEmpty -Context "unavailable-release"
     Write-Pass "unavailable release fails closed and cleans up temp dir"
 
@@ -454,11 +454,11 @@ try {
     $existingExe = Join-Path $destDir "close-control.exe"
     [System.IO.File]::Copy($StubOldExe, $existingExe, $true)
     Write-ZipFixture -ZipPath (Join-Path $relDir $ArchiveName) -StubExePath $StubValidExe -Mode "valid"
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest ("a" * 64) -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest ("a" * 64) -Style "crlf"
 
     $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
     Assert-True ($res.ExitCode -ne 0) "Hash mismatch unexpectedly succeeded"
-    Assert-Contains -Text $res.Output -Expected "SHA-256 mismatch" -Context "hash-mismatch"
+    Assert-Substring -Text $res.Output -Expected "SHA-256 mismatch" -Context "hash-mismatch"
     Assert-True (((& $existingExe --version).Trim()) -ceq "close-control 1.6.0") "Hash mismatch clobbered existing binary"
     Assert-TempDirClean -TempDir $tmpDir -Context "hash-mismatch"
     Write-Pass "hash mismatch fails closed and preserves existing binary"
@@ -478,11 +478,11 @@ try {
         $zp = Join-Path $relDir $ArchiveName
         Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
         $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-        Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style $style
+        Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style $style
 
         $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", (Join-Path $caseDir "bin"), "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
         Assert-True ($res.ExitCode -ne 0) "sums-$style unexpectedly succeeded"
-        Assert-Contains -Text $res.Output -Expected $expectedMsg -Context "sums-$style"
+        Assert-Substring -Text $res.Output -Expected $expectedMsg -Context "sums-$style"
         Assert-TempDirClean -TempDir $tmpDir -Context "sums-$style"
     }
     Write-Pass "rejects duplicate, missing and malformed SHA256SUMS entries"
@@ -495,7 +495,7 @@ try {
     $corruptZip = Join-Path $relDir $ArchiveName
     [System.IO.File]::WriteAllText($corruptZip, "not a zip archive", [System.Text.Encoding]::UTF8)
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $corruptZip).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", (Join-Path $caseDir "bin"), "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
     Assert-True ($res.ExitCode -ne 0) "Corrupt ZIP unexpectedly succeeded"
@@ -512,7 +512,7 @@ try {
         $zp = Join-Path $relDir $ArchiveName
         Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode $mode
         $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-        Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+        Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
         $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
         Assert-True ($res.ExitCode -ne 0) "malicious-$mode unexpectedly succeeded"
@@ -534,11 +534,11 @@ try {
     $zp = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zp -StubExePath $StubWrongVerExe -Mode "valid"
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
     Assert-True ($res.ExitCode -ne 0) "staged-version-mismatch unexpectedly succeeded"
-    Assert-Contains -Text $res.Output -Expected "identity mismatch" -Context "staged-version-mismatch"
+    Assert-Substring -Text $res.Output -Expected "identity mismatch" -Context "staged-version-mismatch"
     Assert-True (((& $existingExe --version).Trim()) -ceq "close-control 1.6.0") "staged-version-mismatch clobbered existing binary"
     $leftoverStage = @(Get-ChildItem -LiteralPath $destDir -Filter ".close-control.*" -Force -ErrorAction SilentlyContinue)
     Assert-True ($leftoverStage.Count -eq 0) "staged-version-mismatch left staging file behind"
@@ -557,14 +557,14 @@ try {
     $zp = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $holder = Start-Process -FilePath $existingExe -ArgumentList "--hold" -PassThru -WindowStyle Hidden
     try {
         Start-Sleep -Milliseconds 300
         $res = Invoke-InstallerProcess -InstallerArgs @("-InstallDir", $destDir, "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir)) -IsolatedTempDir $tmpDir
         Assert-True ($res.ExitCode -ne 0) "Locked running exe replacement unexpectedly succeeded"
-        Assert-Contains -Text $res.Output -Expected "existing binary was preserved" -Context "locked-exe"
+        Assert-Substring -Text $res.Output -Expected "existing binary was preserved" -Context "locked-exe"
     }
     finally {
         if (-not $holder.HasExited) {
@@ -591,7 +591,7 @@ try {
     $zp = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $srcSha = "1" * 40
     $sigSha = "2" * 40
@@ -609,13 +609,13 @@ try {
     ) -IsolatedTempDir $tmpDir -ExtraEnv $extraEnv
     Assert-True ($res.ExitCode -eq 0) "Attestation pass failed: $($res.Output)"
     $ghLog = [System.IO.File]::ReadAllText($logFile, [System.Text.Encoding]::UTF8)
-    Assert-Contains -Text $ghLog -Expected "attestation verify" -Context "attestation-log"
-    Assert-Contains -Text $ghLog -Expected "SHA256SUMS" -Context "attestation-sums"
-    Assert-Contains -Text $ghLog -Expected $ArchiveName -Context "attestation-archive"
-    Assert-Contains -Text $ghLog -Expected "--source-ref refs/tags/monthly-close-control-plane/v$PinnedVersion" -Context "attestation-ref"
-    Assert-Contains -Text $ghLog -Expected "--signer-workflow ryanduguid/release-policy/.github/workflows/release-binary.yml" -Context "attestation-workflow"
-    Assert-Contains -Text $ghLog -Expected "--source-digest $srcSha" -Context "attestation-source"
-    Assert-Contains -Text $ghLog -Expected "--signer-digest $sigSha" -Context "attestation-signer"
+    Assert-Substring -Text $ghLog -Expected "attestation verify" -Context "attestation-log"
+    Assert-Substring -Text $ghLog -Expected "SHA256SUMS" -Context "attestation-sums"
+    Assert-Substring -Text $ghLog -Expected $ArchiveName -Context "attestation-archive"
+    Assert-Substring -Text $ghLog -Expected "--source-ref refs/tags/monthly-close-control-plane/v$PinnedVersion" -Context "attestation-ref"
+    Assert-Substring -Text $ghLog -Expected "--signer-workflow ryanduguid/release-policy/.github/workflows/release-binary.yml" -Context "attestation-workflow"
+    Assert-Substring -Text $ghLog -Expected "--source-digest $srcSha" -Context "attestation-source"
+    Assert-Substring -Text $ghLog -Expected "--signer-digest $sigSha" -Context "attestation-signer"
 
     $extraEnv["FAKE_GH_EXIT"] = "1"
     $res = Invoke-InstallerProcess -InstallerArgs @(
@@ -651,7 +651,7 @@ try {
         "-VerifyAttestation"
     ) -IsolatedTempDir $tmpDir -ExtraEnv @{ PATH = $noGhPath }
     Assert-True ($res.ExitCode -ne 0) "Attestation without gh unexpectedly succeeded"
-    Assert-Contains -Text $res.Output -Expected "requires the GitHub CLI (gh)" -Context "attestation-no-gh"
+    Assert-Substring -Text $res.Output -Expected "requires the GitHub CLI (gh)" -Context "attestation-no-gh"
     Assert-TempDirClean -TempDir $tmpDir -Context "attestation-no-gh"
     Write-Pass "optional -VerifyAttestation passes expected pins and fails closed on error or missing gh"
 
@@ -718,7 +718,7 @@ try {
     $zp = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $pwdScript = Join-Path $caseDir "run-pwd.ps1"
     $relUri = ConvertTo-FileUri $relDir
@@ -799,7 +799,7 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
     $zp = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $retainedBakPath = $null
     $threwE2eRetain = $false
@@ -860,7 +860,9 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
     Assert-True ($relHop2From80.Port -eq 80 -and $relHop2From80.AbsolutePath -ceq "/v3/SHA256SUMS") "Second relative redirect from explicit :80 should preserve explicit port"
     $absPort80 = Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader "http://localhost:80/v2/SHA256SUMS" -RequireHttps $false
     Assert-True ($absPort80.Host -ceq "localhost" -and $absPort80.Port -eq 80) "Absolute localhost:80 redirect should be accepted"
-    foreach ($portlessLoc in @("http://127.0.0.1/x", "http://localhost/x", "//127.0.0.1/x")) {
+    $absUpperPort80 = Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader "HTTP://127.0.0.1:80/v2/SHA256SUMS" -RequireHttps $false
+    Assert-True ($absUpperPort80.Host -ceq "127.0.0.1" -and $absUpperPort80.Port -eq 80) "Uppercase HTTP://127.0.0.1:80 redirect should be accepted"
+    foreach ($portlessLoc in @("http://127.0.0.1/x", "http://localhost/x", "HTTP://localhost/x", "Http://127.0.0.1/x", "//127.0.0.1/x", "//localhost/x")) {
         $threwPortless = $false
         try { [void](Resolve-ValidatedRedirectUri -CurrentUri $port80Origin -LocationHeader $portlessLoc -RequireHttps $false) }
         catch { $threwPortless = $true }
@@ -874,7 +876,7 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
     $zp = Join-Path $relDir $ArchiveName
     Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
     $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
-    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+    Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
 
     $serverExe = Join-Path $caseDir "loopback-server.exe"
     Write-LoopbackRedirectServerExe -OutputExe $serverExe
@@ -894,7 +896,7 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
             "-ReleaseBaseUrl", "http://127.0.0.1:$port/evil-redirect"
         ) -IsolatedTempDir $tmpDir
         Assert-True ($res.ExitCode -ne 0) "Forbidden redirect hop unexpectedly succeeded"
-        Assert-Contains -Text $res.Output -Expected "Refusing redirect" -Context "evil-redirect"
+        Assert-Substring -Text $res.Output -Expected "Refusing redirect" -Context "evil-redirect"
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $caseDir "bin-evil\close-control.exe"))) "Evil redirect installed binary"
         Assert-TempDirClean -TempDir $tmpDir -Context "evil-redirect"
 
@@ -904,7 +906,7 @@ Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
             "-ReleaseBaseUrl", "http://127.0.0.1:$port/loop"
         ) -IsolatedTempDir $tmpDir
         Assert-True ($res.ExitCode -ne 0) "Redirect loop unexpectedly succeeded"
-        Assert-Contains -Text $res.Output -Expected "Too many redirects" -Context "redirect-loop"
+        Assert-Substring -Text $res.Output -Expected "Too many redirects" -Context "redirect-loop"
         Assert-TempDirClean -TempDir $tmpDir -Context "redirect-loop"
 
         # Valid bounded localhost redirect succeeds end-to-end
