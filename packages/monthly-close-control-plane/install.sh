@@ -26,6 +26,14 @@ SIGNER_DIGEST=""
 BASE_URL_OVERRIDE="${CLOSE_CONTROL_RELEASE_BASE_URL:-}"
 TMP_DIR=""
 STAGE_PATH=""
+INSTALL_DIR_SET=0
+SOURCE_DIGEST_SET=0
+SIGNER_DIGEST_SET=0
+
+CR="$(printf '\r')"
+NL="$(printf '\nX')"
+NL="${NL%X}"
+TAB="$(printf '\t')"
 
 die() {
     printf 'error: %s\n' "$1" >&2
@@ -54,12 +62,8 @@ EOF
 }
 
 cleanup() {
-    if [ -n "$STAGE_PATH" ] && [ -e "$STAGE_PATH" ]; then
-        rm -f -- "$STAGE_PATH"
-    fi
-    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
-        rm -rf -- "$TMP_DIR"
-    fi
+    [ -z "$STAGE_PATH" ] || rm -f -- "$STAGE_PATH"
+    [ -z "$TMP_DIR" ] || rm -rf -- "$TMP_DIR"
 }
 
 validate_version() {
@@ -109,6 +113,17 @@ to_lower() {
     printf '%s' "$1" | tr 'A-F' 'a-f'
 }
 
+validate_safe_dir() {
+    label="$1"
+    value="$2"
+    [ -n "$value" ] || die "${label} must not be empty."
+    case "$value" in
+        -*|*"$CR"*|*"$NL"*)
+            die "Invalid ${label}: leading '-' and control newlines are not permitted."
+            ;;
+    esac
+}
+
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -124,10 +139,12 @@ parse_args() {
             --install-dir)
                 [ "$#" -ge 2 ] || die "--install-dir requires a value."
                 INSTALL_DIR="$2"
+                INSTALL_DIR_SET=1
                 shift 2
                 ;;
             --install-dir=*)
                 INSTALL_DIR="${1#--install-dir=}"
+                INSTALL_DIR_SET=1
                 shift
                 ;;
             --verify-attestation)
@@ -137,19 +154,23 @@ parse_args() {
             --source-digest)
                 [ "$#" -ge 2 ] || die "--source-digest requires a value."
                 SOURCE_DIGEST="$2"
+                SOURCE_DIGEST_SET=1
                 shift 2
                 ;;
             --source-digest=*)
                 SOURCE_DIGEST="${1#--source-digest=}"
+                SOURCE_DIGEST_SET=1
                 shift
                 ;;
             --signer-digest)
                 [ "$#" -ge 2 ] || die "--signer-digest requires a value."
                 SIGNER_DIGEST="$2"
+                SIGNER_DIGEST_SET=1
                 shift 2
                 ;;
             --signer-digest=*)
                 SIGNER_DIGEST="${1#--signer-digest=}"
+                SIGNER_DIGEST_SET=1
                 shift
                 ;;
             -h|--help)
@@ -163,19 +184,24 @@ parse_args() {
     done
 
     validate_version "$VERSION"
-    if [ -n "$SOURCE_DIGEST" ]; then
+    if [ "$SOURCE_DIGEST_SET" -eq 1 ]; then
+        [ -n "$SOURCE_DIGEST" ] || die "--source-digest must not be empty."
         validate_hex "--source-digest" "$SOURCE_DIGEST" 40
         SOURCE_DIGEST="$(to_lower "$SOURCE_DIGEST")"
     fi
-    if [ -n "$SIGNER_DIGEST" ]; then
+    if [ "$SIGNER_DIGEST_SET" -eq 1 ]; then
+        [ -n "$SIGNER_DIGEST" ] || die "--signer-digest must not be empty."
         validate_hex "--signer-digest" "$SIGNER_DIGEST" 40
         SIGNER_DIGEST="$(to_lower "$SIGNER_DIGEST")"
     fi
 
-    if [ -z "$INSTALL_DIR" ]; then
+    if [ "$INSTALL_DIR_SET" -eq 1 ]; then
+        validate_safe_dir "--install-dir" "$INSTALL_DIR"
+    else
         if [ -z "${HOME:-}" ]; then
             die "HOME is not set; pass --install-dir <DIR>."
         fi
+        validate_safe_dir "HOME" "$HOME"
         INSTALL_DIR="${HOME%/}/.local/bin"
     fi
 }
@@ -218,14 +244,58 @@ resolve_base_url() {
         return
     fi
 
-    cr="$(printf '\r')"
-    nl="$(printf '\nX')"
-    nl="${nl%X}"
     case "$BASE_URL_OVERRIDE" in
-        -*|*"$cr"*|*"$nl"*)
+        -*|*"$CR"*|*"$NL"*|*"$TAB"*|*"?"*|*"#"*)
             die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL."
             ;;
-        https://*|file:///*|http://127.0.0.1:*|http://localhost:*)
+    esac
+
+    case "$BASE_URL_OVERRIDE" in
+        file:////*)
+            die "Unsupported CLOSE_CONTROL_RELEASE_BASE_URL: UNC/network file:// URLs are not permitted."
+            ;;
+        file:///?*)
+            BASE_URL="${BASE_URL_OVERRIDE%/}"
+            ;;
+        https://*)
+            case "$BASE_URL_OVERRIDE" in
+                *" "*|*"@"*)
+                    die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL: whitespace and userinfo are not permitted."
+                    ;;
+            esac
+            rest="${BASE_URL_OVERRIDE#https://}"
+            authority="${rest%%/*}"
+            case "$authority" in
+                ''|:*|.*)
+                    die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL: missing host."
+                    ;;
+            esac
+            BASE_URL="${BASE_URL_OVERRIDE%/}"
+            ;;
+        http://127.0.0.1:*|http://localhost:*)
+            case "$BASE_URL_OVERRIDE" in
+                *" "*|*"@"*)
+                    die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL: whitespace and userinfo are not permitted."
+                    ;;
+            esac
+            rest="${BASE_URL_OVERRIDE#http://}"
+            authority="${rest%%/*}"
+            host="${authority%%:*}"
+            port="${authority#*:}"
+            if [ "$host" != "127.0.0.1" ] && [ "$host" != "localhost" ]; then
+                die "Unsupported CLOSE_CONTROL_RELEASE_BASE_URL host: ${host}"
+            fi
+            if [ "$authority" = "$host" ]; then
+                die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL: explicit port is required for localhost HTTP."
+            fi
+            case "$port" in
+                ''|0*|*[!0-9]*)
+                    die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL port: ${port}"
+                    ;;
+            esac
+            if [ "${#port}" -gt 5 ] || [ "$port" -gt 65535 ]; then
+                die "Invalid CLOSE_CONTROL_RELEASE_BASE_URL port: ${port}"
+            fi
             BASE_URL="${BASE_URL_OVERRIDE%/}"
             ;;
         *)
@@ -293,12 +363,11 @@ verify_checksum() {
     archive_path="$2"
     expected_name="$3"
 
-    cr="$(printf '\r')"
     match_count=0
     expected_hash=""
 
     while IFS= read -r raw_line || [ -n "$raw_line" ]; do
-        line="${raw_line%"$cr"}"
+        line="${raw_line%"$CR"}"
         if [ -z "$line" ]; then
             continue
         fi
@@ -382,12 +451,11 @@ inspect_and_extract() {
     license_count=0
     notice_count=0
     readme_count=0
-    cr="$(printf '\r')"
 
     while IFS= read -r member || [ -n "$member" ]; do
         list_count=$((list_count + 1))
         case "$member" in
-            ''|/*|\\*|*\\*|[A-Za-z]:*|*"$cr"*|..|../*|*/..|*/../*)
+            ''|/*|\\*|*\\*|[A-Za-z]:*|*"$CR"*|..|../*|*/..|*/../*)
                 die "Unsafe archive member path rejected: ${member}"
                 ;;
             "$BINARY_NAME")
@@ -447,10 +515,9 @@ inspect_and_extract() {
 verify_binary_version() {
     bin_path="$1"
     expected_output="${BINARY_NAME} ${VERSION}"
-    cr="$(printf '\r')"
     actual_output="$("$bin_path" --version 2>&1)" \
         || die "Installed binary verification failed (${bin_path} --version exited non-zero)."
-    actual_output="${actual_output%"$cr"}"
+    actual_output="${actual_output%"$CR"}"
     if [ "$actual_output" != "$expected_output" ]; then
         die "Installed binary identity mismatch: expected '${expected_output}', got '${actual_output}'."
     fi
@@ -459,17 +526,24 @@ verify_binary_version() {
 install_binary() {
     extracted_bin="$1"
     dest_dir="${INSTALL_DIR%/}"
-    [ -n "$dest_dir" ] || dest_dir="/"
-    dest_bin="${dest_dir}/${BINARY_NAME}"
+    if [ -z "$dest_dir" ]; then
+        dest_dir="/"
+        dest_bin="/${BINARY_NAME}"
+        stage_template="/.${BINARY_NAME}.tmp.XXXXXX"
+    else
+        dest_bin="${dest_dir}/${BINARY_NAME}"
+        stage_template="${dest_dir}/.${BINARY_NAME}.tmp.XXXXXX"
+    fi
 
     mkdir -p -- "$dest_dir" || die "Failed to create install directory: ${dest_dir}"
     [ -d "$dest_dir" ] || die "Install destination is not a directory: ${dest_dir}"
     [ -w "$dest_dir" ] || die "Install directory is not writable: ${dest_dir}"
+    [ ! -d "$dest_bin" ] || die "Install destination '${dest_bin}' is a directory; refusing to overwrite."
 
-    STAGE_PATH="$(mktemp "${dest_dir}/.${BINARY_NAME}.tmp.XXXXXX")" \
+    STAGE_PATH="$(mktemp "$stage_template")" \
         || die "Failed to create staging file in ${dest_dir}."
     cp -- "$extracted_bin" "$STAGE_PATH" || die "Failed to stage ${BINARY_NAME}."
-    chmod 0755 -- "$STAGE_PATH" || die "Failed to set executable mode on staged ${BINARY_NAME}."
+    chmod -- 0755 "$STAGE_PATH" || die "Failed to set executable mode on staged ${BINARY_NAME}."
 
     verify_binary_version "$STAGE_PATH"
 
@@ -497,8 +571,14 @@ main() {
 
     umask 077
     tmp_root="${TMPDIR:-/tmp}"
+    validate_safe_dir "TMPDIR" "$tmp_root"
     tmp_root="${tmp_root%/}"
-    TMP_DIR="$(mktemp -d "${tmp_root}/close-control-install.XXXXXX")" \
+    if [ -z "$tmp_root" ]; then
+        tmp_template="/close-control-install.XXXXXX"
+    else
+        tmp_template="${tmp_root}/close-control-install.XXXXXX"
+    fi
+    TMP_DIR="$(mktemp -d "$tmp_template")" \
         || die "Failed to create temporary working directory."
 
     trap cleanup EXIT

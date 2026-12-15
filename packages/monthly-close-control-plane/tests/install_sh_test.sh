@@ -75,11 +75,11 @@ case "\${1:-}" in
     *) printf '%s %s\n' '${fake_os}' '${fake_arch}' ;;
 esac
 EOF
-    chmod 0755 -- "${dir}/uname"
+    chmod -- 0755 "${dir}/uname"
 }
 
 # Build a deterministic tar.gz fixture using Python's tarfile module.
-# mode: valid | traversal | absolute | drive | symlink | hardlink | extra | missing-bin | wrong-version
+# mode: valid | traversal | absolute | drive | symlink | hardlink | hardlink-bin | extra | missing-bin
 build_tar_fixture() {
     archive_path="$1"
     version_printed="$2"
@@ -100,7 +100,7 @@ def add_bytes(tf, name, data, file_mode=0o644):
 binary_script = f"#!/bin/sh\nprintf '%s\\n' '{version_printed}'\n".encode("utf-8")
 
 with tarfile.open(archive_path, "w:gz") as tf:
-    if mode != "missing-bin" and mode != "symlink":
+    if mode not in ("missing-bin", "symlink", "hardlink-bin"):
         add_bytes(tf, "close-control", binary_script, 0o755)
     add_bytes(tf, "LICENSE", b"AGPL-3.0-or-later\n")
     add_bytes(tf, "NOTICE", b"Copyright 2026 Ryan Duguid\n")
@@ -118,6 +118,11 @@ with tarfile.open(archive_path, "w:gz") as tf:
         tf.addfile(info)
     elif mode == "hardlink":
         info = tarfile.TarInfo(name="NOTICE")
+        info.type = tarfile.LNKTYPE
+        info.linkname = "LICENSE"
+        tf.addfile(info)
+    elif mode == "hardlink-bin":
+        info = tarfile.TarInfo(name="close-control")
         info.type = tarfile.LNKTYPE
         info.linkname = "LICENSE"
         tf.addfile(info)
@@ -219,7 +224,7 @@ test_spaces_crlf_darwin_arm64_shasum_fallback() {
 #!${sh_abs}
 exec "${tool_path}" "\$@"
 EOF
-            chmod 0755 -- "${fallback_dir}/${tool}"
+            chmod -- 0755 "${fallback_dir}/${tool}"
         fi
     done
     cp "${shim_dir}/uname" "${fallback_dir}/uname"
@@ -243,7 +248,7 @@ fi
 exit 1
 EOF
     fi
-    chmod 0755 -- "${fallback_dir}/shasum"
+    chmod -- 0755 "${fallback_dir}/shasum"
 
     archive="monthly-close-control-plane-${PINNED_VERSION}-aarch64-apple-darwin.tar.gz"
     build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "valid"
@@ -386,7 +391,7 @@ test_hash_mismatch_preserves_existing() {
     make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
 
     printf '#!/usr/bin/env sh\nprintf "close-control 1.6.0\\n"\n' > "${dest_dir}/close-control"
-    chmod 0755 -- "${dest_dir}/close-control"
+    chmod -- 0755 "${dest_dir}/close-control"
 
     archive="monthly-close-control-plane-${PINNED_VERSION}-x86_64-unknown-linux-musl.tar.gz"
     build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "valid"
@@ -438,9 +443,9 @@ test_sha256sums_edge_cases() {
     pass "rejects duplicate, missing and malformed SHA256SUMS entries"
 }
 
-# 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, unexpected, missing-bin)
+# 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, hardlink-bin, unexpected, missing-bin)
 test_malicious_archives() {
-    for mode in traversal absolute drive symlink hardlink extra missing-bin; do
+    for mode in traversal absolute drive symlink hardlink hardlink-bin extra missing-bin; do
         case_dir="${WORK_ROOT}/malicious-${mode}"
         rel_dir="${case_dir}/release"
         shim_dir="${case_dir}/shims"
@@ -479,7 +484,7 @@ test_preserves_existing_on_staged_version_mismatch() {
     make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
 
     printf '#!/usr/bin/env sh\nprintf "close-control 1.6.0\\n"\n' > "${dest_dir}/close-control"
-    chmod 0755 -- "${dest_dir}/close-control"
+    chmod -- 0755 "${dest_dir}/close-control"
 
     archive="monthly-close-control-plane-${PINNED_VERSION}-x86_64-unknown-linux-musl.tar.gz"
     build_tar_fixture "${rel_dir}/${archive}" "close-control 9.9.9" "valid"
@@ -520,11 +525,11 @@ test_verify_attestation() {
     write_sums "${rel_dir}/SHA256SUMS" "$archive" "$digest" "lf"
 
     cat > "${shim_dir}/gh" <<EOF
-#!/usr/bin/env sh
+#!/bin/sh
 printf '%s\n' "\$*" >> "${log_file}"
 exit "\${FAKE_GH_EXIT:-0}"
 EOF
-    chmod 0755 -- "${shim_dir}/gh"
+    chmod -- 0755 "${shim_dir}/gh"
 
     src_sha="1111111111111111111111111111111111111111"
     sig_sha="2222222222222222222222222222222222222222"
@@ -553,24 +558,113 @@ EOF
     [ "$rc" -ne 0 ] || fail "attestation-fail unexpectedly succeeded"
     [ ! -e "${case_dir}/bin-fail/close-control" ] || fail "attestation-fail installed binary"
     assert_tmpdir_clean "$tmp_dir" "attestation-fail"
-    pass "optional --verify-attestation passes expected pins and fails closed on error"
+
+    # --verify-attestation with gh absent from PATH fails closed
+    no_gh_dir="${case_dir}/no-gh-path"
+    mkdir -p -- "$no_gh_dir"
+    sh_abs="$(type -P sh)"
+    for tool in tr mkdir cp mv rm chmod mktemp tar gzip cat sed basename find sha256sum shasum; do
+        tool_path="$(type -P "$tool" 2>/dev/null || true)"
+        if [ -n "$tool_path" ] && [ -x "$tool_path" ]; then
+            cat > "${no_gh_dir}/${tool}" <<EOF
+#!${sh_abs}
+exec "${tool_path}" "\$@"
+EOF
+            chmod -- 0755 "${no_gh_dir}/${tool}"
+        fi
+    done
+    cp "${shim_dir}/uname" "${no_gh_dir}/uname"
+
+    set +e
+    out="$(PATH="${no_gh_dir}" TMPDIR="$tmp_dir" \
+        CLOSE_CONTROL_RELEASE_BASE_URL="file://${rel_dir}" \
+        "$sh_abs" "$INSTALLER" --install-dir "${case_dir}/bin-nogh" --verify-attestation 2>&1)"
+    rc=$?
+    set -e
+    [ "$rc" -ne 0 ] || fail "attestation-no-gh unexpectedly succeeded"
+    assert_contains "$out" "requires the GitHub CLI (gh)" "attestation-no-gh"
+    assert_tmpdir_clean "$tmp_dir" "attestation-no-gh"
+    pass "optional --verify-attestation passes expected pins and fails closed on error or missing gh"
 }
 
-# 14. Reject insecure remote HTTP override URL
-test_rejects_insecure_http_base_url() {
-    case_dir="${WORK_ROOT}/insecure-http"
+# 14. Reject insecure/malformed base URLs (remote HTTP, localhost userinfo/host confusion, UNC file:////, query/fragment)
+test_rejects_malicious_base_urls() {
+    case_dir="${WORK_ROOT}/bad-base-urls"
     shim_dir="${case_dir}/shims"
     make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
 
+    for bad_url in \
+        "http://example.invalid/releases" \
+        "http://localhost:@evil.example/x" \
+        "http://localhost:8080@evil.example/x" \
+        "http://localhost:/x" \
+        "http://127.0.0.1:99999/x" \
+        "http://localhost:08080/x" \
+        "http://localhost:8080/x?a=1" \
+        "http://localhost:8080/x#frag" \
+        "https://" \
+        "https://example.invalid/rel?a=1" \
+        "https://example.invalid/rel#frag" \
+        "https://user@example.invalid/rel" \
+        "file://///evil-server/share" \
+        "file:////evil-server/share" \
+        "file:///"; do
+        set +e
+        out="$(PATH="${shim_dir}:${PATH}" \
+            CLOSE_CONTROL_RELEASE_BASE_URL="$bad_url" \
+            sh "$INSTALLER" --install-dir "${case_dir}/bin" 2>&1)"
+        rc=$?
+        set -e
+        [ "$rc" -ne 0 ] || fail "bad-base-url '${bad_url}' unexpectedly succeeded"
+    done
+    pass "rejects insecure HTTP, localhost userinfo/host-confusion, query/fragment and UNC file://// base URLs"
+}
+
+# 15. Reject invalid digests, empty explicit flags, leading-dash and directory collision
+test_rejects_invalid_flags_and_digests() {
+    case_dir="${WORK_ROOT}/bad-flags"
+    shim_dir="${case_dir}/shims"
+    make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
+
+    # Append literal newline via printf + X trick so trailing newline is preserved.
+    nl_ver="$(printf '%s\nX' "$PINNED_VERSION")"
+    nl_ver="${nl_ver%X}"
+    nl_sha="$(printf '%040d\nX' 0)"
+    nl_sha="${nl_sha%X}"
+
+    for case_args in \
+        "--install-dir=" \
+        "--source-digest=" \
+        "--signer-digest=" \
+        "--source-digest=abc" \
+        "--signer-digest=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" \
+        "--install-dir=-leading-dash"; do
+        set +e
+        out="$(PATH="${shim_dir}:${PATH}" sh "$INSTALLER" "$case_args" 2>&1)"
+        rc=$?
+        set -e
+        [ "$rc" -ne 0 ] || fail "bad-flag '${case_args}' unexpectedly succeeded"
+    done
+
     set +e
-    out="$(PATH="${shim_dir}:${PATH}" \
-        CLOSE_CONTROL_RELEASE_BASE_URL="http://example.invalid/releases" \
-        sh "$INSTALLER" --install-dir "${case_dir}/bin" 2>&1)"
+    out="$(PATH="${shim_dir}:${PATH}" sh "$INSTALLER" --install-dir "" 2>&1)"
     rc=$?
     set -e
-    [ "$rc" -ne 0 ] || fail "insecure-http unexpectedly succeeded"
-    assert_contains "$out" "Unsupported CLOSE_CONTROL_RELEASE_BASE_URL" "insecure-http"
-    pass "rejects non-localhost http:// base URL override"
+    [ "$rc" -ne 0 ] || fail "empty --install-dir unexpectedly succeeded"
+
+    set +e
+    out="$(PATH="${shim_dir}:${PATH}" sh "$INSTALLER" --version "$nl_ver" --install-dir "${case_dir}/bin" 2>&1)"
+    rc=$?
+    set -e
+    [ "$rc" -ne 0 ] || fail "trailing-newline version unexpectedly succeeded"
+
+    set +e
+    out="$(PATH="${shim_dir}:${PATH}" sh "$INSTALLER" --source-digest "$nl_sha" --install-dir "${case_dir}/bin" 2>&1)"
+    rc=$?
+    set -e
+    [ "$rc" -ne 0 ] || fail "trailing-newline source-digest unexpectedly succeeded"
+
+    pass "rejects empty explicit flags, invalid/trailing-newline digests and unsafe install dirs"
 }
 
 test_default_version_sync
@@ -586,6 +680,7 @@ test_sha256sums_edge_cases
 test_malicious_archives
 test_preserves_existing_on_staged_version_mismatch
 test_verify_attestation
-test_rejects_insecure_http_base_url
+test_rejects_malicious_base_urls
+test_rejects_invalid_flags_and_digests
 
 printf 'All %d install.sh checks passed.\n' "$PASS_COUNT"

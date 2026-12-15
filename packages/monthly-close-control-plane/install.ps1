@@ -38,7 +38,7 @@ $script:SignerWorkflow = "ryanduguid/release-policy/.github/workflows/release-bi
 
 function Assert-StrictVersion {
     param([Parameter(Mandatory = $true)][string]$Value)
-    if ($Value -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+    if ($Value -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
         throw "Invalid version '$Value': expected strict MAJOR.MINOR.PATCH (never 'latest')."
     }
 }
@@ -49,7 +49,7 @@ function Assert-HexDigest {
         [Parameter(Mandatory = $true)][string]$Value,
         [Parameter(Mandatory = $true)][int]$Length
     )
-    if ($Value.Length -ne $Length -or $Value -cnotmatch '^[0-9a-fA-F]+$') {
+    if ($Value.Length -ne $Length -or $Value -cnotmatch '\A[0-9a-fA-F]+\z') {
         throw "Invalid ${Label}: expected $Length hexadecimal characters."
     }
 }
@@ -101,15 +101,55 @@ function Resolve-ReleaseBaseUrl {
     }
 
     $trimmed = $candidate.TrimEnd('/')
-    if ($trimmed -notmatch '[\r\n]' -and (
-        $trimmed -match '^https://.+' -or
-        $trimmed -match '^file:///.+' -or
-        $trimmed -match '^http://127\.0\.0\.1:[0-9]+(/.*)?$' -or
-        $trimmed -match '^http://localhost:[0-9]+(/.*)?$')) {
-        return $trimmed
+    if ($trimmed -match '[\r\n\t?#\s]') {
+        throw "Invalid release base URL '$candidate': whitespace, query strings and fragments are not allowed."
     }
 
-    throw "Unsupported release base URL '$candidate': only https://, file:///, http://127.0.0.1:<port> and http://localhost:<port> are allowed."
+    $parsed = $null
+    if (-not [System.Uri]::TryCreate($trimmed, [System.UriKind]::Absolute, [ref]$parsed)) {
+        throw "Invalid release base URL '$candidate': unable to parse absolute URI."
+    }
+    if (-not [string]::IsNullOrEmpty($parsed.UserInfo) -or $trimmed -match '\Ahttps?://[^/]*@') {
+        throw "Invalid release base URL '$candidate': userinfo is not allowed."
+    }
+    if (-not [string]::IsNullOrEmpty($parsed.Query) -or -not [string]::IsNullOrEmpty($parsed.Fragment)) {
+        throw "Invalid release base URL '$candidate': query strings and fragments are not allowed."
+    }
+
+    switch ($parsed.Scheme.ToLowerInvariant()) {
+        "file" {
+            if ($parsed.IsUnc -or
+                $trimmed -match '\Afile:////' -or
+                -not [string]::IsNullOrEmpty($parsed.Host) -or
+                [string]::IsNullOrWhiteSpace($parsed.LocalPath) -or
+                $parsed.LocalPath.StartsWith("\\")) {
+                throw "Unsupported release base URL '$candidate': UNC/network file:// URLs are not allowed."
+            }
+            return $trimmed
+        }
+        "https" {
+            if ([string]::IsNullOrWhiteSpace($parsed.Host)) {
+                throw "Invalid release base URL '$candidate': missing host."
+            }
+            return $trimmed
+        }
+        "http" {
+            if ($trimmed -cnotmatch '\Ahttp://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(/.*)?\z') {
+                throw "Unsupported release base URL '$candidate': plain http:// requires 127.0.0.1 or localhost with an explicit port."
+            }
+            $portNum = [int]$Matches[2]
+            if ($portNum -lt 1 -or $portNum -gt 65535) {
+                throw "Invalid release base URL '$candidate': port out of range."
+            }
+            if ($parsed.Host -cne "127.0.0.1" -and $parsed.Host -cne "localhost") {
+                throw "Unsupported release base URL '$candidate': host mismatch."
+            }
+            return $trimmed
+        }
+        default {
+            throw "Unsupported release base URL '$candidate': only https://, file:///, http://127.0.0.1:<port> and http://localhost:<port> are allowed."
+        }
+    }
 }
 
 function Get-ReleaseFile {
@@ -117,28 +157,50 @@ function Get-ReleaseFile {
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][string]$Destination
     )
-    if ($Uri -match '^file:///') {
+    if ($Uri -match '\Afile:///') {
         $parsedUri = [System.Uri]$Uri
+        if ($parsedUri.IsUnc -or -not [string]::IsNullOrEmpty($parsedUri.Host)) {
+            throw "Refusing to copy from UNC/network URI '$Uri'."
+        }
         $localPath = $parsedUri.LocalPath
         if (-not (Test-Path -LiteralPath $localPath -PathType Leaf)) {
             throw "Release asset not found at '$Uri'."
         }
         [System.IO.File]::Copy($localPath, $Destination, $true)
     }
-    elseif ($Uri -match '^https://' -or $Uri -match '^http://(127\.0\.0\.1|localhost):[0-9]+') {
-        if ($Uri -match '^https://') {
+    elseif ($Uri -match '\Ahttps://' -or $Uri -match '\Ahttp://(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}/') {
+        $requireHttps = $Uri -match '\Ahttps://'
+        if ($requireHttps) {
             [Net.ServicePointManager]::SecurityProtocol = (
                 [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             )
         }
         $iwrParams = @{
-            Uri     = $Uri
-            OutFile = $Destination
+            Uri      = $Uri
+            OutFile  = $Destination
+            PassThru = $true
         }
         if ($PSVersionTable.PSVersion.Major -lt 6) {
             $iwrParams["UseBasicParsing"] = $true
         }
-        Invoke-WebRequest @iwrParams
+        $response = Invoke-WebRequest @iwrParams
+        if ($requireHttps) {
+            $finalUri = $null
+            if ($null -ne $response -and $null -ne $response.BaseResponse) {
+                if ($response.BaseResponse.PSObject.Properties['ResponseUri'] -and $null -ne $response.BaseResponse.ResponseUri) {
+                    $finalUri = $response.BaseResponse.ResponseUri
+                }
+                elseif ($response.BaseResponse.PSObject.Properties['RequestMessage'] -and
+                        $null -ne $response.BaseResponse.RequestMessage -and
+                        $null -ne $response.BaseResponse.RequestMessage.RequestUri) {
+                    $finalUri = $response.BaseResponse.RequestMessage.RequestUri
+                }
+            }
+            if ($null -ne $finalUri -and -not [string]::Equals($finalUri.Scheme, "https", [System.StringComparison]::OrdinalIgnoreCase)) {
+                Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+                throw "Refusing insecure redirect from HTTPS to '$($finalUri.Scheme)://'."
+            }
+        }
     }
     else {
         throw "Refusing to download from unsupported URI '$Uri'."
@@ -165,7 +227,7 @@ function Assert-Sha256SumsMatch {
         if ($line.Length -eq 0) {
             continue
         }
-        if ($line -cnotmatch '^([0-9a-fA-F]{64}) [ \*](.+)$') {
+        if ($line -cnotmatch '\A([0-9a-fA-F]{64}) [ \*](.+)\z') {
             throw "Malformed SHA256SUMS entry."
         }
         $hash = $Matches[1].ToLowerInvariant()
@@ -343,17 +405,26 @@ function Install-CloseControl {
     param(
         [Parameter(Mandatory = $true)][string]$ResolvedVersion,
         [string]$ResolvedInstallDir,
+        [bool]$InstallDirExplicit = $false,
         [switch]$DoVerifyAttestation,
         [string]$PinSourceDigest,
+        [bool]$SourceDigestExplicit = $false,
         [string]$PinSignerDigest,
+        [bool]$SignerDigestExplicit = $false,
         [string]$OverrideBaseUrl
     )
 
     Assert-StrictVersion -Value $ResolvedVersion
-    if (-not [string]::IsNullOrEmpty($PinSourceDigest)) {
+    if ($SourceDigestExplicit -or -not [string]::IsNullOrEmpty($PinSourceDigest)) {
+        if ([string]::IsNullOrWhiteSpace($PinSourceDigest)) {
+            throw "-SourceDigest must not be empty."
+        }
         Assert-HexDigest -Label "-SourceDigest" -Value $PinSourceDigest -Length 40
     }
-    if (-not [string]::IsNullOrEmpty($PinSignerDigest)) {
+    if ($SignerDigestExplicit -or -not [string]::IsNullOrEmpty($PinSignerDigest)) {
+        if ([string]::IsNullOrWhiteSpace($PinSignerDigest)) {
+            throw "-SignerDigest must not be empty."
+        }
         Assert-HexDigest -Label "-SignerDigest" -Value $PinSignerDigest -Length 40
     }
 
@@ -364,11 +435,23 @@ function Install-CloseControl {
     $arch = Get-HostWindowsArchitecture
     $target = Resolve-CloseControlTarget -RunningOnWindows $runningOnWindows -Architecture $arch
 
-    if ([string]::IsNullOrWhiteSpace($ResolvedInstallDir)) {
+    if ($InstallDirExplicit) {
+        if ([string]::IsNullOrWhiteSpace($ResolvedInstallDir)) {
+            throw "-InstallDir must not be empty."
+        }
+    }
+    elseif ([string]::IsNullOrWhiteSpace($ResolvedInstallDir)) {
         if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
             throw "LOCALAPPDATA is not set; pass -InstallDir <DIR>."
         }
         $ResolvedInstallDir = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA "Programs") "close-control") "bin"
+    }
+
+    if ($ResolvedInstallDir -match '[\r\n]' -or
+        $ResolvedInstallDir.StartsWith("-") -or
+        $ResolvedInstallDir.StartsWith("\\") -or
+        $ResolvedInstallDir.StartsWith("//")) {
+        throw "Invalid -InstallDir '$ResolvedInstallDir': UNC paths, leading '-' and newlines are not permitted."
     }
 
     $baseUrl = Resolve-ReleaseBaseUrl -ResolvedVersion $ResolvedVersion -OverrideUrl $OverrideBaseUrl
@@ -402,6 +485,9 @@ function Install-CloseControl {
         [void][System.IO.Directory]::CreateDirectory($ResolvedInstallDir)
         $destDir = [System.IO.Path]::GetFullPath($ResolvedInstallDir)
         $destBin = Join-Path $destDir $script:BinaryName
+        if (Test-Path -LiteralPath $destBin -PathType Container) {
+            throw "Install destination '$destBin' is a directory; refusing to overwrite."
+        }
         $nonce = [Guid]::NewGuid().ToString("N")
         $stagePath = Join-Path $destDir ".close-control.tmp.$nonce.exe"
         $backupPath = Join-Path $destDir ".close-control.bak.$nonce.exe"
@@ -461,8 +547,11 @@ if ($MyInvocation.InvocationName -ne '.') {
     Install-CloseControl `
         -ResolvedVersion $Version `
         -ResolvedInstallDir $InstallDir `
+        -InstallDirExplicit $PSBoundParameters.ContainsKey('InstallDir') `
         -DoVerifyAttestation:$VerifyAttestation `
         -PinSourceDigest $SourceDigest `
+        -SourceDigestExplicit $PSBoundParameters.ContainsKey('SourceDigest') `
         -PinSignerDigest $SignerDigest `
+        -SignerDigestExplicit $PSBoundParameters.ContainsKey('SignerDigest') `
         -OverrideBaseUrl $ReleaseBaseUrl
 }
