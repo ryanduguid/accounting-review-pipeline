@@ -28,26 +28,29 @@ then answer questions from that pack alone.
 
 ## Installing close-control (for the user)
 
-If `close-control` is not on PATH, tell the user to download the pinned
-installer from the release tag `monthly-close-control-plane/v1.6.1` (never
-mutable `main` and never piped directly into a shell), inspect it and run it:
+If `close-control` is not on PATH, tell the user to run the verified user-local
+installer from a checkout of `ryanduguid/accounting-review-pipeline` after
+inspecting it (it downloads and verifies the pinned
+`monthly-close-control-plane/v1.6.1` release archive):
 
 - Linux and macOS:
-  `curl --proto '=https' --proto-redir '=https' -fsSLO https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v1.6.1/packages/monthly-close-control-plane/install.sh`
-  then inspect `install.sh` and run `sh install.sh`.
+  `sh packages/monthly-close-control-plane/install.sh`
 - Windows (PowerShell):
-  `Invoke-WebRequest -Uri https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v1.6.1/packages/monthly-close-control-plane/install.ps1 -OutFile install.ps1`
-  then inspect `install.ps1` and run `.\install.ps1`.
+  `.\packages\monthly-close-control-plane\install.ps1`
 
-Note that `install.sh` and `install.ps1` verify `SHA256SUMS` download integrity
-before extracting into a user-local directory (`~/.local/bin` or
+Alternatively, the user can download the platform archive directly from release
+`monthly-close-control-plane/v1.6.1` and verify it with `RELEASING.md`. From
+the next release tag `monthly-close-control-plane/v<version>` that includes the
+installers, the user can also download `install.sh` or `install.ps1` directly
+from that pinned release tag (never mutable `main` and never piped directly
+into a shell), inspect it and run it.
+
+`install.sh` and `install.ps1` verify `SHA256SUMS` download integrity before
+extracting into a user-local directory (`~/.local/bin` or
 `%LOCALAPPDATA%\Programs\close-control\bin`). For publisher provenance
 authentication via GitHub build attestations, the user can pass
 `--verify-attestation` (Unix) or `-VerifyAttestation` (Windows) with the GitHub
-CLI (`gh`), or run the full verification recipe in `RELEASING.md`. Until the
-next tagged release publishes the installers at that tag URL, the user can run
-`packages/monthly-close-control-plane/install.sh` or `install.ps1` from a local
-checkout.
+CLI (`gh`), or run the full verification recipe in `RELEASING.md`.
 
 ## Inputs
 

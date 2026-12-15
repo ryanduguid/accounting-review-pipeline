@@ -95,9 +95,14 @@ using System;
 using System.IO;
 class FakeGh {
     static int Main(string[] args) {
+        var joined = string.Join(" ", args);
         var logFile = Environment.GetEnvironmentVariable("FAKE_GH_LOG");
         if (!string.IsNullOrEmpty(logFile)) {
-            File.AppendAllText(logFile, string.Join(" ", args) + Environment.NewLine);
+            File.AppendAllText(logFile, joined + Environment.NewLine);
+        }
+        var failSubstr = Environment.GetEnvironmentVariable("FAKE_GH_FAIL_SUBSTR");
+        if (!string.IsNullOrEmpty(failSubstr) && joined.IndexOf(failSubstr, StringComparison.Ordinal) >= 0) {
+            return 1;
         }
         var codeStr = Environment.GetEnvironmentVariable("FAKE_GH_EXIT");
         int code = 0;
@@ -110,6 +115,74 @@ class FakeGh {
     $cscOut = & $CscExe /nologo /target:exe /out:$OutputExe $srcPath 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "csc.exe failed building fake gh.exe: $cscOut"
+    }
+    Remove-Item -LiteralPath $srcPath -Force
+}
+
+function Write-LoopbackRedirectServerExe {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutputExe
+    )
+    $srcPath = $OutputExe + ".cs"
+    $code = @"
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+class LoopbackServer {
+    static void WriteResponse(NetworkStream stream, string status, string headers, byte[] body) {
+        var head = Encoding.ASCII.GetBytes("HTTP/1.1 " + status + "\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n" + headers + "\r\n");
+        stream.Write(head, 0, head.Length);
+        if (body.Length > 0) { stream.Write(body, 0, body.Length); }
+        stream.Flush();
+    }
+
+    static int Main(string[] args) {
+        var rootDir = args[0];
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Console.WriteLine(port);
+        Console.Out.Flush();
+        while (true) {
+            using (var client = listener.AcceptTcpClient())
+            using (var stream = client.GetStream())
+            using (var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true)) {
+                var reqLine = reader.ReadLine();
+                if (string.IsNullOrEmpty(reqLine)) { continue; }
+                string line;
+                while (!string.IsNullOrEmpty(line = reader.ReadLine())) { }
+                var parts = reqLine.Split(' ');
+                var path = parts.Length > 1 ? parts[1] : "/";
+                if (path.StartsWith("/evil-redirect/", StringComparison.Ordinal)) {
+                    WriteResponse(stream, "302 Found", "Location: http://evil.example/payload\r\n", new byte[0]);
+                } else if (path.StartsWith("/loop/", StringComparison.Ordinal)) {
+                    WriteResponse(stream, "302 Found", "Location: /loop/next\r\n", new byte[0]);
+                } else if (path.StartsWith("/redir/", StringComparison.Ordinal)) {
+                    var leaf = path.Substring("/redir/".Length);
+                    WriteResponse(stream, "302 Found", "Location: /real/" + leaf + "\r\n", new byte[0]);
+                } else if (path.StartsWith("/real/", StringComparison.Ordinal)) {
+                    var leaf = Path.GetFileName(path.Substring("/real/".Length));
+                    var filePath = Path.Combine(rootDir, leaf);
+                    if (File.Exists(filePath)) {
+                        WriteResponse(stream, "200 OK", "Content-Type: application/octet-stream\r\n", File.ReadAllBytes(filePath));
+                    } else {
+                        WriteResponse(stream, "404 Not Found", "", Encoding.ASCII.GetBytes("missing"));
+                    }
+                } else {
+                    WriteResponse(stream, "404 Not Found", "", Encoding.ASCII.GetBytes("missing"));
+                }
+            }
+        }
+    }
+}
+"@
+    [System.IO.File]::WriteAllText($srcPath, $code, [System.Text.Encoding]::UTF8)
+    $cscOut = & $CscExe /nologo /target:exe /out:$OutputExe $srcPath 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "csc.exe failed building loopback server exe: $cscOut"
     }
     Remove-Item -LiteralPath $srcPath -Force
 }
@@ -177,6 +250,8 @@ function Write-ZipFixture {
                     # Windows FILE_ATTRIBUTE_REPARSE_POINT (0x0400)
                     Add-ZipTextEntry -Archive $zip -EntryName "README.md" -Text "reparse" -ExternalAttributes 0x0400
                 }
+                "dup-member" { Add-ZipTextEntry -Archive $zip -EntryName "LICENSE" -Text "duplicate`n" }
+                "dir-entry" { [void]$zip.CreateEntry("subdir/") }
                 "extra" { Add-ZipTextEntry -Archive $zip -EntryName "unexpected.txt" -Text "surprise" }
                 "valid" { }
                 "missing-bin" { }
@@ -427,8 +502,8 @@ try {
     Assert-TempDirClean -TempDir $tmpDir -Context "corrupt-zip"
     Write-Pass "corrupt ZIP archive rejected"
 
-    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, extra, missing-bin)
-    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "extra", "missing-bin")) {
+    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, dup-member, dir-entry, extra, missing-bin)
+    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "dup-member", "dir-entry", "extra", "missing-bin")) {
         $caseDir = Join-Path $WorkRoot "malicious-$mode"
         $relDir = Join-Path $caseDir "release"
         $destDir = Join-Path $caseDir "bin"
@@ -552,6 +627,22 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $caseDir "bin-fail\close-control.exe"))) "Attestation failure installed binary"
     Assert-TempDirClean -TempDir $tmpDir -Context "attestation-fail"
 
+    # Succeed for SHA256SUMS, fail for the archive -> must fail closed and install nothing
+    $archiveFailEnv = @{
+        PATH                = "$shimDir;$env:PATH"
+        FAKE_GH_LOG         = $logFile
+        FAKE_GH_EXIT        = "0"
+        FAKE_GH_FAIL_SUBSTR = $ArchiveName
+    }
+    $res = Invoke-InstallerProcess -InstallerArgs @(
+        "-InstallDir", (Join-Path $caseDir "bin-fail-archive"),
+        "-ReleaseBaseUrl", (ConvertTo-FileUri $relDir),
+        "-VerifyAttestation"
+    ) -IsolatedTempDir $tmpDir -ExtraEnv $archiveFailEnv
+    Assert-True ($res.ExitCode -ne 0) "Attestation archive-only failure unexpectedly succeeded"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $caseDir "bin-fail-archive\close-control.exe"))) "Attestation archive-only failure installed binary"
+    Assert-TempDirClean -TempDir $tmpDir -Context "attestation-fail-archive"
+
     # -VerifyAttestation with gh absent from PATH fails closed
     $noGhPath = (($env:PATH -split ';') | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ "gh.exe")) }) -join ';'
     $res = Invoke-InstallerProcess -InstallerArgs @(
@@ -600,6 +691,9 @@ try {
     foreach ($badArgs in @(
             @("-InstallDir", ""),
             @("-InstallDir", "\\evil-server\share\bin"),
+            @("-InstallDir", "\/evil-server/share/bin"),
+            @("-InstallDir", "/\evil-server\share\bin"),
+            @("-InstallDir", "//evil-server/share/bin"),
             @("-InstallDir", "-leading-dash"),
             @("-SourceDigest", ""),
             @("-SignerDigest", ""),
@@ -609,7 +703,167 @@ try {
         $res = Invoke-InstallerProcess -InstallerArgs $badArgs -IsolatedTempDir (Join-Path $WorkRoot "tmp-badargs")
         Assert-True ($res.ExitCode -ne 0) "Bad args '$($badArgs -join ' ')' unexpectedly succeeded"
     }
-    Write-Pass "rejects trailing-newline version/digests, empty explicit flags, invalid digests and UNC install dirs"
+    Write-Pass "rejects trailing-newline version/digests, empty explicit flags, invalid digests and UNC/mixed-UNC install dirs"
+
+    # 16. Relative -InstallDir resolves against PowerShell $PWD (not [Environment]::CurrentDirectory)
+    $caseDir = Join-Path $WorkRoot "relative-pwd"
+    $envCwdDir = Join-Path $caseDir "env-cwd"
+    $psPwdDir = Join-Path $caseDir "ps-pwd"
+    $relDir = Join-Path $caseDir "release"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($envCwdDir)
+    [void][System.IO.Directory]::CreateDirectory($psPwdDir)
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    [void][System.IO.Directory]::CreateDirectory($tmpDir)
+    $zp = Join-Path $relDir $ArchiveName
+    Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $pwdScript = Join-Path $caseDir "run-pwd.ps1"
+    $relUri = ConvertTo-FileUri $relDir
+    $pwdScriptContent = @"
+`$ErrorActionPreference = "Stop"
+`$env:TEMP = '$($tmpDir.Replace("'", "''"))'
+`$env:TMP = '$($tmpDir.Replace("'", "''"))'
+[System.Environment]::CurrentDirectory = '$($envCwdDir.Replace("'", "''"))'
+Set-Location -LiteralPath '$($psPwdDir.Replace("'", "''"))'
+& '$($Installer.Replace("'", "''"))' -InstallDir '.\bin' -ReleaseBaseUrl '$($relUri.Replace("'", "''"))'
+"@
+    [System.IO.File]::WriteAllText($pwdScript, $pwdScriptContent, [System.Text.Encoding]::UTF8)
+    $shellArgs = @("-NoProfile", "-NonInteractive")
+    if ([System.IO.Path]::GetFileNameWithoutExtension($CurrentShellExe) -ieq "powershell") {
+        $shellArgs += @("-ExecutionPolicy", "Bypass")
+    }
+    $shellArgs += @("-File", $pwdScript)
+    $pwdOut = & $CurrentShellExe @shellArgs 2>&1
+    Assert-True ($LASTEXITCODE -eq 0) "Relative -InstallDir failed (exit $LASTEXITCODE): $pwdOut"
+    Assert-True (Test-Path -LiteralPath (Join-Path $psPwdDir "bin\close-control.exe") -PathType Leaf) "Relative -InstallDir did not install under PowerShell PWD"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $envCwdDir "bin\close-control.exe"))) "Relative -InstallDir wrongly installed under Environment.CurrentDirectory"
+    Assert-TempDirClean -TempDir $tmpDir -Context "relative-pwd"
+    Write-Pass "relative -InstallDir resolves against PowerShell PWD instead of Environment.CurrentDirectory"
+
+    # 17. File.Replace backup preservation and automatic rollback (S1)
+    $caseDir = Join-Path $WorkRoot "swap-rollback"
+    [void][System.IO.Directory]::CreateDirectory($caseDir)
+    $dst1 = Join-Path $caseDir "dest1.exe"
+    $stg1 = Join-Path $caseDir "stage1.exe"
+    $bak1 = Join-Path $caseDir "bak1.exe"
+    [System.IO.File]::Copy($StubOldExe, $dst1, $true)
+    [System.IO.File]::Copy($StubValidExe, $stg1, $true)
+    $threwRestore = $false
+    try {
+        Invoke-SafeBinarySwap -StagePath $stg1 -DestinationPath $dst1 -BackupPath $bak1 -ReplaceAction {
+            param($src, $dst, $bak)
+            [void]$src
+            [System.IO.File]::Move($dst, $bak)
+            throw [System.IO.IOException]::new("Simulated ERROR_UNABLE_TO_MOVE_REPLACEMENT_2")
+        }
+    }
+    catch {
+        $threwRestore = $_.Exception.Message -like "*original binary was restored from backup*"
+    }
+    Assert-True $threwRestore "Expected rollback message after partial replace failure"
+    Assert-True (Test-Path -LiteralPath $dst1 -PathType Leaf) "Original binary was not restored to destination"
+    Assert-True (((& $dst1 --version).Trim()) -ceq "close-control 1.6.0") "Restored binary identity mismatch"
+
+    $dst2 = Join-Path $caseDir "dest2.exe"
+    $stg2 = Join-Path $caseDir "stage2.exe"
+    $bak2 = Join-Path $caseDir "bak2.exe"
+    [System.IO.File]::Copy($StubOldExe, $dst2, $true)
+    [System.IO.File]::Copy($StubValidExe, $stg2, $true)
+    $threwRetain = $false
+    try {
+        Invoke-SafeBinarySwap -StagePath $stg2 -DestinationPath $dst2 -BackupPath $bak2 -ReplaceAction {
+            param($src, $dst, $bak)
+            [void]$src
+            [System.IO.File]::Move($dst, $bak)
+            [void][System.IO.Directory]::CreateDirectory($dst)
+            throw [System.IO.IOException]::new("Simulated replace failure with blocked destination")
+        }
+    }
+    catch {
+        $threwRetain = ($_.Exception.Message -like "*retained at '$bak2'*")
+    }
+    Assert-True $threwRetain "Expected backup-retention recovery message naming backup path"
+    Assert-True (Test-Path -LiteralPath $bak2 -PathType Leaf) "Backup binary was lost when restore failed"
+    Assert-True (((& $bak2 --version).Trim()) -ceq "close-control 1.6.0") "Retained backup binary identity mismatch"
+    Write-Pass "File.Replace failure restores original binary or retains backup with explicit recovery path"
+
+    # 18. Hop-by-hop redirect validation and real loopback HTTP redirect tests (S2)
+    $httpsOrigin = [System.Uri]"https://github.com/ryanduguid/accounting-review-pipeline/releases/download/monthly-close-control-plane/v1.6.1/SHA256SUMS"
+    $goodCdn = Resolve-ValidatedRedirectUri -CurrentUri $httpsOrigin -LocationHeader "https://objects.githubusercontent.com/asset?sig=abc" -RequireHttps $true
+    Assert-True ($goodCdn.Scheme -ceq "https") "Valid HTTPS CDN redirect should be accepted"
+    foreach ($badLoc in @(
+            "http://objects.githubusercontent.com/asset",
+            "file:///C:/Windows/System32/cmd.exe",
+            "https://user@evil.example/asset",
+            "http://127.0.0.1:8080/downgrade"
+        )) {
+        $threwRedir = $false
+        try { [void](Resolve-ValidatedRedirectUri -CurrentUri $httpsOrigin -LocationHeader $badLoc -RequireHttps $true) }
+        catch { $threwRedir = $true }
+        Assert-True $threwRedir "HTTPS redirect to '$badLoc' unexpectedly allowed"
+    }
+
+    $caseDir = Join-Path $WorkRoot "loopback-redirect"
+    $relDir = Join-Path $caseDir "release"
+    $tmpDir = Join-Path $caseDir "tmp"
+    [void][System.IO.Directory]::CreateDirectory($relDir)
+    $zp = Join-Path $relDir $ArchiveName
+    Write-ZipFixture -ZipPath $zp -StubExePath $StubValidExe -Mode "valid"
+    $dg = (Get-FileHash -Algorithm SHA256 -LiteralPath $zp).Hash.ToLowerInvariant()
+    Write-Sha256Sums -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $dg -Style "crlf"
+
+    $serverExe = Join-Path $caseDir "loopback-server.exe"
+    Write-LoopbackRedirectServerExe -OutputExe $serverExe
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($serverExe, "`"$relDir`"")
+    $psi.RedirectStandardOutput = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $serverProc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $portLine = $serverProc.StandardOutput.ReadLine()
+        Assert-True (-not [string]::IsNullOrWhiteSpace($portLine)) "Loopback test server failed to report port"
+        $port = [int]$portLine.Trim()
+
+        # Forbidden external redirect target rejected before following
+        $res = Invoke-InstallerProcess -InstallerArgs @(
+            "-InstallDir", (Join-Path $caseDir "bin-evil"),
+            "-ReleaseBaseUrl", "http://127.0.0.1:$port/evil-redirect"
+        ) -IsolatedTempDir $tmpDir
+        Assert-True ($res.ExitCode -ne 0) "Forbidden redirect hop unexpectedly succeeded"
+        Assert-Contains -Text $res.Output -Expected "Refusing redirect" -Context "evil-redirect"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $caseDir "bin-evil\close-control.exe"))) "Evil redirect installed binary"
+        Assert-TempDirClean -TempDir $tmpDir -Context "evil-redirect"
+
+        # Excessive redirect loop rejected
+        $res = Invoke-InstallerProcess -InstallerArgs @(
+            "-InstallDir", (Join-Path $caseDir "bin-loop"),
+            "-ReleaseBaseUrl", "http://127.0.0.1:$port/loop"
+        ) -IsolatedTempDir $tmpDir
+        Assert-True ($res.ExitCode -ne 0) "Redirect loop unexpectedly succeeded"
+        Assert-Contains -Text $res.Output -Expected "Too many redirects" -Context "redirect-loop"
+        Assert-TempDirClean -TempDir $tmpDir -Context "redirect-loop"
+
+        # Valid bounded localhost redirect succeeds end-to-end
+        $validRedirBin = Join-Path $caseDir "bin-ok"
+        $res = Invoke-InstallerProcess -InstallerArgs @(
+            "-InstallDir", $validRedirBin,
+            "-ReleaseBaseUrl", "http://127.0.0.1:$port/redir"
+        ) -IsolatedTempDir $tmpDir
+        Assert-True ($res.ExitCode -eq 0) "Valid bounded redirect failed: $($res.Output)"
+        Assert-True (((& (Join-Path $validRedirBin "close-control.exe") --version).Trim()) -ceq "close-control $PinnedVersion") "Valid redirect installed wrong binary"
+        Assert-TempDirClean -TempDir $tmpDir -Context "valid-redirect"
+    }
+    finally {
+        if (-not $serverProc.HasExited) {
+            Stop-Process -Id $serverProc.Id -Force -ErrorAction SilentlyContinue
+            $serverProc.WaitForExit(5000) | Out-Null
+        }
+        $serverProc.Dispose()
+    }
+    Write-Pass "hop-by-hop redirect validation blocks HTTPS downgrades, external hops and redirect loops whilst allowing valid bounded redirects"
 
     Write-Output "All $($script:PassCount) install.ps1 checks passed."
 }

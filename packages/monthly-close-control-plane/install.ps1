@@ -152,6 +152,51 @@ function Resolve-ReleaseBaseUrl {
     }
 }
 
+function Resolve-ValidatedRedirectUri {
+    param(
+        [Parameter(Mandatory = $true)][System.Uri]$CurrentUri,
+        [Parameter(Mandatory = $true)][string]$LocationHeader,
+        [Parameter(Mandatory = $true)][bool]$RequireHttps
+    )
+    if ([string]::IsNullOrWhiteSpace($LocationHeader) -or $LocationHeader -match '[\r\n\t]') {
+        throw "Refusing redirect with empty or invalid Location header."
+    }
+    $trimmedLocation = $LocationHeader.Trim()
+    $targetUri = $null
+    if (-not [System.Uri]::TryCreate($CurrentUri, $trimmedLocation, [ref]$targetUri)) {
+        throw "Refusing redirect to unparseable Location '$LocationHeader'."
+    }
+    if (-not [string]::IsNullOrEmpty($targetUri.UserInfo) -or $targetUri.OriginalString -match '\Ahttps?://[^/]*@') {
+        throw "Refusing redirect containing userinfo: '$($targetUri.AbsoluteUri)'."
+    }
+    $scheme = $targetUri.Scheme.ToLowerInvariant()
+    if ($RequireHttps) {
+        if ($scheme -cne "https") {
+            throw "Refusing insecure redirect from HTTPS to '${scheme}://'."
+        }
+        if ([string]::IsNullOrWhiteSpace($targetUri.Host)) {
+            throw "Refusing redirect with missing host."
+        }
+        return $targetUri
+    }
+    if ($scheme -ceq "https") {
+        if ([string]::IsNullOrWhiteSpace($targetUri.Host)) {
+            throw "Refusing redirect with missing host."
+        }
+        return $targetUri
+    }
+    if ($scheme -ceq "http") {
+        if ($targetUri.Host -cne "127.0.0.1" -and $targetUri.Host -cne "localhost") {
+            throw "Refusing redirect from localhost HTTP to external host '$($targetUri.Host)'."
+        }
+        if ($targetUri.IsDefaultPort -or $targetUri.Port -lt 1 -or $targetUri.Port -gt 65535) {
+            throw "Refusing redirect to localhost HTTP without an explicit valid port."
+        }
+        return $targetUri
+    }
+    throw "Refusing redirect to unsupported scheme '${scheme}://'."
+}
+
 function Get-ReleaseFile {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
@@ -169,37 +214,68 @@ function Get-ReleaseFile {
         [System.IO.File]::Copy($localPath, $Destination, $true)
     }
     elseif ($Uri -match '\Ahttps://' -or $Uri -match '\Ahttp://(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}/') {
+        Add-Type -AssemblyName System.Net.Http
         $requireHttps = $Uri -match '\Ahttps://'
         if ($requireHttps) {
             [Net.ServicePointManager]::SecurityProtocol = (
                 [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             )
         }
-        $iwrParams = @{
-            Uri      = $Uri
-            OutFile  = $Destination
-            PassThru = $true
-        }
-        if ($PSVersionTable.PSVersion.Major -lt 6) {
-            $iwrParams["UseBasicParsing"] = $true
-        }
-        $response = Invoke-WebRequest @iwrParams
-        if ($requireHttps) {
-            $finalUri = $null
-            if ($null -ne $response -and $null -ne $response.BaseResponse) {
-                if ($response.BaseResponse.PSObject.Properties['ResponseUri'] -and $null -ne $response.BaseResponse.ResponseUri) {
-                    $finalUri = $response.BaseResponse.ResponseUri
+
+        $handler = [System.Net.Http.HttpClientHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $client = [System.Net.Http.HttpClient]::new($handler)
+        try {
+            $currentUri = [System.Uri]$Uri
+            $maxRedirects = 5
+            $downloaded = $false
+            for ($hop = 0; $hop -le $maxRedirects; $hop++) {
+                $response = $client.GetAsync($currentUri, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+                try {
+                    $statusCode = [int]$response.StatusCode
+                    if ($statusCode -in 301, 302, 303, 307, 308) {
+                        if ($hop -eq $maxRedirects) {
+                            throw "Too many redirects (more than $maxRedirects) whilst downloading '$Uri'."
+                        }
+                        if ($null -eq $response.Headers.Location) {
+                            throw "Redirect ($statusCode) missing Location header whilst downloading '$Uri'."
+                        }
+                        $currentUri = Resolve-ValidatedRedirectUri `
+                            -CurrentUri $currentUri `
+                            -LocationHeader $response.Headers.Location.OriginalString `
+                            -RequireHttps $requireHttps
+                        continue
+                    }
+                    if (-not $response.IsSuccessStatusCode) {
+                        throw "Failed to download '$Uri': HTTP $statusCode ($($response.ReasonPhrase))."
+                    }
+                    $inStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+                    try {
+                        $outStream = [System.IO.File]::Create($Destination)
+                        try {
+                            $inStream.CopyTo($outStream)
+                        }
+                        finally {
+                            $outStream.Dispose()
+                        }
+                    }
+                    finally {
+                        $inStream.Dispose()
+                    }
+                    $downloaded = $true
+                    break
                 }
-                elseif ($response.BaseResponse.PSObject.Properties['RequestMessage'] -and
-                        $null -ne $response.BaseResponse.RequestMessage -and
-                        $null -ne $response.BaseResponse.RequestMessage.RequestUri) {
-                    $finalUri = $response.BaseResponse.RequestMessage.RequestUri
+                finally {
+                    $response.Dispose()
                 }
             }
-            if ($null -ne $finalUri -and -not [string]::Equals($finalUri.Scheme, "https", [System.StringComparison]::OrdinalIgnoreCase)) {
-                Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
-                throw "Refusing insecure redirect from HTTPS to '$($finalUri.Scheme)://'."
+            if (-not $downloaded) {
+                throw "Download did not complete for '$Uri'."
             }
+        }
+        finally {
+            $client.Dispose()
+            $handler.Dispose()
         }
     }
     else {
@@ -401,6 +477,63 @@ function Assert-BinaryVersion {
     }
 }
 
+function Resolve-SafeInstallDir {
+    param(
+        [Parameter(Mandatory = $true)][string]$RawInstallDir
+    )
+    if ($RawInstallDir -match '[\r\n]' -or
+        $RawInstallDir.StartsWith("-") -or
+        $RawInstallDir -match '\A[\\/]{2}') {
+        throw "Invalid -InstallDir '$RawInstallDir': UNC paths, leading '-' and newlines are not permitted."
+    }
+
+    $provider = $null
+    $drive = $null
+    $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RawInstallDir, [ref]$provider, [ref]$drive)
+    [void]$drive
+    if ($null -eq $provider -or $provider.Name -cne "FileSystem") {
+        throw "Invalid -InstallDir '$RawInstallDir': destination must be a local FileSystem path."
+    }
+    if ([string]::IsNullOrWhiteSpace($resolved) -or $resolved -match '\A[\\/]{2}') {
+        throw "Invalid -InstallDir '$RawInstallDir': UNC destinations are not permitted."
+    }
+    return [System.IO.Path]::GetFullPath($resolved)
+}
+
+function Invoke-SafeBinarySwap {
+    param(
+        [Parameter(Mandatory = $true)][string]$StagePath,
+        [Parameter(Mandatory = $true)][string]$DestinationPath,
+        [Parameter(Mandatory = $true)][string]$BackupPath,
+        [scriptblock]$ReplaceAction
+    )
+    if ($null -eq $ReplaceAction) {
+        $ReplaceAction = {
+            param($src, $dst, $bak)
+            [System.IO.File]::Replace($src, $dst, $bak)
+        }
+    }
+    try {
+        & $ReplaceAction $StagePath $DestinationPath $BackupPath
+    }
+    catch {
+        $detail = $_.Exception.Message
+        $backupExists = Test-Path -LiteralPath $BackupPath -PathType Leaf
+        $destExists = Test-Path -LiteralPath $DestinationPath -PathType Leaf
+        if ($backupExists -and -not $destExists) {
+            try {
+                [System.IO.File]::Move($BackupPath, $DestinationPath)
+            }
+            catch {
+                $restoreDetail = $_.Exception.Message
+                throw "Could not replace '$DestinationPath' and automatic restore failed. Your original binary is retained at '$BackupPath'; move it back to '$DestinationPath' manually. Replace error: $detail. Restore error: $restoreDetail"
+            }
+            throw "Could not replace '$DestinationPath'; original binary was restored from backup. Detail: $detail"
+        }
+        throw "Could not replace '$DestinationPath' (the executable may be in use by a running process). Close running close-control processes and re-run install.ps1; existing binary was preserved. Detail: $detail"
+    }
+}
+
 function Install-CloseControl {
     param(
         [Parameter(Mandatory = $true)][string]$ResolvedVersion,
@@ -447,12 +580,7 @@ function Install-CloseControl {
         $ResolvedInstallDir = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA "Programs") "close-control") "bin"
     }
 
-    if ($ResolvedInstallDir -match '[\r\n]' -or
-        $ResolvedInstallDir.StartsWith("-") -or
-        $ResolvedInstallDir.StartsWith("\\") -or
-        $ResolvedInstallDir.StartsWith("//")) {
-        throw "Invalid -InstallDir '$ResolvedInstallDir': UNC paths, leading '-' and newlines are not permitted."
-    }
+    $destDir = Resolve-SafeInstallDir -RawInstallDir $ResolvedInstallDir
 
     $baseUrl = Resolve-ReleaseBaseUrl -ResolvedVersion $ResolvedVersion -OverrideUrl $OverrideBaseUrl
     $archiveName = "$($script:AssetStem)-$ResolvedVersion-$target.zip"
@@ -460,6 +588,7 @@ function Install-CloseControl {
     $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("close-control-install-" + [Guid]::NewGuid().ToString("N"))
     $stagePath = $null
     $backupPath = $null
+    $swapSucceeded = $false
 
     try {
         [void][System.IO.Directory]::CreateDirectory($tempDir)
@@ -482,8 +611,7 @@ function Install-CloseControl {
 
         $extractedBin = Expand-VerifiedArchive -ArchivePath $archivePath -ExtractDir $extractDir
 
-        [void][System.IO.Directory]::CreateDirectory($ResolvedInstallDir)
-        $destDir = [System.IO.Path]::GetFullPath($ResolvedInstallDir)
+        [void][System.IO.Directory]::CreateDirectory($destDir)
         $destBin = Join-Path $destDir $script:BinaryName
         if (Test-Path -LiteralPath $destBin -PathType Container) {
             throw "Install destination '$destBin' is a directory; refusing to overwrite."
@@ -506,16 +634,18 @@ function Install-CloseControl {
                     [System.IO.FileShare]::None
                 )
                 $probeStream.Dispose()
-                [System.IO.File]::Replace($stagePath, $destBin, $backupPath)
-                $stagePath = $null
             }
             catch {
                 throw "Could not replace '$destBin' (the executable may be in use by a running process). Close running close-control processes and re-run install.ps1; existing binary was preserved. Detail: $($_.Exception.Message)"
             }
+            Invoke-SafeBinarySwap -StagePath $stagePath -DestinationPath $destBin -BackupPath $backupPath
+            $stagePath = $null
+            $swapSucceeded = $true
         }
         else {
             [System.IO.File]::Move($stagePath, $destBin)
             $stagePath = $null
+            $swapSucceeded = $true
         }
 
         Assert-BinaryVersion -BinaryPath $destBin -ExpectedVersion $ResolvedVersion
@@ -534,7 +664,7 @@ function Install-CloseControl {
         if ($null -ne $stagePath -and (Test-Path -LiteralPath $stagePath)) {
             Remove-Item -LiteralPath $stagePath -Force -ErrorAction SilentlyContinue
         }
-        if ($null -ne $backupPath -and (Test-Path -LiteralPath $backupPath)) {
+        if ($swapSucceeded -and $null -ne $backupPath -and (Test-Path -LiteralPath $backupPath)) {
             Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
         }
         if (Test-Path -LiteralPath $tempDir) {

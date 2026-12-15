@@ -79,7 +79,7 @@ EOF
 }
 
 # Build a deterministic tar.gz fixture using Python's tarfile module.
-# mode: valid | traversal | absolute | drive | symlink | hardlink | hardlink-bin | extra | missing-bin
+# mode: valid | traversal | absolute | drive | symlink | hardlink | hardlink-bin | dup-member | dir-entry | extra | missing-bin
 build_tar_fixture() {
     archive_path="$1"
     version_printed="$2"
@@ -125,6 +125,13 @@ with tarfile.open(archive_path, "w:gz") as tf:
         info = tarfile.TarInfo(name="close-control")
         info.type = tarfile.LNKTYPE
         info.linkname = "LICENSE"
+        tf.addfile(info)
+    elif mode == "dup-member":
+        add_bytes(tf, "LICENSE", b"duplicate\n")
+    elif mode == "dir-entry":
+        info = tarfile.TarInfo(name="subdir")
+        info.type = tarfile.DIRTYPE
+        info.mode = 0o755
         tf.addfile(info)
     elif mode == "extra":
         add_bytes(tf, "unexpected.txt", b"surprise\n")
@@ -443,9 +450,9 @@ test_sha256sums_edge_cases() {
     pass "rejects duplicate, missing and malformed SHA256SUMS entries"
 }
 
-# 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, hardlink-bin, unexpected, missing-bin)
+# 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, hardlink-bin, dup-member, dir-entry, unexpected, missing-bin)
 test_malicious_archives() {
-    for mode in traversal absolute drive symlink hardlink hardlink-bin extra missing-bin; do
+    for mode in traversal absolute drive symlink hardlink hardlink-bin dup-member dir-entry extra missing-bin; do
         case_dir="${WORK_ROOT}/malicious-${mode}"
         rel_dir="${case_dir}/release"
         shim_dir="${case_dir}/shims"
@@ -527,6 +534,11 @@ test_verify_attestation() {
     cat > "${shim_dir}/gh" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "${log_file}"
+if [ -n "\${FAKE_GH_FAIL_SUBSTR:-}" ]; then
+    case "\$*" in
+        *"\${FAKE_GH_FAIL_SUBSTR}"*) exit 1 ;;
+    esac
+fi
 exit "\${FAKE_GH_EXIT:-0}"
 EOF
     chmod -- 0755 "${shim_dir}/gh"
@@ -558,6 +570,17 @@ EOF
     [ "$rc" -ne 0 ] || fail "attestation-fail unexpectedly succeeded"
     [ ! -e "${case_dir}/bin-fail/close-control" ] || fail "attestation-fail installed binary"
     assert_tmpdir_clean "$tmp_dir" "attestation-fail"
+
+    # Succeed for SHA256SUMS, fail for the archive -> must fail closed and install nothing
+    set +e
+    out="$(PATH="${shim_dir}:${PATH}" TMPDIR="$tmp_dir" FAKE_GH_EXIT=0 FAKE_GH_FAIL_SUBSTR="$archive" \
+        CLOSE_CONTROL_RELEASE_BASE_URL="file://${rel_dir}" \
+        sh "$INSTALLER" --install-dir "${case_dir}/bin-fail-archive" --verify-attestation 2>&1)"
+    rc=$?
+    set -e
+    [ "$rc" -ne 0 ] || fail "attestation-fail-archive unexpectedly succeeded"
+    [ ! -e "${case_dir}/bin-fail-archive/close-control" ] || fail "attestation-fail-archive installed binary"
+    assert_tmpdir_clean "$tmp_dir" "attestation-fail-archive"
 
     # --verify-attestation with gh absent from PATH fails closed
     no_gh_dir="${case_dir}/no-gh-path"
