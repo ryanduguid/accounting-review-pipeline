@@ -5,8 +5,16 @@
 //! Strings are code point sequences so a lone surrogate from a `\uD800`
 //! escape survives parsing and re-serialisation, as it does in Python.
 
+mod compare;
+mod encode;
+#[cfg(test)]
+mod tests;
+
+pub use compare::py_eq;
+#[cfg(any(test, feature = "probe"))]
+pub use encode::canonical;
+pub use encode::{dumps, pretty};
 use num_bigint::BigInt;
-use num_traits::FromPrimitive;
 
 /// A Python `str`: Unicode code points, possibly including lone surrogates.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -151,41 +159,6 @@ impl Json {
     }
 }
 
-/// Python `==` between two parsed values. `nested` applies the identity
-/// shortcut that container comparison uses: every NaN json.loads produces is
-/// the same float object, so `[NaN] == [NaN]` while `NaN != NaN`.
-pub fn py_eq(a: &Json, b: &Json, nested: bool) -> bool {
-    use Json::*;
-    fn number(value: &Json) -> Option<Result<BigInt, f64>> {
-        match value {
-            Bool(b) => Some(Ok(BigInt::from(*b as u8))),
-            Int(i) => Some(Ok(i.clone())),
-            Float(f) => Some(Err(*f)),
-            _ => None,
-        }
-    }
-    match (a, b) {
-        (Null, Null) => true,
-        (Str(x), Str(y)) => x == y,
-        (Array(x), Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| py_eq(p, q, true))
-        }
-        (Object(x), Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && py_eq(v, v2, true)))
-        }
-        _ => match (number(a), number(b)) {
-            (Some(Ok(x)), Some(Ok(y))) => x == y,
-            (Some(Err(x)), Some(Err(y))) => x == y || (nested && x.is_nan() && y.is_nan()),
-            (Some(Ok(i)), Some(Err(f))) | (Some(Err(f)), Some(Ok(i))) => {
-                f.is_finite() && f.fract() == 0.0 && BigInt::from_f64(f).is_some_and(|g| g == i)
-            }
-            _ => false,
-        },
-    }
-}
-
 /// Why `json.loads` with the gateway's hook did not return a value.
 #[derive(Debug, PartialEq)]
 pub enum LoadError {
@@ -204,78 +177,68 @@ const MAX_DEPTH: usize = 1_000;
 type Step<'a> = fn(&mut Parser<'a>, usize) -> Result<(Json, usize), LoadError>;
 
 struct Parser<'a> {
-    text: &'a [u32],
+    text: &'a str,
     depth: usize,
 }
 
 /// A backslash escape other than `\u`.
-fn simple_escape(escape: u32) -> Result<u32, LoadError> {
-    match char::from_u32(escape) {
-        Some('"') => Ok(0x22),
-        Some('\\') => Ok(0x5C),
-        Some('/') => Ok(0x2F),
-        Some('b') => Ok(0x08),
-        Some('f') => Ok(0x0C),
-        Some('n') => Ok(0x0A),
-        Some('r') => Ok(0x0D),
-        Some('t') => Ok(0x09),
-        _ => Err(LoadError::Invalid),
-    }
-}
-
-fn is_ws(cp: u32) -> bool {
-    matches!(cp, 0x20 | 0x09 | 0x0A | 0x0D)
+fn simple_escape(escape: u8) -> Result<u32, LoadError> {
+    let byte = match escape {
+        b'"' | b'\\' | b'/' => escape,
+        b'b' => 8,
+        b'f' => 12,
+        b'n' => b'\n',
+        b'r' => b'\r',
+        b't' => b'\t',
+        _ => return Err(LoadError::Invalid),
+    };
+    Ok(u32::from(byte))
 }
 
 /// `json.loads(text, object_pairs_hook=<refuse duplicates>)`.
 pub fn loads(text: &str) -> Result<Json, LoadError> {
-    let cps: Vec<u32> = text.chars().map(|ch| ch as u32).collect();
-    if cps.first() == Some(&0xFEFF) {
-        return Err(LoadError::Invalid);
-    }
-    let mut parser = Parser {
-        text: &cps,
-        depth: 0,
-    };
+    let mut parser = Parser { text, depth: 0 };
     let start = parser.skip_ws(0);
     let (value, end) = parser.value(start)?;
-    if parser.skip_ws(end) != cps.len() {
+    if parser.skip_ws(end) != text.len() {
         return Err(LoadError::Invalid);
     }
     Ok(value)
 }
 
 impl<'a> Parser<'a> {
-    fn at(&self, idx: usize) -> Option<u32> {
-        self.text.get(idx).copied()
+    fn at(&self, idx: usize) -> Option<u8> {
+        self.text.as_bytes().get(idx).copied()
     }
 
     fn skip_ws(&self, mut idx: usize) -> usize {
-        while self.at(idx).is_some_and(is_ws) {
+        while matches!(self.at(idx), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             idx += 1;
         }
         idx
     }
 
-    fn literal(&self, idx: usize, word: &str) -> bool {
-        word.chars()
-            .enumerate()
-            .all(|(i, ch)| self.at(idx + i) == Some(ch as u32))
+    fn literal(&self, idx: usize, word: &str, value: Json) -> Result<(Json, usize), LoadError> {
+        let end = idx + word.len();
+        if self.text.get(idx..end) == Some(word) {
+            Ok((value, end))
+        } else {
+            Err(LoadError::Invalid)
+        }
     }
 
     fn value(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
-        let c = self.at(idx).ok_or(LoadError::Invalid)?;
-        match char::from_u32(c) {
-            Some('"') => self.string(idx + 1).map(|(s, end)| (Json::Str(s), end)),
-            Some('{') => self.nested(idx, Self::object),
-            Some('[') => self.nested(idx, Self::array),
-            Some('n') if self.literal(idx, "null") => Ok((Json::Null, idx + 4)),
-            Some('t') if self.literal(idx, "true") => Ok((Json::Bool(true), idx + 4)),
-            Some('f') if self.literal(idx, "false") => Ok((Json::Bool(false), idx + 5)),
-            Some('N') if self.literal(idx, "NaN") => Ok((Json::Float(f64::NAN), idx + 3)),
-            Some('I') if self.literal(idx, "Infinity") => Ok((Json::Float(f64::INFINITY), idx + 8)),
-            Some('-') if self.literal(idx, "-Infinity") => {
-                Ok((Json::Float(f64::NEG_INFINITY), idx + 9))
+        match self.at(idx).ok_or(LoadError::Invalid)? {
+            b'"' => self.string(idx + 1).map(|(s, end)| (Json::Str(s), end)),
+            b'{' => self.nested(idx, Self::object),
+            b'[' => self.nested(idx, Self::array),
+            b'n' => self.literal(idx, "null", Json::Null),
+            b't' => self.literal(idx, "true", Json::Bool(true)),
+            b'f' => self.literal(idx, "false", Json::Bool(false)),
+            b'N' => self.literal(idx, "NaN", Json::Float(f64::NAN)),
+            b'I' => self.literal(idx, "Infinity", Json::Float(f64::INFINITY)),
+            b'-' if self.at(idx + 1) == Some(b'I') => {
+                self.literal(idx, "-Infinity", Json::Float(f64::NEG_INFINITY))
             }
             _ => self.number(idx),
         }
@@ -295,10 +258,7 @@ impl<'a> Parser<'a> {
 
     fn number(&self, start: usize) -> Result<(Json, usize), LoadError> {
         let (idx, is_float) = self.scan_number(start)?;
-        let numstr: String = self.text[start..idx]
-            .iter()
-            .map(|&c| char::from_u32(c).unwrap())
-            .collect();
+        let numstr = &self.text[start..idx];
         if is_float {
             return Ok((
                 Json::Float(numstr.parse().expect("JSON float grammar")),
@@ -319,33 +279,33 @@ impl<'a> Parser<'a> {
 
     /// The scanner's NUMBER_RE: where the number ends and whether it is a float.
     fn scan_number(&self, start: usize) -> Result<(usize, bool), LoadError> {
-        let digit = |idx: usize| self.at(idx).is_some_and(|c| (0x30..=0x39).contains(&c));
+        let digit = |idx: usize| self.at(idx).is_some_and(|c| c.is_ascii_digit());
         let mut idx = start;
-        if self.at(idx) == Some('-' as u32) {
+        if self.at(idx) == Some(b'-') {
             idx += 1;
         }
         match self.at(idx) {
-            Some(c) if (0x31..=0x39).contains(&c) => {
+            Some(b'1'..=b'9') => {
                 idx += 1;
                 while digit(idx) {
                     idx += 1;
                 }
             }
-            Some(0x30) => idx += 1,
+            Some(b'0') => idx += 1,
             _ => return Err(LoadError::Invalid),
         }
         let mut is_float = false;
-        if self.at(idx) == Some('.' as u32) && digit(idx + 1) {
+        if self.at(idx) == Some(b'.') && digit(idx + 1) {
             is_float = true;
             idx += 2;
             while digit(idx) {
                 idx += 1;
             }
         }
-        if matches!(self.at(idx), Some(0x65 | 0x45)) && idx + 1 < self.text.len() {
+        if matches!(self.at(idx), Some(b'e' | b'E')) && idx + 1 < self.text.len() {
             let e_start = idx;
             idx += 1;
-            if matches!(self.at(idx), Some(0x2B | 0x2D)) && idx + 1 < self.text.len() {
+            if matches!(self.at(idx), Some(b'+' | b'-')) && idx + 1 < self.text.len() {
                 idx += 1;
             }
             while digit(idx) {
@@ -360,29 +320,35 @@ impl<'a> Parser<'a> {
         Ok((idx, is_float))
     }
 
-    fn string(&self, begin: usize) -> Result<(PyStr, usize), LoadError> {
+    fn string(&self, mut start: usize) -> Result<(PyStr, usize), LoadError> {
         let mut out = Vec::new();
-        let mut idx = begin;
         loop {
-            let c = self.at(idx).ok_or(LoadError::Invalid)?;
-            idx += 1;
-            match c {
-                0x22 => return Ok((PyStr(out), idx)),
-                0x5C => {}
-                c if c <= 0x1F => return Err(LoadError::Invalid),
-                c => {
-                    out.push(c);
-                    continue;
-                }
-            }
-            let escape = self.at(idx).ok_or(LoadError::Invalid)?;
-            let (unit, next) = if escape == 'u' as u32 {
-                self.unicode_escape(idx)?
+            // Every delimiter is ASCII, so it also ends a complete UTF-8 span.
+            let offset = self.text.as_bytes()[start..]
+                .iter()
+                .position(|&b| matches!(b, b'"' | b'\\' | 0..=0x1f))
+                .ok_or(LoadError::Invalid)?;
+            let end = start + offset;
+            let plain = &self.text[start..end];
+            if plain.is_ascii() {
+                out.extend(plain.bytes().map(u32::from));
             } else {
-                (simple_escape(escape)?, idx + 1)
-            };
-            out.push(unit);
-            idx = next;
+                out.extend(plain.chars().map(u32::from));
+            }
+            match self.text.as_bytes()[end] {
+                b'"' => return Ok((PyStr(out), end + 1)),
+                b'\\' => {
+                    let escape = self.at(end + 1).ok_or(LoadError::Invalid)?;
+                    let (unit, next) = if escape == b'u' {
+                        self.unicode_escape(end + 1)?
+                    } else {
+                        (simple_escape(escape)?, end + 2)
+                    };
+                    out.push(unit);
+                    start = next;
+                }
+                _ => return Err(LoadError::Invalid),
+            }
         }
     }
 
@@ -398,8 +364,7 @@ impl<'a> Parser<'a> {
         let mut next = end;
         if (0xD800..=0xDBFF).contains(&unit)
             && end + 6 < len
-            && self.at(end) == Some(0x5C)
-            && self.at(end + 1) == Some('u' as u32)
+            && self.text.as_bytes()[end..].starts_with(b"\\u")
         {
             let low = self.hex4(end + 2)?;
             if (0xDC00..=0xDFFF).contains(&low) {
@@ -412,12 +377,9 @@ impl<'a> Parser<'a> {
 
     fn hex4(&self, idx: usize) -> Result<u32, LoadError> {
         let mut value = 0;
-        for i in 0..4 {
-            let digit = self
-                .at(idx + i)
-                .and_then(char::from_u32)
-                .and_then(|c| c.to_digit(16));
-            value = value * 16 + digit.ok_or(LoadError::Invalid)?;
+        for &byte in &self.text.as_bytes()[idx..idx + 4] {
+            let digit = char::from(byte).to_digit(16).ok_or(LoadError::Invalid)?;
+            value = value * 16 + digit;
         }
         Ok(value)
     }
@@ -425,19 +387,19 @@ impl<'a> Parser<'a> {
     fn array(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
         let mut items = Vec::new();
         let mut idx = self.skip_ws(idx);
-        if self.at(idx) == Some(']' as u32) {
+        if self.at(idx) == Some(b']') {
             return Ok((Json::Array(items), idx + 1));
         }
         loop {
             let (item, next) = self.value(idx)?;
             items.push(item);
             idx = self.skip_ws(next);
-            match self.at(idx).and_then(char::from_u32) {
-                Some(']') => return Ok((Json::Array(items), idx + 1)),
-                Some(',') => idx = self.skip_ws(idx + 1),
+            match self.at(idx) {
+                Some(b']') => return Ok((Json::Array(items), idx + 1)),
+                Some(b',') => idx = self.skip_ws(idx + 1),
                 _ => return Err(LoadError::Invalid),
             }
-            if self.at(idx) == Some(']' as u32) {
+            if self.at(idx) == Some(b']') {
                 return Err(LoadError::Invalid);
             }
         }
@@ -446,32 +408,32 @@ impl<'a> Parser<'a> {
     fn object(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
         let mut pairs: Vec<(PyStr, Json)> = Vec::new();
         let mut idx = self.skip_ws(idx);
-        if self.at(idx) != Some('}' as u32) {
+        if self.at(idx) != Some(b'}') {
             loop {
-                if self.at(idx) != Some('"' as u32) {
+                if self.at(idx) != Some(b'"') {
                     return Err(LoadError::Invalid);
                 }
                 let (key, next) = self.string(idx + 1)?;
                 idx = self.skip_ws(next);
-                if self.at(idx) != Some(':' as u32) {
+                if self.at(idx) != Some(b':') {
                     return Err(LoadError::Invalid);
                 }
                 idx = self.skip_ws(idx + 1);
                 let (value, next) = self.value(idx)?;
                 pairs.push((key, value));
                 idx = self.skip_ws(next);
-                match self.at(idx).and_then(char::from_u32) {
-                    Some('}') => break,
-                    Some(',') => idx = self.skip_ws(idx + 1),
+                match self.at(idx) {
+                    Some(b'}') => break,
+                    Some(b',') => idx = self.skip_ws(idx + 1),
                     _ => return Err(LoadError::Invalid),
                 }
-                if self.at(idx) == Some('}' as u32) {
+                if self.at(idx) == Some(b'}') {
                     return Err(LoadError::Invalid);
                 }
             }
         }
         // The hook runs once the object is complete, before parsing continues.
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::with_capacity(pairs.len());
         for (key, _) in &pairs {
             if !seen.insert(key) {
                 return Err(LoadError::DuplicateKey(key.clone()));
@@ -558,384 +520,5 @@ pub fn float_repr(value: f64) -> String {
     } else {
         let (int, frac) = digits.split_at(decpt as usize);
         format!("{sign}{int}.{frac}")
-    }
-}
-
-fn write_str(out: &mut String, s: &PyStr) {
-    out.push('"');
-    for &cp in &s.0 {
-        match cp {
-            0x22 => out.push_str("\\\""),
-            0x5C => out.push_str("\\\\"),
-            0x0A => out.push_str("\\n"),
-            0x0D => out.push_str("\\r"),
-            0x09 => out.push_str("\\t"),
-            0x08 => out.push_str("\\b"),
-            0x0C => out.push_str("\\f"),
-            0x20..=0x7E => out.push(char::from_u32(cp).unwrap()),
-            0x10000.. => {
-                let v = cp - 0x10000;
-                out.push_str(&format!(
-                    "\\u{:04x}\\u{:04x}",
-                    0xD800 + (v >> 10),
-                    0xDC00 + (v & 0x3FF)
-                ));
-            }
-            _ => out.push_str(&format!("\\u{cp:04x}")),
-        }
-    }
-    out.push('"');
-}
-
-fn sorted_pairs(pairs: &[(PyStr, Json)]) -> Vec<&(PyStr, Json)> {
-    let mut sorted: Vec<_> = pairs.iter().collect();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    sorted
-}
-
-fn write_canonical(out: &mut String, value: &Json) {
-    match value {
-        Json::Null => out.push_str("null"),
-        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Json::Int(i) => out.push_str(&i.to_string()),
-        Json::Float(f) if f.is_nan() => out.push_str("NaN"),
-        Json::Float(f) if f.is_infinite() => {
-            out.push_str(if *f > 0.0 { "Infinity" } else { "-Infinity" })
-        }
-        Json::Float(f) => out.push_str(&float_repr(*f)),
-        Json::Str(s) => write_str(out, s),
-        Json::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_canonical(out, item);
-            }
-            out.push(']');
-        }
-        Json::Object(pairs) => {
-            out.push('{');
-            for (i, (key, item)) in sorted_pairs(pairs).into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_str(out, key);
-                out.push(':');
-                write_canonical(out, item);
-            }
-            out.push('}');
-        }
-    }
-}
-
-/// `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`.
-#[cfg(any(test, feature = "probe"))]
-pub fn canonical(value: &Json) -> String {
-    let mut out = String::new();
-    write_canonical(&mut out, value);
-    out
-}
-
-/// `json.dumps(value, sort_keys=sort_keys, ensure_ascii=True)`.
-pub fn dumps(value: &Json, sort_keys: bool) -> String {
-    fn go(out: &mut String, value: &Json, sort: bool) {
-        match value {
-            Json::Array(items) => {
-                out.push('[');
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    go(out, item, sort);
-                }
-                out.push(']');
-            }
-            Json::Object(pairs) => {
-                out.push('{');
-                let pairs = if sort {
-                    sorted_pairs(pairs)
-                } else {
-                    pairs.iter().collect()
-                };
-                for (i, (key, item)) in pairs.into_iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    write_str(out, key);
-                    out.push_str(": ");
-                    go(out, item, sort);
-                }
-                out.push('}');
-            }
-            scalar => write_canonical(out, scalar),
-        }
-    }
-    let mut out = String::new();
-    go(&mut out, value, sort_keys);
-    out
-}
-
-/// `json.dumps(value, indent=2, sort_keys=True)`.
-pub fn pretty(value: &Json) -> String {
-    fn indent(out: &mut String, level: usize) {
-        out.push('\n');
-        out.extend(std::iter::repeat_n(' ', level * 2));
-    }
-
-    fn go(out: &mut String, value: &Json, level: usize) {
-        match value {
-            Json::Array(items) if items.is_empty() => out.push_str("[]"),
-            Json::Object(pairs) if pairs.is_empty() => out.push_str("{}"),
-            Json::Array(items) => {
-                out.push('[');
-                for (i, item) in items.iter().enumerate() {
-                    out.push_str(if i > 0 { "," } else { "" });
-                    indent(out, level + 1);
-                    go(out, item, level + 1);
-                }
-                indent(out, level);
-                out.push(']');
-            }
-            Json::Object(pairs) => {
-                out.push('{');
-                for (i, (key, item)) in sorted_pairs(pairs).into_iter().enumerate() {
-                    out.push_str(if i > 0 { "," } else { "" });
-                    indent(out, level + 1);
-                    write_str(out, key);
-                    out.push_str(": ");
-                    go(out, item, level + 1);
-                }
-                indent(out, level);
-                out.push('}');
-            }
-            scalar => write_canonical(out, scalar),
-        }
-    }
-    let mut out = String::new();
-    go(&mut out, value, 0);
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Json;
-
-    #[test]
-    fn shape_checks_borrow_entries_and_require_the_exact_keys() {
-        let record = Json::object([("phase", Json::str("review")), ("count", Json::int(1))]);
-        assert!(record.has_exact_keys(&["count", "phase"]));
-        assert!(!record.has_exact_keys(&["phase"]));
-        assert!(!record.has_exact_keys(&["phase", "missing"]));
-        assert!(record.as_array().is_none());
-
-        let array = Json::Array(vec![record]);
-        let entries = array.as_array().unwrap();
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].at("phase").is_str("review"));
-        assert!(!array.has_exact_keys(&[]));
-        assert!(array.keys().is_none());
-        assert!(Json::object([]).has_exact_keys(&[]));
-    }
-
-    #[test]
-    fn bounded_recursion_refuses_deep_documents_without_exhausting_the_stack() {
-        std::thread::Builder::new()
-            .stack_size(32 * 1024 * 1024)
-            .spawn(|| {
-                let deep = format!(
-                    "{}null{}",
-                    "[".repeat(super::MAX_DEPTH + 1),
-                    "]".repeat(super::MAX_DEPTH + 1)
-                );
-                assert!(super::loads(&deep).is_err());
-                let ordinary = format!("{}null{}", "[".repeat(500), "]".repeat(500));
-                assert!(super::loads(&ordinary).is_ok());
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-    }
-    use super::*;
-
-    #[test]
-    fn float_repr_matches_python() {
-        for (value, text) in [
-            (1.0, "1.0"),
-            (
-                f64::from_bits(0x3e60_0000_0000_0000),
-                "2.9802322387695312e-08",
-            ),
-            (
-                f64::from_bits(0xbe60_0000_0000_0000),
-                "-2.9802322387695312e-08",
-            ),
-            (
-                f64::from_bits(0x3e70_0000_0000_0000),
-                "5.960464477539063e-08",
-            ),
-            (
-                f64::from_bits(0xbe70_0000_0000_0000),
-                "-5.960464477539063e-08",
-            ),
-            (1e16, "1e+16"),
-            (9999999999999998.0, "9999999999999998.0"),
-            (0.0001, "0.0001"),
-            (0.00001, "1e-05"),
-            (1.5e-5, "1.5e-05"),
-            (123456789012345678.0, "1.2345678901234568e+17"),
-            (-0.0, "-0.0"),
-            (0.1, "0.1"),
-            (1e22, "1e+22"),
-            (5e-324, "5e-324"),
-            (1.7976931348623157e308, "1.7976931348623157e+308"),
-        ] {
-            assert_eq!(float_repr(value), text);
-        }
-    }
-
-    #[test]
-    fn loads_follows_cpython() {
-        assert!(loads("{\"a\": NaN}").is_ok());
-        assert_eq!(loads("\u{feff}{}").unwrap_err(), LoadError::Invalid);
-        assert_eq!(loads("{\"a\":1,}").unwrap_err(), LoadError::Invalid);
-        assert_eq!(loads("[1,]").unwrap_err(), LoadError::Invalid);
-        assert_eq!(loads("\"\u{1}\"").unwrap_err(), LoadError::Invalid);
-        assert_eq!(
-            loads("{\"a\":{\"b\":1,\"b\":2}, x}").unwrap_err(),
-            LoadError::DuplicateKey(PyStr::from("b"))
-        );
-        assert_eq!(
-            loads("{\"a\":1,\"a\":2, x}").unwrap_err(),
-            LoadError::Invalid
-        );
-        let lone = loads("\"\\ud800x\"").unwrap();
-        assert_eq!(lone.as_pystr().unwrap().0, vec![0xD800, 'x' as u32]);
-        let pair = loads("\"\\ud83d\\ude00\"").unwrap();
-        assert_eq!(pair.as_pystr().unwrap().0, vec![0x1F600]);
-        assert!(matches!(
-            loads(&format!("[{}]", "1".repeat(4301))),
-            Err(LoadError::Crash(_))
-        ));
-        assert!(matches!(loads("1e5"), Ok(Json::Float(f)) if f == 100000.0));
-        assert!(matches!(loads("1.5E+2"), Ok(Json::Float(_))));
-        assert_eq!(loads("01").unwrap_err(), LoadError::Invalid);
-        assert_eq!(loads("1.").unwrap_err(), LoadError::Invalid);
-    }
-
-    #[test]
-    fn malformed_documents_refuse_without_partial_values() {
-        for text in [
-            "1e+x",
-            "[1 2]",
-            r#"{"a" 1}"#,
-            r#"{"a":1 "b":2}"#,
-            r#""\x""#,
-            r#""\u1234"#,
-        ] {
-            assert_eq!(loads(text).unwrap_err(), LoadError::Invalid, "{text:?}");
-        }
-    }
-
-    #[test]
-    fn numeric_arrays_round_trip_with_python_float_spelling() {
-        let value = loads("[-12.50,0.0,Infinity,-Infinity,null]").unwrap();
-        let expected = "[-12.5,0.0,Infinity,-Infinity,null]";
-        assert_eq!(canonical(&value), expected);
-        assert!(py_eq(&value, &loads(expected).unwrap(), false));
-    }
-
-    #[test]
-    fn canonical_json_preserves_escaped_control_characters() {
-        let value = loads(r#""\"\\\/\b\t\n\f\r""#).unwrap();
-        assert_eq!(
-            value.as_pystr().unwrap().0,
-            vec![0x22, 0x5c, 0x2f, 8, 9, 10, 12, 13]
-        );
-        assert_eq!(canonical(&value), r#""\"\\/\b\t\n\f\r""#);
-    }
-
-    #[test]
-    fn dumps_sorts_only_when_requested_and_preserves_array_order() {
-        let value = loads(r#"{"z":[2,1],"a":0}"#).unwrap();
-        assert_eq!(dumps(&value, false), r#"{"z": [2, 1], "a": 0}"#);
-        assert_eq!(dumps(&value, true), r#"{"a": 0, "z": [2, 1]}"#);
-    }
-
-    #[test]
-    fn dumps_follows_cpython() {
-        let value =
-            loads("{\"b\":[1,2.5,\"\\u00e9\\ud800\\ud83d\\ude00\\u007f\"],\"a\":{},\"c\":[]}")
-                .unwrap();
-        assert_eq!(
-            canonical(&value),
-            "{\"a\":{},\"b\":[1,2.5,\"\\u00e9\\ud800\\ud83d\\ude00\\u007f\"],\"c\":[]}"
-        );
-        assert_eq!(
-            pretty(&value),
-            "{\n  \"a\": {},\n  \"b\": [\n    1,\n    2.5,\n    \"\\u00e9\\ud800\\ud83d\\ude00\\u007f\"\n  ],\n  \"c\": []\n}"
-        );
-    }
-
-    #[test]
-    fn equality_follows_python() {
-        let nan = loads("[NaN]").unwrap();
-        assert!(py_eq(&nan, &nan.clone(), false));
-        assert!(!py_eq(
-            &Json::Float(f64::NAN),
-            &Json::Float(f64::NAN),
-            false
-        ));
-        assert!(py_eq(
-            &loads("[1, true]").unwrap(),
-            &loads("[1.0, 1]").unwrap(),
-            false
-        ));
-        assert!(!py_eq(
-            &loads("9007199254740993").unwrap(),
-            &Json::Float(9007199254740992.0),
-            false
-        ));
-        assert!(py_eq(
-            &loads("{\"a\":1,\"b\":2}").unwrap(),
-            &loads("{\"b\":2,\"a\":1}").unwrap(),
-            false
-        ));
-    }
-
-    #[test]
-    fn equally_short_float_spellings_use_the_even_upper_candidate() {
-        let value = 1.0 + 3.0 * 2f64.powi(-17);
-        let lower = "10000228881835937";
-        assert_eq!(format!("{lower}e-16").parse::<f64>().unwrap(), value);
-        assert_eq!(
-            shortest_half_even(value, lower.to_owned(), -16),
-            "10000228881835938"
-        );
-        assert_eq!(float_repr(value), "1.0000228881835938");
-    }
-
-    #[test]
-    fn float_repr_matches_cpython_corpus() {
-        // CPython 3.15's repr for doubles chosen to exercise ties between two
-        // equally short spellings: bits in hex, then the repr.
-        assert_eq!(float_repr(1.0 + 2f64.powi(-17)), "1.0000076293945312");
-        let wrong: Vec<String> = include_str!("../tests/data/float_repr.txt")
-            .lines()
-            .filter_map(|line| {
-                let (bits, expected) = line.split_once(' ').expect("bits and repr");
-                let actual = float_repr(f64::from_bits(u64::from_str_radix(bits, 16).unwrap()));
-                (actual != expected).then(|| format!("{bits}: python {expected}, rust {actual}"))
-            })
-            .collect();
-        let mismatch_count = wrong.len();
-        let examples = &wrong[..mismatch_count.min(10)];
-        assert!(examples.is_empty(), "{mismatch_count} wrong: {examples:?}");
-    }
-
-    #[test]
-    #[should_panic(expected = "key absent checked present")]
-    fn at_panics_for_an_absent_key() {
-        Json::object([("present", Json::Null)]).at("absent");
     }
 }
