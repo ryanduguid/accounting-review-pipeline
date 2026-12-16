@@ -19,6 +19,8 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo test --locked
     cargo clippy --locked --all-targets --all-features -- -D warnings
     cargo test --locked --all-features
     cargo build --locked --release --bin review-ready

@@ -21,6 +21,8 @@ Use Rust stable and the committed Cargo lockfile.
 
 ```bash
 cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-features
 cargo build --locked --release
