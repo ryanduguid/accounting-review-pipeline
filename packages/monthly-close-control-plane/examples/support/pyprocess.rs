@@ -8,13 +8,12 @@
 //! deadline bounds, pipe collection included, and that is killed before the
 //! run returns.
 //!
-//! The setup and utility workflow examples each keep an identical copy of
+//! The setup and utility workflow examples keep component-local versions of
 //! this file, as the standalone crates do for their other support modules.
 
-#[cfg(windows)]
-use std::ffi::OsString;
+#[path = "which.rs"]
+mod which;
 use std::{
-    env,
     ffi::OsStr,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -23,6 +22,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub use which::{which_on_path, which_on_path_in};
 
 /// How long the readers get once the tree is killed. A descendant that left
 /// the tree (a new POSIX session, say) can hold a pipe open indefinitely; its
@@ -49,48 +49,6 @@ pub fn resolve_program(program: &str, env_path: Option<&OsStr>) -> PathBuf {
         return PathBuf::from(program);
     }
     which_on_path_in(program, env_path).unwrap_or_else(|| PathBuf::from(program))
-}
-
-pub fn which_on_path(tool: &str) -> Option<PathBuf> {
-    which_on_path_in(tool, None)
-}
-
-pub fn which_on_path_in(tool: &str, path_override: Option<&OsStr>) -> Option<PathBuf> {
-    let owned;
-    let path_var = match path_override {
-        Some(v) => v,
-        None => {
-            owned = env::var_os("PATH")?;
-            owned.as_os_str()
-        }
-    };
-    env::split_paths(path_var).find_map(|dir| executable_in(&dir, tool))
-}
-
-#[cfg(unix)]
-pub fn executable_in(dir: &Path, tool: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let candidate = dir.join(tool);
-    let meta = std::fs::metadata(&candidate).ok()?;
-    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(candidate)
-}
-
-#[cfg(windows)]
-pub fn executable_in(dir: &Path, tool: &str) -> Option<PathBuf> {
-    let pathext = env::var_os("PATHEXT").unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
-    let text = pathext.to_string_lossy();
-    let exts: Vec<&str> = text.split(';').filter(|e| !e.is_empty()).collect();
-    let lower = tool.to_ascii_lowercase();
-    let listed = |ext: &&str| lower.ends_with(&ext.to_ascii_lowercase());
-    if exts.iter().any(listed) {
-        let direct = dir.join(tool);
-        if direct.is_file() {
-            return Some(direct);
-        }
-    }
-    exts.iter()
-        .map(|ext| dir.join(format!("{tool}{ext}")))
-        .find(|candidate| candidate.is_file())
 }
 
 /// One finished run.

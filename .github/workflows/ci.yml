@@ -779,9 +779,7 @@ jobs:
           root = Path.cwd()
           output = Path(os.environ["RUNNER_TEMP"]) / "python-coverage"
           output.mkdir(parents=True)
-          sources = ("packages/monthly-close-control-plane/examples/utility_results.py",
-                     "packages/monthly-close-control-plane/examples/utility_workflows.py",
-                     "adapters/accounting-excel-toolkit/tools/benchmark_aged_review.py",
+          sources = ("adapters/accounting-excel-toolkit/tools/benchmark_aged_review.py",
                      "apps/grant-acquittal-workpapers/tools/gen_unicode_tables.py",
                      "packages/elizabeth-anne-alexander/tools/gen_unicode_tables.py",
                      "packages/evatt/tools/gen_unicode_tables.py",

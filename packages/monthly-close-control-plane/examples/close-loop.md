@@ -11,7 +11,18 @@ ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebi
 1. `close-control review` in this package, pointed at the co-located gateway's same-financial-year sample pair.
 2. `elizabeth-anne-alexander evaluate` in [Xero Ledger Review Gate](https://github.com/ryanduguid/accounting-review-pipeline/tree/main/packages/elizabeth-anne-alexander), still pointed at **that package's bundled** `samples/` context. Do not pass this package's `examples/` as `--context`.
 
-A Windows driver for the same steps is [close-loop.ps1](close-loop.ps1). It uses the co-located `packages/elizabeth-anne-alexander` source by default; set `ELIZABETH_ANNE_ALEXANDER_ROOT` only for a separate checkout.
+From `packages/monthly-close-control-plane`, install and run the driver on Windows or Linux.
+
+```text
+cargo install --locked --path . --features tools --bin close-control-loop
+close-control-loop
+```
+
+The driver uses the sibling `elizabeth-anne-alexander` package by default. For a separate checkout, run `close-control-loop --gateway-root PATH` or set `ELIZABETH_ANNE_ALEXANDER_ROOT`. An explicit path takes precedence.
+
+Each stage uses the executable on PATH when installed. Otherwise Cargo runs it in its own crate directory. The gateway writes `build/gateway-tb-loop` below the monthly package for an installed executable and below the gateway package for a Cargo run.
+
+On Windows, `.\examples\close-loop.ps1` accepts `-GatewayRoot`. It starts the installed driver when available. With the driver absent it runs each installed engine directly or invokes Cargo in that engine’s crate directory. A populated Cargo target directory therefore preserves the same output locations. An installation with both original commands can use the script without a Rust toolchain. On Linux, `cargo run --locked --release --features tools --bin close-control-loop` runs the source directly. [Windows script](close-loop.ps1)
 
 ## Why the Varrock June/July files cannot feed the gateway
 

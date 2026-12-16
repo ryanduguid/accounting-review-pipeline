@@ -30,7 +30,7 @@ if (-not $PSScriptRoot) {
 }
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-Set-Location $RepoRoot
+Set-Location -LiteralPath $RepoRoot
 
 if (-not $GatewayRoot) {
     $GatewayRoot = $env:ELIZABETH_ANNE_ALEXANDER_ROOT
@@ -38,6 +38,20 @@ if (-not $GatewayRoot) {
 if (-not $GatewayRoot) {
     $GatewayRoot = Join-Path (Split-Path -Parent $RepoRoot) "elizabeth-anne-alexander"
 }
+
+function Get-NativeApplication([string]$Name) {
+    Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+
+$driver = Get-NativeApplication 'close-control-loop'
+if ($driver) {
+    & $driver.Source --gateway-root $GatewayRoot
+    if ($LASTEXITCODE -ne 0) { throw "close-control-loop failed with exit code $LASTEXITCODE." }
+    return
+}
+$close = Get-NativeApplication 'close-control'
+$gateway = Get-NativeApplication 'elizabeth-anne-alexander'
+$cargo = Get-NativeApplication 'cargo'
 
 $SampleDir = Join-Path $GatewayRoot "elizabeth_anne_alexander"
 $SampleDir = Join-Path $SampleDir "samples"
@@ -59,18 +73,19 @@ function Invoke-NativeCli {
     param(
         [Parameter(Mandatory = $true)][string]$CommandName,
         [Parameter(Mandatory = $true)][string]$ComponentRoot,
-        [Parameter(Mandatory = $true)][string[]]$Arguments
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        $Executable
     )
-    $command = Get-Command $CommandName -ErrorAction SilentlyContinue
-    if ($null -ne $command) {
-        & $command.Source @Arguments
+    if ($Executable) {
+        & $Executable.Source @Arguments
         return
     }
     if (-not (Test-Path -LiteralPath (Join-Path $ComponentRoot "Cargo.toml"))) {
         throw "Cannot find the native $CommandName crate at $ComponentRoot."
     }
-    Push-Location $ComponentRoot
-    try { cargo run --locked --release --bin $CommandName -- @Arguments }
+    if (-not $cargo) { throw "Cargo is required to run $CommandName from $ComponentRoot." }
+    Push-Location -LiteralPath $ComponentRoot
+    try { & $cargo.Source run --locked --release --bin $CommandName -- @Arguments }
     finally { Pop-Location }
 }
 
@@ -92,7 +107,7 @@ $ReviewArgs = @(
 )
 
 Write-Host "close-control review -> $OutputDir"
-Invoke-NativeCli -CommandName "close-control" -ComponentRoot $RepoRoot -Arguments $ReviewArgs
+Invoke-NativeCli -CommandName "close-control" -ComponentRoot $RepoRoot -Arguments $ReviewArgs -Executable $close
 # 0 = PASS, 2 = REVIEW/BLOCKED pack. 1 is a malformed input or unusable --output.
 if ($LASTEXITCODE -notin 0, 2) {
     throw "close-control failed with exit code $LASTEXITCODE."
@@ -106,10 +121,9 @@ $EvaluateArgs = @(
     "--out", "build/gateway-tb-loop"
 )
 
-$gatewayCmd = Get-Command elizabeth-anne-alexander -ErrorAction SilentlyContinue
-if ($null -ne $gatewayCmd -or (Test-Path -LiteralPath (Join-Path $GatewayRoot "Cargo.toml"))) {
+if ($null -ne $gateway -or (Test-Path -LiteralPath (Join-Path $GatewayRoot "Cargo.toml"))) {
     Write-Host "elizabeth-anne-alexander evaluate (bundled package samples/, not close-control examples/)"
-    Invoke-NativeCli -CommandName "elizabeth-anne-alexander" -ComponentRoot $GatewayRoot -Arguments $EvaluateArgs
+    Invoke-NativeCli -CommandName "elizabeth-anne-alexander" -ComponentRoot $GatewayRoot -Arguments $EvaluateArgs -Executable $gateway
     if ($LASTEXITCODE -ne 0) {
         throw "elizabeth-anne-alexander evaluate failed with exit code $LASTEXITCODE."
     }
