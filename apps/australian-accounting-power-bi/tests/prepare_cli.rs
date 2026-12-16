@@ -113,6 +113,15 @@ fn compare_preparation(shell: &str) {
     let reference = prepared_bytes(&root, shell, false);
     fs::rename(root.join("out"), root.join("reference")).unwrap();
     fs::remove_dir(&binary).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(&binary, b"not executable").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(reference, prepared_bytes(&root, shell, false));
+        fs::rename(root.join("out"), root.join("fallback")).unwrap();
+        fs::remove_file(&binary).unwrap();
+    }
     fs::copy(env!("CARGO_BIN_EXE_power-bi-prepare"), binary).unwrap();
     assert_eq!(reference, prepared_bytes(&root, shell, true));
     fs::remove_dir_all(root).unwrap();

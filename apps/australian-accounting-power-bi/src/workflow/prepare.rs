@@ -76,10 +76,20 @@ fn copy_new(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
+fn create_private(target: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(target)
+}
+
+#[cfg(unix)]
 fn copy_new(source: &Path, target: &Path) -> io::Result<()> {
     let mut input = files::open_regular(source).map_err(io::Error::other)?;
     let metadata = input.metadata()?;
-    let mut output = fs::File::create_new(target)?;
+    let mut output = create_private(target)?;
     io::copy(&mut input, &mut output)?;
     output.set_modified(metadata.modified()?)?;
     output.set_permissions(metadata.permissions())
@@ -254,6 +264,20 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(project.join(PBIP)).unwrap(), b"owner");
         assert!(fingerprint(&source.join("missing"), &mut [0; 64]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_copies_start_private_and_finish_with_the_source_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, source, project) = directories();
+        let pending = create_private(&project.join("pending")).unwrap();
+        assert_eq!(pending.metadata().unwrap().permissions().mode() & 0o077, 0);
+        let from = source.join(PBIP);
+        fs::set_permissions(&from, fs::Permissions::from_mode(0o640)).unwrap();
+        let to = project.join(PBIP);
+        copy_new(&from, &to).unwrap();
+        assert_eq!(fs::metadata(to).unwrap().permissions().mode() & 0o777, 0o640);
     }
 
     #[test]

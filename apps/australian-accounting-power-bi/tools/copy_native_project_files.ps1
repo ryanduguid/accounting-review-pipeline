@@ -14,6 +14,12 @@ foreach ($part in @('target', 'release', $command)) {
     if (-not $entry -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
 }
 if ($entry.PSIsContainer) { return }
+$PSNativeCommandUseErrorActionPreference = $false
+if ([IO.Path]::DirectorySeparatorChar -eq '/') {
+    if (-not [IO.File]::Exists('/usr/bin/test')) { return }
+    & /usr/bin/test -x $directory
+    if ($LASTEXITCODE -ne 0) { return }
+}
 
 $ordered = @($Copy.Pending | Sort-Object FullName)
 # A literal backslash in a Unix filename must reach the copier unchanged.
@@ -21,7 +27,6 @@ $paths = [string[]]@($ordered | ForEach-Object { $_.FullName.Substring($SourceRo
 $OutputEncoding = [Text.UTF8Encoding]::new($false, $true)
 $selection = ConvertTo-Json -InputObject $paths -Compress
 try { $null = $OutputEncoding.GetByteCount($selection) } catch [Text.EncoderFallbackException] { return }
-$PSNativeCommandUseErrorActionPreference = $false
 $hashes = @($selection | & $directory $SourceRoot $Project)
 if ($LASTEXITCODE -eq 3) { return }
 if ($LASTEXITCODE -ne 0) { throw 'Native project copying failed.' }
