@@ -37,6 +37,25 @@ Tenant,LineID,Date,PaidDate,AccountID,TaxCode,Gross,GST,Currency
   payment, as the cash basis reports only the part paid.
 - Rows outside the period may be included; they are counted, not drafted.
 
+## Check the workpaper against a source export
+
+Pass `--source-ledger original.csv` alongside `--ledger workpaper.csv`.
+Supply an independent export in the same format with the same line IDs.
+Both files must cover one matching tenant and currency. A different tenant
+or a repeated ID stops the command before it prints any figures.
+
+The command matches rows by `LineID` within the period on the chosen basis.
+It compares the attribution date, account, tax code, gross and GST. Missing,
+extra or changed rows each raise `BAS_SOURCE_DIFFERENCE`, even if totals tie.
+Check the named rows against the original export. A missing row shows the
+source values. Other findings show the workpaper values. Labels continue to
+use the workpaper alone. Differences mean `REVIEW` unless an unplaced row
+already requires `BLOCKED`.
+
+The digest under `source_sha256.source_ledger` identifies the comparison
+file. Without it, no source comparison ran. Matching files cannot establish
+that the source is complete or that its tax codes are right.
+
 ## Map the tax codes
 
 ```text

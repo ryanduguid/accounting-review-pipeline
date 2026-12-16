@@ -559,6 +559,7 @@ fn run_tool(name: &str, args: &Arguments) -> Option<Result<String>> {
             let basis = args.text("basis")?;
             bas::bas_workpaper(&bas::BasConfig {
                 ledger: &ledger,
+                source_ledger: None,
                 tax_codes: &tax_codes,
                 payroll: payroll.as_deref(),
                 bank_reconciliation: bank_reconciliation.as_deref(),

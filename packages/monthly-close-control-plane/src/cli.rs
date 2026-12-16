@@ -307,6 +307,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
         "bas" => (
             &[
                 "--ledger",
+                "--source-ledger",
                 "--tax-codes",
                 "--payroll",
                 "--bank-reconciliation",
@@ -1645,6 +1646,7 @@ fn run(command: &str, args: &Arguments) -> i32 {
                     )?,
                     "bas" => bas::bas_workpaper(&bas::BasConfig {
                         ledger: &args.path("--ledger"),
+                        source_ledger: args.optional_path("--source-ledger").as_deref(),
                         tax_codes: &args.path("--tax-codes"),
                         payroll: args.optional_path("--payroll").as_deref(),
                         bank_reconciliation: args.optional_path("--bank-reconciliation").as_deref(),

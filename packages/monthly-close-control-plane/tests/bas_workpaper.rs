@@ -123,6 +123,76 @@ fn a_ledger_with_every_row_placed_exits_0() {
     assert_eq!(pyjson::canonical(result.at("rows_unpaid")), "4");
 }
 
+fn compare_source(temp: &std::path::Path, rows: &str, exit: i32) -> Json {
+    let ledger = temp.join("ledger.csv");
+    std::fs::write(&ledger, rows).unwrap();
+    let output = child_profile::command(BIN)
+        .args(["bas", "--ledger"])
+        .arg(&ledger)
+        .arg("--source-ledger")
+        .arg(temp.join("source.csv"))
+        .arg("--tax-codes")
+        .arg(example("bas_tax_codes.csv"))
+        .args(["--currency", "AUD", "--period-start", "2026-07-01"])
+        .args(["--period-end", "2026-09-30", "--basis", "cash"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{output:?}");
+    if exit == 1 {
+        assert!(output.stdout.is_empty());
+        return Json::Null;
+    }
+    pyjson::loads(&String::from_utf8(output.stdout).unwrap()).unwrap()
+}
+
+#[test]
+fn source_comparison_checks_both_directions_even_when_gst_ties() {
+    let temp = std::env::temp_dir().join(format!("bas-source-{}", std::process::id()));
+    std::fs::create_dir(&temp).unwrap();
+    let source = temp.join("source.csv");
+    let header = "Tenant,LineID,Date,PaidDate,AccountID,TaxCode,Gross,GST,Currency\n";
+    let paid = "2026-07-01,2026-07-02,610";
+    let taxable = format!("T,A,{paid},INPUT,330,30,AUD\n");
+    let free = format!("T,B,{paid},INPUTTAXEDEXP,330,0,AUD\n");
+    let original = format!("{header}{taxable}{free}");
+    std::fs::write(&source, &original).unwrap();
+    let run = |rows: &str, exit| compare_source(&temp, rows, exit);
+    let clean = run(&format!("{header}{free}{taxable}"), 0);
+    assert!(clean.at("status").is_str("PASS"));
+    assert_eq!(
+        text(clean.at("source_sha256").at("source_ledger")).len(),
+        64
+    );
+    let swapped = run(
+        &format!(
+            "{header}{}{}",
+            free.replace(",B,", ",A,"),
+            taxable.replace(",A,", ",B,")
+        ),
+        2,
+    );
+    assert!(swapped.at("status").is_str("REVIEW"));
+    let findings = swapped.at("findings").as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    for (finding, id) in findings.iter().zip(["A", "B"]) {
+        assert!(finding.at("code").is_str("BAS_SOURCE_DIFFERENCE"));
+        assert!(finding.at("line_id").is_str(id));
+        assert!(text(finding.at("reason")).contains("TaxCode, GST"));
+    }
+    let missing = run(&format!("{header}{taxable}"), 2);
+    let item = &missing.at("findings").as_array().unwrap()[0];
+    assert!(item.at("line_id").is_str("B"));
+    assert!(text(item.at("reason")).contains("missing"));
+    let extra = run(&original.replace(",B,", ",C,"), 2);
+    assert_eq!(extra.at("findings").as_array().unwrap().len(), 2);
+    run(&original.replace("\nT,", "\nTT,"), 1);
+    std::fs::write(&source, original.replacen("\nT,", "\nTT,", 1)).unwrap();
+    run(&original, 1);
+    std::fs::write(&source, format!("{original}{free}")).unwrap();
+    run(&original, 1);
+    std::fs::remove_dir_all(&temp).unwrap();
+}
+
 #[test]
 fn a_bad_basis_or_missing_file_exits_1() {
     for args in [

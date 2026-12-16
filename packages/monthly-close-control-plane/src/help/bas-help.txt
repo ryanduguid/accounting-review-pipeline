@@ -1,4 +1,5 @@
 usage: close-control bas [-h] --ledger LEDGER --tax-codes TAX_CODES
+                         [--source-ledger SOURCE_LEDGER]
                          [--payroll PAYROLL]
                          [--bank-reconciliation BANK_RECONCILIATION]
                          --currency CURRENCY --period-start PERIOD_START
@@ -8,6 +9,8 @@ options:
   -h, --help            show this help message and exit
   --ledger LEDGER       one tenant's Tenant,LineID,Date,PaidDate,AccountID,TaxC
                         ode,Gross,GST,Currency CSV of sales and purchases
+  --source-ledger SOURCE_LEDGER
+                        independent ledger in the same format to check by LineID
   --tax-codes TAX_CODES
                         TaxCode,AccountID,Treatment CSV placing each tax code,
                         or a tax code on one account, on the BAS labels
