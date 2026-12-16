@@ -47,7 +47,7 @@ From a directory containing those 3 checkout folders:
 cargo run --locked --manifest-path accounting-review-pipeline/packages/monthly-close-control-plane/Cargo.toml --example utility_workflows -- --fpa au-fpa-pack --accounting australian-accounting --grants accounting-review-pipeline/apps/grant-acquittal-workpapers --output ../utility-results --environment-root ../utility-environments
 ```
 
-`examples/utility_workflows.py` takes the same arguments and is kept for callers outside this repository; CI runs the Rust example.
+If you previously ran `examples/utility_workflows.py`, use the Cargo command above and keep your arguments after `--`. When replaying an older pipeline revision without the Rust example, setup runs the Python driver from that revision.
 
 Both destination directories must be new, separate and outside the source checkouts. Paths can contain spaces when quoted. No machine-specific user directory or private task harness is required. RTK is used when installed but is not a dependency. Omit `--environment-root` to use uv's ordinary project environments.
 

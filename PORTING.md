@@ -18,12 +18,7 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 
 - `packages/monthly-close-control-plane/tests/fuzz_cli.rs` replays the committed `fuzz/corpus` through `close-control-fuzz` and refuses a missing corpus. It replaced `tests/test_fuzz_harness.py`, which built the same binary from Python.
 
-## Retained `.py` entrypoints (outside callers)
-
-- `packages/monthly-close-control-plane/examples/utility_results.py`
-- `packages/monthly-close-control-plane/examples/utility_workflows.py`
-
-CI and both companion repositories now run the Rust examples. The 2 Python scripts preserve the documented `utility_workflows.py` command. CI checks both implementations against the recorded cases in `tests/fixtures/utility_workflows_cli.json`.
+- Monthly Close runs the recorded Python command cases and checks the manifest and command sequence in Rust. The fixture remains in `packages/monthly-close-control-plane/tests/fixtures/utility_workflows_cli.json`. Both companion repositories use the Rust example.
 
 ## Retained scripts by constraint
 

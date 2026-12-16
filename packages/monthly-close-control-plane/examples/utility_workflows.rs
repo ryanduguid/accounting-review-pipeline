@@ -2658,8 +2658,8 @@ mod tests {
         )
     }
 
-    /// The cases and contracts tests/test_utility_workflows.py records from
-    /// utility_workflows.py.
+    /// Frozen CLI cases, command sequences and manifest structure recorded
+    /// from the original Python driver.
     fn recorded() -> Json {
         pyjson::loads(include_str!("../tests/fixtures/utility_workflows_cli.json")).unwrap()
     }
