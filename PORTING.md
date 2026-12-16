@@ -4,6 +4,8 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 
 ## Ported utility scripts
 
+- `packages/monthly-close-control-plane/examples/close_loop.rs` runs the local monthly review and gateway example on Windows and Linux. The Windows `close-loop.ps1` entry point also supports existing installations that have only the two component executables.
+
 - `apps/grant-acquittal-workpapers/examples/setup_utility.rs` (`[[example]]` target `setup_utility`): Rust port of `apps/grant-acquittal-workpapers/setup_utility.py`, which it replaced. Uses the crate's existing `pyjson`, `oserror` and `argtheme` modules with zero new `Cargo.lock` dependencies, enforces workspace and `--summary` isolation, invokes the Rust `utility_workflows` example when present in the target pipeline checkout and falls back to `utility_workflows.py` when replaying older pipeline commits.
 - `packages/monthly-close-control-plane/examples/utility_results.rs` and `packages/monthly-close-control-plane/examples/utility_workflows.rs` (`[[example]]` target `utility_workflows`): Rust port of `examples/utility_results.py` and `examples/utility_workflows.py`. Reuses the crate's `pyjson`, `pypath`, `decimal` and `sha2` helpers with zero new `Cargo.lock` dependencies, kills each timed-out or failed subprocess with its descendants (a POSIX session and `killpg` on Unix, a job object on Windows) and preserves the source mutation guard and provenance checks.
 
@@ -21,7 +23,7 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 - `packages/monthly-close-control-plane/examples/utility_results.py`
 - `packages/monthly-close-control-plane/examples/utility_workflows.py`
 
-CI in this repository runs the Rust `setup_utility` and `utility_workflows` examples; `setup_utility.py` is gone. These 2 scripts stay whole because the companion repositories' joined-fixture workflows and documentation still call `utility_workflows.py`. They stay in `.github/workflows/ci.yml`'s maintained Python inventory, and their recorded command-line cases (`tests/fixtures/utility_workflows_cli.json`) are checked against both implementations.
+CI and both companion repositories now run the Rust examples. The 2 Python scripts preserve the documented `utility_workflows.py` command. CI checks both implementations against the recorded cases in `tests/fixtures/utility_workflows_cli.json`.
 
 ## Retained scripts by constraint
 
@@ -29,7 +31,6 @@ CI in this repository runs the Rust `setup_utility` and `utility_workflows` exam
 
 - `adapters/accounting-excel-toolkit/tools/native_excel_acceptance.ps1`: automates desktop Microsoft Excel through `Excel.Application` COM and `Microsoft.Mashup.OleDb.1` to evaluate Power Query M modules.
 - `apps/australian-accounting-power-bi/tools/*.ps1` (`measure_report_queries.ps1`, `native_receipts.ps1`, `prepare_native_project.ps1`, `test_benchmark_measures.ps1`, `test_financial_filters.ps1`, `test_native_project.ps1`, `test_refresh_guards.ps1`, `test_review_controls.ps1`, `test_review_evidence.ps1`, `test_review_presentation.ps1`, `test_review_projection.ps1`, `verify_native_model.ps1`): drive Windows Power BI Desktop, Analysis Services / ADOMD local model queries and Windows desktop checks that lack cross-platform Rust equivalents.
-- `packages/monthly-close-control-plane/examples/close-loop.ps1`: Windows PowerShell orchestration wrapper invoking `close-control` and `elizabeth-anne-alexander` against local sample directories.
 
 ### Constraint 2: CPython frozen reference and Unicode/regex table generators
 

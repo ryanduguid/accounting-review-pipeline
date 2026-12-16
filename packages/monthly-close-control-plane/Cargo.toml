@@ -48,6 +48,11 @@ path = "examples/equity_demo.rs"
 required-features = ["tools"]
 
 [[bin]]
+name = "close-control-loop"
+path = "examples/close_loop.rs"
+required-features = ["tools"]
+
+[[bin]]
 name = "close-control"
 path = "src/main.rs"
 
