@@ -9,8 +9,8 @@ param(
     [string]$PowerBIBin = 'C:\Program Files\Microsoft Power BI Desktop\bin',
     [switch]$Launch
 )
-
-# Copy source only. Privacy classification and refresh are explicit Desktop actions.
+$copy = @{ Pending = @(); Inventory = @() }
+$copyHelper = Join-Path $PSScriptRoot 'copy_native_project_files.ps1'
 $ErrorActionPreference = 'Stop'
 if (-not $SourceRoot) { $SourceRoot = Join-Path $PSScriptRoot '..' }
 if ($SourceRoot.StartsWith('\\') -or $SourceRoot.StartsWith('Z:', [StringComparison]::OrdinalIgnoreCase)) { throw 'Use a local source directory.' }
@@ -27,7 +27,7 @@ while ($null -ne $ancestor) {
 }
 $project = Join-Path $Destination 'project'
 New-Item -ItemType Directory -Path $project | Out-Null
-$files = @(
+$copy.Pending = @(
     Get-Item -LiteralPath (Join-Path $SourceRoot 'australian-accounting-power-bi.pbip')
     foreach ($folder in @('australian-accounting-power-bi.Report', 'australian-accounting-power-bi.SemanticModel')) {
         Get-ChildItem -LiteralPath (Join-Path $SourceRoot $folder) -Recurse -File | Where-Object {
@@ -41,8 +41,8 @@ while ($null -ne $sourceAncestor) {
     if ($sourceAncestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked source paths are not admitted.' }
     $sourceAncestor = $sourceAncestor.Parent
 }
-$inventory = @()
-foreach ($file in $files | Sort-Object FullName) {
+if ([IO.File]::Exists($copyHelper)) { & $copyHelper $copy $SourceRoot $project }
+foreach ($file in $copy.Pending | Sort-Object FullName) {
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked source files are not admitted.' }
     $fileAncestor = $file.Directory
     while ($fileAncestor -and $fileAncestor.FullName.Length -ge $SourceRoot.Length) {
@@ -55,10 +55,10 @@ foreach ($file in $files | Sort-Object FullName) {
     $hash = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
     Copy-Item -LiteralPath $file.FullName -Destination $target
     if ((Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant() -ne $hash -or (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() -ne $hash) { throw 'Source changed during preparation.' }
-    $inventory += [ordered]@{ path = $relative; source_sha256 = $hash }
+    $copy.Inventory += [ordered]@{ path = $relative; source_sha256 = $hash }
 }
 $manifest = Join-Path $Destination 'source-manifest.json'
-[ordered]@{ revision = $Revision; source = @{ file_inventory = $inventory } } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifest -Encoding utf8
+[ordered]@{ revision = $Revision; source = @{ file_inventory = $copy.Inventory } } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifest -Encoding utf8
 $expressions = Join-Path $project 'australian-accounting-power-bi.SemanticModel/definition/expressions.tmdl'
 $text = [IO.File]::ReadAllText($expressions)
 $declaration = 'expression SampleFolder = ""'

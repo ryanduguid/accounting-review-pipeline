@@ -21,6 +21,10 @@ name = "review-workflow"
 path = "src/review_workflow_main.rs"
 
 [[bin]]
+name = "power-bi-prepare"
+path = "src/prepare_main.rs"
+
+[[bin]]
 name = "workflow-differential"
 path = "tools/workflow_differential.rs"
 required-features = ["probe"]

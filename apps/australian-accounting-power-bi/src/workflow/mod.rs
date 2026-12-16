@@ -11,6 +11,7 @@ mod files;
 mod html;
 mod json;
 mod ledger;
+mod prepare;
 #[cfg(feature = "probe")]
 #[doc(hidden)]
 pub mod probe;
@@ -22,6 +23,7 @@ mod run;
 pub use cli::entry as command_line;
 pub use export::{export, verify as verify_export};
 pub use html::render as render_html;
+pub use prepare::prepare_files;
 pub use projection::projection;
 pub use run::{Verified, build, verify};
 mod schema;
@@ -62,5 +64,14 @@ const PRODUCERS: [(&str, &str, &str, &str); 2] = [
 
 fn digest(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
+    hex_digest(&Sha256::digest(data))
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
 }

@@ -10,7 +10,7 @@ From the repository root, build the workflow and both independent producers
 with Rust stable. On Windows, copy the binaries to a local command directory:
 
 ```powershell
-cargo build --locked --release --manifest-path apps/australian-accounting-power-bi/Cargo.toml --bin review-workflow
+cargo build --locked --release --manifest-path apps/australian-accounting-power-bi/Cargo.toml --bin review-workflow --bin power-bi-prepare
 cargo build --locked --release --manifest-path packages/review-ready-gate/Cargo.toml --bin review-ready
 cargo build --locked --release --manifest-path packages/monthly-close-control-plane/Cargo.toml --bin close-control
 $bin = 'C:/Users/-/Documents/review-demo/bin'
@@ -196,6 +196,13 @@ copies project source and nine fabricated CSVs, pins their hashes, sets only the
 copy's `SampleFolder`, and records the Desktop process it launched and its child
 engine. It adopts no pre-existing Desktop. Without `-Launch`, it prepares files
 only. No privacy or refresh result is implied by successful preparation.
+
+With the component's `power-bi-prepare` release build in `target/release`, the
+script copies the selected files and verifies their SHA-256 digests in Rust.
+Source-only installations use PowerShell. Both paths produce the calling
+PowerShell version's manifest and disposable sample marker.
+The companion copies the paths selected by the script. Run the script to
+prepare the complete project.
 
 In that copy, set the nine fabricated CSV sources to Public through Data source
 settings and refresh. Then run:
