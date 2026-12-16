@@ -197,6 +197,7 @@ fn source_comparison_checks_both_directions_even_when_gst_ties() {
 fn a_bad_basis_or_missing_file_exits_1() {
     for args in [
         &["--basis", "payments"][..],
+        &["--basis", "cash", "--source-ledger", "no-such-ledger.csv"],
         &["--basis", "cash", "--payroll", "no-such-register.csv"],
         &[
             "--basis",
