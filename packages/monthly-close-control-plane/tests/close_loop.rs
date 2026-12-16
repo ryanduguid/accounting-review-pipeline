@@ -15,6 +15,7 @@ use std::{
 
 struct Fixture {
     temp: temp::TempDir,
+    root: PathBuf,
     monthly: PathBuf,
     gateway: PathBuf,
     bin: PathBuf,
@@ -23,7 +24,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = temp::TempDir::new();
-        let packages = temp.join("demo checkout").join("packages");
+        // Child processes expand macOS directory links and Windows short names.
+        let root = monthly_close_control_plane::pypath::resolve(&temp.0, true).unwrap();
+        let packages = root.join("demo checkout").join("packages");
         let monthly = packages.join("monthly-close-control-plane");
         let gateway = packages.join("elizabeth-anne-alexander");
         let bin = temp.join("installed tools");
@@ -36,6 +39,7 @@ impl Fixture {
         }
         Self {
             temp,
+            root,
             monthly,
             gateway,
             bin,
@@ -58,7 +62,7 @@ impl Fixture {
         fs::create_dir_all(&examples).unwrap();
         let script = examples.join("close-loop.ps1");
         fs::write(&script, include_bytes!("../examples/close-loop.ps1")).unwrap();
-        let caller = self.temp.join("invoke-example.ps1");
+        let caller = self.root.join("invoke-example.ps1");
         fs::write(&caller, "$global:LASTEXITCODE = 0\nfunction cargo {}\nfunction close-control {}\nSet-Alias elizabeth-anne-alexander Write-Output\n& (Join-Path $PSScriptRoot 'demo checkout/packages/monthly-close-control-plane/examples/close-loop.ps1')\n").unwrap();
         let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
             .join("System32/WindowsPowerShell/v1.0/powershell.exe");
@@ -71,7 +75,7 @@ impl Fixture {
             "-File",
         ])
         .arg(caller)
-        .current_dir(&self.temp.0)
+        .current_dir(&self.root)
         .env("PATH", &self.bin)
         .env("PATHEXT", ".EXE;.CMD")
         .env_remove("ELIZABETH_ANNE_ALEXANDER_ROOT");
@@ -115,7 +119,7 @@ fn check_arguments(case: &Fixture, stderr: &str, cargo: bool) {
         .join("inputs");
     let current = inputs.join("sample-tb-2026-06-30.csv");
     let prior = inputs.join("sample-tb-2026-05-31.csv");
-    let output = case.temp.join("close-control-demo").join("gateway-tb-loop");
+    let output = case.root.join("close-control-demo").join("gateway-tb-loop");
     let mut expected = Vec::new();
     let cargo_args = |name| ["run", "--locked", "--release", "--bin", name, "--"];
     if cargo {
@@ -158,7 +162,7 @@ fn installed_stages_accept_review_and_run_from_monthly() {
     let lines: Vec<_> = out.lines().collect();
     assert!(
         lines[0].ends_with(
-            case.temp
+            case.root
                 .join("close-control-demo")
                 .join("gateway-tb-loop")
                 .to_str()
@@ -283,7 +287,7 @@ fn standalone_script_directory_can_run_the_installed_engines() {
     let case = Fixture::new();
     case.stub("close-control", 0);
     case.stub("elizabeth-anne-alexander", 0);
-    let package = case.temp.join("standalone").join("monthly").join("demo");
+    let package = case.root.join("standalone").join("monthly").join("demo");
     fs::create_dir_all(package.join("examples")).unwrap();
     fs::write(package.join("examples/close-loop.ps1"), "").unwrap();
     let (out, _) = check(
