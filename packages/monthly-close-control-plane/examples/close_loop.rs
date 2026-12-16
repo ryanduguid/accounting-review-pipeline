@@ -132,6 +132,11 @@ fn entry(args: &[OsString]) -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
     let monthly = env::current_dir().map_err(|err| err.to_string())?;
+    if !monthly.ends_with("packages/monthly-close-control-plane")
+        && !monthly.join("examples/close-loop.ps1").is_file()
+    {
+        return Err("Run from the monthly close package directory.".into());
+    }
     run(&monthly, &gateway_root(&monthly, root))
 }
 

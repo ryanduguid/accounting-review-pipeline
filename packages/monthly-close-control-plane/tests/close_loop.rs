@@ -251,6 +251,54 @@ fn explicit_root_precedes_environment_and_missing_samples_stop_before_review() {
 }
 
 #[test]
+fn explicit_gateway_does_not_allow_an_unrelated_working_directory() {
+    let case = Fixture::new();
+    case.stub("close-control", 0);
+    let (out, err) = check(
+        case.driver()
+            .current_dir(&case.gateway)
+            .arg("--gateway-root")
+            .arg(&case.gateway)
+            .output()
+            .unwrap(),
+        1,
+    );
+    assert!(out.is_empty());
+    assert!(err.contains("Run from the monthly close package directory."));
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_path_separator_does_not_run_a_local_engine() {
+    let case = Fixture::new();
+    fs::write(case.monthly.join("close-control.cmd"), "@exit /b 0\r\n").unwrap();
+    let mut path = case.bin.as_os_str().to_owned();
+    path.push(";");
+    let (_, err) = check(case.driver().env("PATH", path).output().unwrap(), 1);
+    assert!(err.contains("Cannot find the native close-control crate"));
+}
+
+#[test]
+fn standalone_script_directory_can_run_the_installed_engines() {
+    let case = Fixture::new();
+    case.stub("close-control", 0);
+    case.stub("elizabeth-anne-alexander", 0);
+    let package = case.temp.join("standalone").join("monthly").join("demo");
+    fs::create_dir_all(package.join("examples")).unwrap();
+    fs::write(package.join("examples/close-loop.ps1"), "").unwrap();
+    let (out, _) = check(
+        case.driver()
+            .current_dir(&package)
+            .arg("--gateway-root")
+            .arg(&case.gateway)
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(Path::new(out.lines().last().unwrap()), package);
+}
+
+#[test]
 fn help_usage_and_missing_tools() {
     let case = Fixture::new();
     let (help, _) = check(case.driver().arg("--help").output().unwrap(), 0);

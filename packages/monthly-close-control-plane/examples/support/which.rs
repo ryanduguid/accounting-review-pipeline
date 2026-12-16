@@ -32,7 +32,7 @@ fn find_tool(dirs: env::SplitPaths<'_>, tool: &str) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn find_tool(mut dirs: env::SplitPaths<'_>, tool: &str) -> Option<PathBuf> {
+fn find_tool(dirs: env::SplitPaths<'_>, tool: &str) -> Option<PathBuf> {
     let pathext = env::var_os("PATHEXT").unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
     let text = pathext.to_string_lossy();
     let extensions = text.split(';').filter(|ext| !ext.is_empty());
@@ -45,10 +45,11 @@ fn find_tool(mut dirs: env::SplitPaths<'_>, tool: &str) -> Option<PathBuf> {
         .into_iter()
         .chain(extensions.map(|ext| format!("{tool}{ext}")))
         .collect();
-    dirs.find_map(|dir| {
-        names
-            .iter()
-            .map(|name| dir.join(name))
-            .find(|candidate| candidate.is_file())
-    })
+    dirs.filter(|dir| !dir.as_os_str().is_empty())
+        .find_map(|dir| {
+            names
+                .iter()
+                .map(|name| dir.join(name))
+                .find(|candidate| candidate.is_file())
+        })
 }
