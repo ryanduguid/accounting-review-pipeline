@@ -2173,7 +2173,10 @@ mod tests {
                 "echo ready; sleep 10".to_owned(),
             ]
         };
-        let err = captured(&cmd, &temp.0, &[], 0.15).unwrap_err();
+        // A busy Windows runner can take more than 150 ms to start cmd.exe
+        // and print the marker. The ping still runs for about 9 seconds.
+        let timeout = if cfg!(windows) { 2.0 } else { 0.15 };
+        let err = captured(&cmd, &temp.0, &[], timeout).unwrap_err();
         assert!(
             matches!(err, CaptureError::Timeout { ref stdout, .. } if stdout.contains("ready")),
             "{err:?}"
