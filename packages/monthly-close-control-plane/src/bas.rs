@@ -272,6 +272,7 @@ fn decimal_total<'a>(values: impl IntoIterator<Item = &'a Decimal>) -> Result<De
 /// Draft the BAS workpaper for the period `start` to `end`.
 pub struct BasConfig<'a> {
     pub ledger: &'a Path,
+    pub source_ledger: Option<&'a Path>,
     pub tax_codes: &'a Path,
     pub payroll: Option<&'a Path>,
     pub bank_reconciliation: Option<&'a Path>,
@@ -290,6 +291,10 @@ pub fn bas_workpaper(config: &BasConfig) -> Result<Json> {
         _ => return Err("--basis must be accruals or cash.".into()),
     };
     let ledger = SourceSnapshot::capture(config.ledger, "Ledger")?;
+    let source_ledger = config
+        .source_ledger
+        .map(|path| SourceSnapshot::capture(path, "Source ledger"))
+        .transpose()?;
     let map = SourceSnapshot::capture(config.tax_codes, "Tax-code map")?;
     let payroll = config
         .payroll
@@ -301,6 +306,7 @@ pub fn bas_workpaper(config: &BasConfig) -> Result<Json> {
         .transpose()?;
     let sources = Sources {
         ledger: &ledger,
+        source_ledger: source_ledger.as_ref(),
         map: &map,
         payroll: payroll.as_ref(),
         bank_reconciliation: bank_reconciliation.as_ref(),
@@ -310,6 +316,7 @@ pub fn bas_workpaper(config: &BasConfig) -> Result<Json> {
 
 struct Sources<'a> {
     ledger: &'a SourceSnapshot,
+    source_ledger: Option<&'a SourceSnapshot>,
     map: &'a SourceSnapshot,
     payroll: Option<&'a SourceSnapshot>,
     bank_reconciliation: Option<&'a SourceSnapshot>,
@@ -330,6 +337,16 @@ struct Placed {
 }
 
 impl Placed {
+    fn status(&self, findings: &[Json]) -> Status {
+        if !self.unplaced.is_empty() {
+            Status::Blocked
+        } else if self.in_period == 0 || !findings.is_empty() {
+            Status::Review
+        } else {
+            Status::Pass
+        }
+    }
+
     fn add(&mut self, line: &Line, treatment: Treatment) -> Result<()> {
         if treatment == Treatment::Excluded {
             self.excluded.push(Json::str(&line.id));
@@ -471,6 +488,69 @@ const ZERO_WHEN_NIL: [&str; 3] = ["G1", "1A", "1B"];
 
 const NEGATIVE_REASON: &str = "The BAS takes no negative figure. Credit notes or refunds larger than the period's own amounts are usually an adjustment, which this draft does not place.";
 
+/// Compare only rows attributable to this period on the requested basis.
+fn source_findings(lines: &[Line], source: &[Line], (start, end): (Date, Date)) -> Vec<Json> {
+    let in_period = |line: &&Line| {
+        line.placed
+            .is_some_and(|date| (start..=end).contains(&date))
+    };
+    let mut expected: BTreeMap<_, _> = source
+        .iter()
+        .filter(in_period)
+        .map(|line| (&line.id, line))
+        .collect();
+    let mut findings = Vec::new();
+    let mut report = |line: &Line, reason: &str| {
+        let mut finding = unplaced_row(line, reason);
+        finding.set("code", Json::str("BAS_SOURCE_DIFFERENCE"));
+        findings.push(finding);
+    };
+    for line in lines.iter().filter(in_period) {
+        let Some(original) = expected.remove(&line.id) else {
+            report(line, "No matching source row for this period.");
+            continue;
+        };
+        let mut fields = Vec::new();
+        for (field, differs) in [
+            ("TaxCode", line.tax_code != original.tax_code),
+            ("AccountID", line.account != original.account),
+            ("Gross", !line.gross.cmp_value(&original.gross).is_eq()),
+            ("GST", !line.gst.cmp_value(&original.gst).is_eq()),
+            ("attribution date", line.placed != original.placed),
+        ] {
+            if differs {
+                fields.push(field);
+            }
+        }
+        if !fields.is_empty() {
+            report(
+                line,
+                &format!("Differs from the source row in {}.", fields.join(", ")),
+            );
+        }
+    }
+    for line in expected.into_values() {
+        report(
+            line,
+            "Source row missing from the workpaper for this period.",
+        );
+    }
+    findings
+}
+
+fn checked_source(
+    source: &SourceSnapshot,
+    tenant: &str,
+    currency: &str,
+    cash: bool,
+) -> Result<Vec<Line>> {
+    let (source_tenant, original) = load(source, currency, cash)?;
+    if source_tenant != tenant {
+        return Err("The source ledger belongs to another tenant than the ledger.".into());
+    }
+    Ok(original)
+}
+
 fn draft(sources: &Sources, currency: &str, period: (Date, Date), cash: bool) -> Result<Json> {
     let (tenant, lines) = load(sources.ledger, currency, cash)?;
     let map = load_map(sources.map)?;
@@ -481,6 +561,11 @@ fn draft(sources: &Sources, currency: &str, period: (Date, Date), cash: bool) ->
     ];
     let not_drafted = apply_payroll(sources.payroll, &tenant, period, &mut placed, &mut digests)?;
     let mut findings = reasonableness(&tenant, &placed)?;
+    if let Some(source) = sources.source_ledger {
+        let original = checked_source(source, &tenant, currency, cash)?;
+        digests.push(("source_ledger".into(), Json::str(&source.sha256)));
+        findings.extend(source_findings(&lines, &original, period));
+    }
     let drafted = label_entries(&placed.labels, sources.payroll.is_some(), &mut findings);
     let bank = evaluate_bank_reconciliation(
         sources.bank_reconciliation,
@@ -490,13 +575,7 @@ fn draft(sources: &Sources, currency: &str, period: (Date, Date), cash: bool) ->
         &mut digests,
         &mut findings,
     )?;
-    let status = if !placed.unplaced.is_empty() {
-        Status::Blocked
-    } else if placed.in_period == 0 || !findings.is_empty() {
-        Status::Review
-    } else {
-        Status::Pass
-    };
+    let status = placed.status(&findings);
     let ready_for_lodgment = status == Status::Pass && bank.verified_zero;
     let mut result = duplicates::period_result(false, &tenant, currency, period, BOUNDARY);
     for (key, value) in [
@@ -1084,6 +1163,7 @@ mod tests {
         let bank_reconciliation = bank.map(|text| snapshot("bank.json", text));
         let sources = Sources {
             ledger: &ledger,
+            source_ledger: None,
             map: &map,
             payroll: payroll.as_ref(),
             bank_reconciliation: bank_reconciliation.as_ref(),
@@ -1318,6 +1398,7 @@ mod tests {
         ] {
             let config = BasConfig {
                 ledger: missing,
+                source_ledger: None,
                 tax_codes: missing,
                 payroll: Some(missing),
                 bank_reconciliation: None,
@@ -1458,6 +1539,7 @@ mod tests {
         );
         let sources = Sources {
             ledger: &l,
+            source_ledger: None,
             map: &m,
             payroll: None,
             bank_reconciliation: Some(&bad_utf8),
