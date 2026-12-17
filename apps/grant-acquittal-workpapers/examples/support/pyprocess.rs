@@ -444,12 +444,20 @@ pub mod tests {
             .parse()
             .unwrap();
         let until = Instant::now() + Duration::from_secs(5);
-        while alive(pid) && Instant::now() < until {
+        // A single missing observation during teardown can be followed by a live one.
+        // Keep polling in that case instead of failing before the deadline.
+        let mut running = alive(pid);
+        loop {
             thread::sleep(Duration::from_millis(20));
-        }
-        if alive(pid) {
-            stop(pid);
-            panic!("descendant {pid} outlived the call");
+            let was_running = running;
+            running = alive(pid);
+            if !was_running && !running {
+                return;
+            }
+            if running && Instant::now() >= until {
+                stop(pid);
+                panic!("descendant {pid} outlived the call");
+            }
         }
     }
 
