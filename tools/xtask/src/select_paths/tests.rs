@@ -59,13 +59,19 @@ fn matrix_and_selection_name_the_same_components() {
     let text = workflow("ci.yml");
     let graph = parse_components(&env_block(&text, "CI_COMPONENTS")).expect("graph");
     let names: Vec<&str> = graph.iter().map(|(name, _)| name.as_str()).collect();
-    let matrix = text
+    let floors = parse_floors(&env_block(&text, "CI_COVERAGE_FLOORS"), &graph).expect("floors");
+    let floor_names: Vec<&str> = floors.iter().map(|(name, _)| name.as_str()).collect();
+    let os_line = text
         .lines()
-        .find_map(|line| line.trim().strip_prefix("package_dir: ["))
-        .expect("matrix");
-    let matrix: Vec<&str> = matrix.trim_end_matches(']').split(',').map(str::trim).collect();
-    assert_eq!(names, matrix);
+        .find_map(|line| line.trim().strip_prefix("CI_MATRIX_OS:"))
+        .expect("CI_MATRIX_OS");
+    let oses = parse_oses(os_line.trim().trim_matches('"')).expect("oses");
+    assert_eq!(names, floor_names);
     assert_eq!(names, EVERY);
+    assert_eq!(oses, ["ubuntu-latest", "windows-latest"]);
+    let full = rust_matrix_json(&names, &floors, &oses);
+    let parsed: serde_json::Value = serde_json::from_str(&full).expect("valid matrix JSON");
+    assert_eq!(parsed.as_array().expect("array").len(), EVERY.len() * 2);
 }
 
 #[test]
@@ -259,4 +265,76 @@ fn missing_or_unsupported_patterns_fail() {
         run_with(&[("CI_COMPONENTS", "a: b\n")]),
         Err("CI_COMPONENTS names unknown dependents: ['b']".to_owned())
     );
+}
+
+#[test]
+fn rust_matrix_emits_selected_entries() {
+    let components = "packages/evatt:\napps/x: packages/evatt\n";
+    let floors = "\npackages/evatt: 96\napps/x: 72\n";
+    assert_eq!(
+        run_with(&[
+            ("CI_COMPONENTS", components),
+            ("CI_COVERAGE_FLOORS", floors),
+            ("CI_MATRIX_OS", "ubuntu-latest windows-latest"),
+        ]),
+        Ok(concat!(
+            "components=[\"packages/evatt\", \"apps/x\"]\n",
+            "rust_matrix=[",
+            "{\"os\": \"ubuntu-latest\", \"package_dir\": \"packages/evatt\", \"coverage_floor\": 96}, ",
+            "{\"os\": \"ubuntu-latest\", \"package_dir\": \"apps/x\", \"coverage_floor\": 72}, ",
+            "{\"os\": \"windows-latest\", \"package_dir\": \"packages/evatt\", \"coverage_floor\": 96}, ",
+            "{\"os\": \"windows-latest\", \"package_dir\": \"apps/x\", \"coverage_floor\": 72}",
+            "]\n"
+        )
+        .to_owned())
+    );
+}
+
+#[test]
+fn rust_matrix_refuses_invalid_floors_and_oses() {
+    let components = "packages/evatt:\napps/x: packages/evatt\n";
+    let floors = "packages/evatt: 96\napps/x: 72\n";
+    let cases = [
+        (
+            "packages/evatt\n",
+            "ubuntu-latest",
+            "CI_COVERAGE_FLOORS line missing ':': \"packages/evatt\"",
+        ),
+        (
+            "packages/evatt: 101\napps/x: 72\n",
+            "ubuntu-latest",
+            "CI_COVERAGE_FLOORS invalid floor for 'packages/evatt': \"101\"",
+        ),
+        (
+            "packages/evatt: 96\npackages/evatt: 97\n",
+            "ubuntu-latest",
+            "CI_COVERAGE_FLOORS names 'packages/evatt' more than once",
+        ),
+        (
+            "packages/evatt: 96\napps/other: 50\n",
+            "ubuntu-latest",
+            "CI_COVERAGE_FLOORS names unknown component 'apps/other'",
+        ),
+        (
+            "packages/evatt: 96\n",
+            "ubuntu-latest",
+            "CI_COVERAGE_FLOORS omits components: ['apps/x']",
+        ),
+        (floors, "  ", "CI_MATRIX_OS must include at least one runner"),
+        (
+            floors,
+            "ubuntu-latest ubuntu-latest",
+            "CI_MATRIX_OS names 'ubuntu-latest' more than once",
+        ),
+    ];
+    for (floor_spec, os_spec, expected) in cases {
+        assert_eq!(
+            run_with(&[
+                ("CI_COMPONENTS", components),
+                ("CI_COVERAGE_FLOORS", floor_spec),
+                ("CI_MATRIX_OS", os_spec),
+            ]),
+            Err(expected.to_owned())
+        );
+    }
 }
