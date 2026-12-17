@@ -26,7 +26,7 @@ use https_proxy::{Proxy, Request};
 use scratch::Scratch;
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
@@ -91,12 +91,43 @@ fn command(program: &str, directory: &Path) -> Command {
     cmd
 }
 
+// A sibling test can fork whilst a fixture executable is being copied and
+// briefly hold its write handle. Only retry a launch that never started.
+fn retry_busy_executable<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..10 {
+        match spawn() {
+            Err(err) if err.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+#[test]
+fn only_a_busy_executable_gets_bounded_retries() {
+    use io::ErrorKind::{ExecutableFileBusy, PermissionDenied};
+
+    let mut results = [Err(ExecutableFileBusy.into()), Ok(())].into_iter();
+    retry_busy_executable(|| results.next().unwrap()).unwrap();
+    let mut results = [Err(PermissionDenied.into()), Ok(())].into_iter();
+    let error = retry_busy_executable(|| results.next().unwrap()).unwrap_err();
+    assert_eq!(error.kind(), PermissionDenied);
+
+    let mut attempts = 0;
+    let error = retry_busy_executable::<()>(|| {
+        attempts += 1;
+        Err(ExecutableFileBusy.into())
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), ExecutableFileBusy);
+    assert_eq!(attempts, 11);
+}
+
 fn run(mut command: Command) -> Output {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = retry_busy_executable(|| command.spawn()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(40);
     loop {
         if child.try_wait().unwrap().is_some() {
