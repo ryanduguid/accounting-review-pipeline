@@ -28,6 +28,14 @@ def script(job, name):
                 if step.get("name") == name)
 
 
+def configured_components():
+    step = next(step for step in WORKFLOW["jobs"]["changes"]["steps"]
+                if step.get("id") == "select")
+    return [line.split(":", 1)[0].strip()
+            for line in step["env"]["CI_COMPONENTS"].splitlines()
+            if line.strip()]
+
+
 class CoverageWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "repo"
@@ -108,7 +116,9 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No source files", result.stderr)
 
-    def inventory(self, names, selected=WORKFLOW["jobs"]["rust"]["strategy"]["matrix"]["package_dir"]):
+    def inventory(self, names, selected=None):
+        if selected is None:
+            selected = configured_components()
         directory = self.root / "coverage"
         directory.mkdir()
         for name in names:
@@ -198,6 +208,22 @@ class CoverageWorkflowTests(unittest.TestCase):
                 results = {"changes": {"result": "success"}, "macos-mccp": {"result": macos}}
                 result = self.execute(gate, self.root, RESULTS=json.dumps(results),
                                       COVERAGE_REQUIRED="true", MACOS_MCCP_SELECTED=selected)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_rust_uses_selected_matrix_and_cannot_be_skipped(self):
+        gate = script("pipeline-gates", "Require the selected checks to complete")
+        rust_job = WORKFLOW["jobs"]["rust"]
+        self.assertNotIn("if", rust_job)
+        self.assertNotIn("env", rust_job)
+        self.assertEqual(
+            rust_job["strategy"]["matrix"],
+            {"include": "${{ fromJSON(needs.changes.outputs.rust_matrix) }}"},
+        )
+        for rust, expected in (("success", 0), ("skipped", 1), ("failure", 1)):
+            with self.subTest(rust=rust):
+                results = {"changes": {"result": "success"}, "rust": {"result": rust}}
+                result = self.execute(gate, self.root, RESULTS=json.dumps(results),
+                                      COVERAGE_REQUIRED="true", MACOS_MCCP_SELECTED="true")
                 self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_python_report_seeds_unexecuted_native_paths_once(self):

@@ -6,10 +6,12 @@
 //!
 //! With `CI_COMPONENTS` (`<component dir>: <dependent dir> ...` lines) it prints
 //! `components=<JSON list>`: a path inside a component selects it and its
-//! dependents, and any other path selects them all. Otherwise it prints
-//! `run=true` when a changed path matches a `CI_PATHS` line (`*` and `?` match
-//! any characters, `/` included). An empty or unknown `CI_BASE` selects
-//! everything; a failed `git diff` is an error, never a skip.
+//! dependents, and any other path selects them all. When `CI_COVERAGE_FLOORS`
+//! (`<component dir>: <0..=100>` lines) and `CI_MATRIX_OS` are also set, it
+//! prints `rust_matrix=<JSON list>` for the selected components and runners.
+//! Otherwise it prints `run=true` when a changed path matches a `CI_PATHS` line
+//! (`*` and `?` match any characters, `/` included). An empty or unknown
+//! `CI_BASE` selects everything; a failed `git diff` is an error, never a skip.
 
 use std::process::{Command, Stdio};
 
@@ -134,48 +136,133 @@ fn changed_paths(base: &str, head: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+fn parse_floors(text: &str, graph: &Graph) -> Result<Vec<(String, u8)>, String> {
+    let mut floors: Vec<(String, u8)> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (name, raw) = line
+            .split_once(':')
+            .ok_or_else(|| format!("CI_COVERAGE_FLOORS line missing ':': {line:?}"))?;
+        let name = name.trim().to_owned();
+        let floor: u8 = raw
+            .trim()
+            .parse()
+            .ok()
+            .filter(|&value| value <= 100)
+            .ok_or_else(|| format!("CI_COVERAGE_FLOORS invalid floor for '{name}': {:?}", raw.trim()))?;
+        if floors.iter().any(|(known, _)| *known == name) {
+            return Err(format!("CI_COVERAGE_FLOORS names '{name}' more than once"));
+        }
+        if !graph.iter().any(|(known, _)| *known == name) {
+            return Err(format!("CI_COVERAGE_FLOORS names unknown component '{name}'"));
+        }
+        floors.push((name, floor));
+    }
+    let missing: Vec<String> = graph
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !floors.iter().any(|(known, _)| known == name))
+        .map(|name| format!("'{name}'"))
+        .collect();
+    if missing.is_empty() {
+        Ok(floors)
+    } else {
+        Err(format!("CI_COVERAGE_FLOORS omits components: [{}]", missing.join(", ")))
+    }
+}
+
+fn parse_oses(text: &str) -> Result<Vec<&str>, String> {
+    let mut oses = Vec::new();
+    for os in text.split_whitespace() {
+        if oses.contains(&os) {
+            return Err(format!("CI_MATRIX_OS names '{os}' more than once"));
+        }
+        oses.push(os);
+    }
+    if oses.is_empty() {
+        return Err("CI_MATRIX_OS must include at least one runner".to_owned());
+    }
+    Ok(oses)
+}
+
+fn json_string(item: &str) -> String {
+    let mut out = String::from('"');
+    for unit in item.encode_utf16() {
+        match unit {
+            0x22 => out.push_str("\\\""),
+            0x5c => out.push_str("\\\\"),
+            0x0a => out.push_str("\\n"),
+            0x0d => out.push_str("\\r"),
+            0x09 => out.push_str("\\t"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            0x20..=0x7e => out.push(char::from(u8::try_from(unit).unwrap_or(b'?'))),
+            _ => out.push_str(&format!("\\u{unit:04x}")),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// Python's `json.dumps` of a list of strings (`ensure_ascii`, `", "` separator).
 fn json_list(items: &[&str]) -> String {
-    let quoted: Vec<String> = items
-        .iter()
-        .map(|item| {
-            let mut out = String::from('"');
-            for unit in item.encode_utf16() {
-                match unit {
-                    0x22 => out.push_str("\\\""),
-                    0x5c => out.push_str("\\\\"),
-                    0x0a => out.push_str("\\n"),
-                    0x0d => out.push_str("\\r"),
-                    0x09 => out.push_str("\\t"),
-                    0x08 => out.push_str("\\b"),
-                    0x0c => out.push_str("\\f"),
-                    0x20..=0x7e => out.push(char::from(u8::try_from(unit).unwrap_or(b'?'))),
-                    _ => out.push_str(&format!("\\u{unit:04x}")),
-                }
-            }
-            out.push('"');
-            out
-        })
-        .collect();
+    let quoted: Vec<String> = items.iter().map(|item| json_string(item)).collect();
     format!("[{}]", quoted.join(", "))
 }
 
-/// The `$GITHUB_OUTPUT` line, read from the environment through `env`.
+fn rust_matrix_json(selected: &[&str], floors: &[(String, u8)], oses: &[&str]) -> String {
+    let mut entries = Vec::new();
+    for &os in oses {
+        for &package_dir in selected {
+            let (_, floor) = floors
+                .iter()
+                .find(|(name, _)| name == package_dir)
+                .expect("validated floor");
+            entries.push(format!(
+                "{{\"os\": {}, \"package_dir\": {}, \"coverage_floor\": {floor}}}",
+                json_string(os),
+                json_string(package_dir),
+            ));
+        }
+    }
+    format!("[{}]", entries.join(", "))
+}
+
+fn run_components(
+    components: &str,
+    base: &str,
+    head: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let graph = parse_components(components)?;
+    let paths = if known_commit(base)? {
+        changed_paths(base, head)?
+    } else {
+        Vec::new()
+    };
+    let selected = select_components(&paths, &graph);
+    let mut out = format!("components={}\n", json_list(&selected));
+    if let Some(floors_text) = env("CI_COVERAGE_FLOORS") {
+        let floors = parse_floors(&floors_text, &graph)?;
+        let os_text = env("CI_MATRIX_OS").unwrap_or_default();
+        let oses = parse_oses(&os_text)?;
+        out.push_str(&format!(
+            "rust_matrix={}\n",
+            rust_matrix_json(&selected, &floors, &oses)
+        ));
+    }
+    Ok(out)
+}
+
+/// The `$GITHUB_OUTPUT` line(s), read from the environment through `env`.
 pub fn run(env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let base = env("CI_BASE").unwrap_or_default();
     let head = env("CI_HEAD").unwrap_or_else(|| "HEAD".to_owned());
     let components = env("CI_COMPONENTS").unwrap_or_default();
     if !components.trim().is_empty() {
-        let graph = parse_components(&components)?;
-        let paths = if known_commit(&base)? {
-            changed_paths(&base, &head)?
-        } else {
-            Vec::new()
-        };
-        return Ok(format!(
-            "components={}\n",
-            json_list(&select_components(&paths, &graph))
-        ));
+        return run_components(&components, &base, &head, env);
     }
     let patterns = env("CI_PATHS").ok_or("CI_PATHS is not set")?;
     let patterns: Vec<&str> = patterns.lines().collect();

@@ -150,6 +150,7 @@ jobs:
       contents: read
     outputs:
       components: ${{ steps.select.outputs.components }}
+      rust_matrix: ${{ steps.select.outputs.rust_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,6 +186,21 @@ jobs:
             apps/grant-acquittal-workpapers: packages/evatt
             apps/australian-accounting-power-bi: packages/evatt
             tools/xtask: packages/evatt
+          # Each floor is the crate's lowest measured line coverage on Linux, rounded
+          # down (main 532c38b, 27 November 2026; for the adapter and applications,
+          # the lower of the tests alone and the full report). Raise it with the
+          # tests, never lower it to pass.
+          CI_COVERAGE_FLOORS: |
+            packages/elizabeth-anne-alexander: 97
+            packages/evatt: 96
+            packages/xero-trial-balance-export: 96
+            packages/review-ready-gate: 97
+            packages/monthly-close-control-plane: 98
+            adapters/accounting-excel-toolkit: 96
+            apps/grant-acquittal-workpapers: 97
+            apps/australian-accounting-power-bi: 72
+            tools/xtask: 98
+          CI_MATRIX_OS: "ubuntu-latest windows-latest"
           # The runner image's stable Rust; tools/xtask pins its toolchain only for its own checks.
           RUSTUP_TOOLCHAIN: stable
         run: cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
@@ -197,47 +213,19 @@ jobs:
     needs: changes
     permissions:
       contents: read
-    # A leg whose component the change does not reach runs no step and reports success.
-    env:
-      SELECTED: ${{ contains(fromJSON(needs.changes.outputs.components), matrix.package_dir) }}
     # Allow for slower Windows Monthly Close runners after coverage tests finish.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && matrix.package_dir == 'packages/monthly-close-control-plane' && 45 || 30 }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        package_dir: [packages/elizabeth-anne-alexander, packages/evatt, packages/xero-trial-balance-export, packages/review-ready-gate, packages/monthly-close-control-plane, adapters/accounting-excel-toolkit, apps/grant-acquittal-workpapers, apps/australian-accounting-power-bi, tools/xtask]
-        # Each floor is the crate's lowest measured line coverage on Linux, rounded
-        # down (main 532c38b, 27 November 2026; for the adapter and applications,
-        # the lower of the tests alone and the full report). Raise it with the
-        # tests, never lower it to pass.
-        include:
-          - package_dir: packages/elizabeth-anne-alexander
-            coverage_floor: 97
-          - package_dir: packages/evatt
-            coverage_floor: 96
-          - package_dir: packages/xero-trial-balance-export
-            coverage_floor: 96
-          - package_dir: packages/review-ready-gate
-            coverage_floor: 97
-          - package_dir: packages/monthly-close-control-plane
-            coverage_floor: 98
-          - package_dir: adapters/accounting-excel-toolkit
-            coverage_floor: 96
-          - package_dir: apps/grant-acquittal-workpapers
-            coverage_floor: 97
-          - package_dir: apps/australian-accounting-power-bi
-            coverage_floor: 72
-          - package_dir: tools/xtask
-            coverage_floor: 98
+        include: ${{ fromJSON(needs.changes.outputs.rust_matrix) }}
     defaults:
       run:
         shell: bash
         working-directory: ${{ matrix.package_dir }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.SELECTED == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -247,27 +235,22 @@ jobs:
       # Rust update misses until the next main push saves.
       # Add a scheduled main run to refresh the cache if those misses slow pull requests.
       - name: restore the dependency build cache
-        if: env.SELECTED == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ${{ matrix.package_dir }}
           key: ${{ matrix.package_dir }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: format
-        if: env.SELECTED == 'true'
         run: cargo fmt --check
       - name: lint
-        if: env.SELECTED == 'true'
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: add the coverage instrumentation tools
-        if: env.SELECTED == 'true'
         run: |
           rustup toolchain install
           rustup component add llvm-tools
       - name: install the pinned coverage tool
         id: install-cargo-llvm-cov
         continue-on-error: true
-        if: env.SELECTED == 'true'
         uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-llvm-cov@0.9.1
@@ -283,7 +266,7 @@ jobs:
       # pushes and on pull requests touching that component's parity or contract files.
       - name: Select Windows frozen Python baseline parity
         id: windows-parity
-        if: env.SELECTED == 'true' && (matrix.package_dir != 'packages/evatt' && matrix.package_dir != 'tools/xtask')
+        if: matrix.package_dir != 'packages/evatt' && matrix.package_dir != 'tools/xtask'
         working-directory: .
         env:
           PACKAGE_DIR: ${{ matrix.package_dir }}
@@ -324,7 +307,7 @@ jobs:
           export CI_PATHS
           RUSTUP_TOOLCHAIN=stable cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
       - name: Build the independent Power BI producers before instrumentation
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true'
         run: |
           cargo build --locked --release --manifest-path ../../packages/review-ready-gate/Cargo.toml --bin review-ready --target-dir "$RUNNER_TEMP/pbi-producer-targets"
           cargo build --locked --release --manifest-path ../../packages/monthly-close-control-plane/Cargo.toml --bin close-control --target-dir "$RUNNER_TEMP/pbi-producer-targets"
@@ -334,7 +317,6 @@ jobs:
           cp "$RUNNER_TEMP/pbi-producer-targets/release/review-ready$suffix" "$RUNNER_TEMP/pbi-producers/"
           cp "$RUNNER_TEMP/pbi-producer-targets/release/close-control$suffix" "$RUNNER_TEMP/pbi-producers/"
       - name: prepare coverage for tests and external commands
-        if: env.SELECTED == 'true'
         env:
           PACKAGE_DIR: ${{ matrix.package_dir }}
         run: |
@@ -372,7 +354,6 @@ jobs:
           printf 'export CARGO_PROFILE_RELEASE_STRIP=none\n' >> "$RUNNER_TEMP/coverage-env.sh"
           cargo llvm-cov clean --workspace
       - name: test with line coverage
-        if: env.SELECTED == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           # Passing harnesses return normally; mapped counters overwhelm hot loops.
@@ -382,27 +363,27 @@ jobs:
       # The final report also counts the comparisons and example runs, so hold the
       # adapter's and applications' tests to their floor on their own here.
       - name: hold the tests alone to the coverage floor
-        if: env.SELECTED == 'true' && (runner.os == 'Linux' && !startsWith(matrix.package_dir, 'packages/'))
+        if: runner.os == 'Linux' && !startsWith(matrix.package_dir, 'packages/')
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo llvm-cov report --summary-only --fail-under-lines ${{ matrix.coverage_floor }}
       - name: Check evatt against its network crate and socket denylist
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/evatt')
+        if: matrix.package_dir == 'packages/evatt'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo test --locked --test no_network
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/xero-trial-balance-export' || matrix.package_dir == 'packages/review-ready-gate' || matrix.package_dir == 'adapters/accounting-excel-toolkit' || matrix.package_dir == 'apps/australian-accounting-power-bi' || matrix.package_dir == 'apps/grant-acquittal-workpapers')
+        if: matrix.package_dir == 'packages/xero-trial-balance-export' || matrix.package_dir == 'packages/review-ready-gate' || matrix.package_dir == 'adapters/accounting-excel-toolkit' || matrix.package_dir == 'apps/australian-accounting-power-bi' || matrix.package_dir == 'apps/grant-acquittal-workpapers'
         with:
           python-version: '3.15'
       - name: Install the managed C decimal oracle toolchain
-        if: env.SELECTED == 'true' && ((matrix.package_dir == 'packages/elizabeth-anne-alexander' || matrix.package_dir == 'packages/monthly-close-control-plane') && steps.windows-parity.outputs.run == 'true')
+        if: (matrix.package_dir == 'packages/elizabeth-anne-alexander' || matrix.package_dir == 'packages/monthly-close-control-plane') && steps.windows-parity.outputs.run == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
           enable-cache: false
       - name: Compare the ledger gate with the released Python baseline
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/elizabeth-anne-alexander' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'packages/elizabeth-anne-alexander' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           # The frozen decimal contract requires C _decimal.
@@ -429,7 +410,7 @@ jobs:
           # This streaming oracle returns normally; flush once without mapped counters.
           LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE/\%c/}" "$oracle_python" tests/differential/decimal_differential.py "$PWD/target/debug/examples/decimal_oracle$suffix"
       - name: Compare the exporter with the pinned Python baseline
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/xero-trial-balance-export' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'packages/xero-trial-balance-export' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           temp_root="$RUNNER_TEMP"
@@ -450,7 +431,7 @@ jobs:
           # Real incompatible programs must be detected with the genuine oracle unchanged.
           LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE/\%c/}" "target/debug/examples/differential-negative-controls$extension" "$oracle_python" "$baseline" "$PWD/target/debug"
       - name: Compare the readiness gate with the frozen Python baseline
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/review-ready-gate' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'packages/review-ready-gate' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           temp_root="$RUNNER_TEMP"
@@ -464,7 +445,7 @@ jobs:
           # Genuine incompatible programs must fail with the frozen oracle unchanged.
           LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE/\%c/}" cargo run --locked --features probe --example differential-negative-controls -- "$(command -v python)" "$baseline" "$PWD/target/debug"
       - name: Compare Monthly Close Controls with the frozen Python baseline
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/monthly-close-control-plane' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'packages/monthly-close-control-plane' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           uv python install 3.15.0
@@ -484,7 +465,7 @@ jobs:
           # Run genuine negative controls in an owned sibling directory.
           cargo run --locked --features probe --example differential-negative-controls -- "$oracle_python" "$baseline" "$PWD/target/debug"
       - name: Check out the frozen Python Excel tools
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'adapters/accounting-excel-toolkit' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'adapters/accounting-excel-toolkit' && steps.windows-parity.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: e06647062efaf4410f7d4a414a0559ca51147267
@@ -492,7 +473,7 @@ jobs:
           sparse-checkout: adapters/accounting-excel-toolkit
           persist-credentials: false
       - name: Compare native Excel tools with their frozen Python implementations
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'adapters/accounting-excel-toolkit' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'adapters/accounting-excel-toolkit' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           baseline="$GITHUB_WORKSPACE/.encoding-oracle/adapters/accounting-excel-toolkit"
@@ -510,21 +491,20 @@ jobs:
             "target/debug/examples/aged-differential$suffix" "$oracle_python" "$baseline/tools" target/debug "$seed"
           done
       - name: build
-        if: env.SELECTED == 'true'
         env:
           ACCOUNTING_REVIEW_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo build --locked --release
       - name: Check out the frozen pre-port Power BI workflow
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: d48b9fe681f3a3ae278a90c43cfdce9b863589d4
           path: .workflow-oracle
           persist-credentials: false
       - name: Compare Power BI with its frozen Python workflow
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo build --locked --all-features --bins
@@ -541,13 +521,13 @@ jobs:
             "target/debug/workflow-differential$suffix" --python "$oracle_python" --oracle "$oracle" --bin-dir "$producers" --seed "$seed"
           done
       - name: Regenerate the Power BI fixtures and require the committed bytes
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/australian-accounting-power-bi')
+        if: matrix.package_dir == 'apps/australian-accounting-power-bi'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo run --locked --release --bin generate-fixtures
           git diff --exit-code -- samples
       - name: Check the tracked VBA source
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'adapters/accounting-excel-toolkit')
+        if: matrix.package_dir == 'adapters/accounting-excel-toolkit'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           git ls-files -z -- ':(icase,glob)vba/**/*.bas' ':(icase,glob)vba/**/*.cls' ':(icase,glob)vba/**/*.frm' > "$RUNNER_TEMP/vba-sources"
@@ -555,7 +535,7 @@ jobs:
           test "${#sources[@]}" -gt 0
           cargo run --locked --release --bin check-vba-encoding -- "${sources[@]}"
       - name: Compare grant workpapers with the frozen Python release
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/grant-acquittal-workpapers' && steps.windows-parity.outputs.run == 'true')
+        if: matrix.package_dir == 'apps/grant-acquittal-workpapers' && steps.windows-parity.outputs.run == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           temp_root="$RUNNER_TEMP"
@@ -570,7 +550,7 @@ jobs:
           "$oracle_python" -I -m unittest discover -s tests/differential -p test_timeout_artifacts.py
           "$oracle_python" -I tests/differential/differential.py --script "$baseline/grant_workpaper.py" --binary "$PWD/target/debug/grant-workpaper$suffix" --cases 1500 --seed 20261012 --timeout-artifact "$temp_root/grant-differential-timeout.json"
       - name: Retain a timed-out grant differential case
-        if: env.SELECTED == 'true' && (failure() && matrix.package_dir == 'apps/grant-acquittal-workpapers')
+        if: failure() && matrix.package_dir == 'apps/grant-acquittal-workpapers'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: grant-differential-timeout-${{ runner.os }}-${{ github.run_attempt }}
@@ -578,7 +558,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Run the bundled grant example from the release build
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'apps/grant-acquittal-workpapers')
+        if: matrix.package_dir == 'apps/grant-acquittal-workpapers'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           status=0
@@ -586,24 +566,24 @@ jobs:
           test "$status" -eq 2
           test -f "$RUNNER_TEMP/grant-example/workpaper.json"
       - name: smoke the release binary from an empty directory
-        if: env.SELECTED == 'true' && (startsWith(matrix.package_dir, 'packages/'))
+        if: startsWith(matrix.package_dir, 'packages/')
         env:
           ACCOUNTING_REVIEW_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo test --locked --release --test release_smoke
       - name: test the verified Unix release installer
-        if: env.SELECTED == 'true' && runner.os == 'Linux' && matrix.package_dir == 'packages/monthly-close-control-plane'
+        if: runner.os == 'Linux' && matrix.package_dir == 'packages/monthly-close-control-plane'
         run: bash tests/install_sh_test.sh
       - name: test the verified Windows release installer (PowerShell 7)
-        if: env.SELECTED == 'true' && runner.os == 'Windows' && matrix.package_dir == 'packages/monthly-close-control-plane'
+        if: runner.os == 'Windows' && matrix.package_dir == 'packages/monthly-close-control-plane'
         run: pwsh -NoProfile -NonInteractive -File tests/install_ps1_test.ps1
       - name: test the verified Windows release installer (Windows PowerShell 5.1)
-        if: env.SELECTED == 'true' && runner.os == 'Windows' && matrix.package_dir == 'packages/monthly-close-control-plane'
+        if: runner.os == 'Windows' && matrix.package_dir == 'packages/monthly-close-control-plane'
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/install_ps1_test.ps1
 
       - name: Restore Evatt test binaries for coverage reporting
-        if: env.SELECTED == 'true' && (matrix.package_dir == 'packages/evatt')
+        if: matrix.package_dir == 'packages/evatt'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           # Default-feature build and smoke remain checked above. Reporting
@@ -611,7 +591,6 @@ jobs:
           cargo test --locked --all-features --no-run
           cargo test --locked --all-features --no-run --release
       - name: report both instrumented build profiles
-        if: env.SELECTED == 'true'
         run: |
           source "$RUNNER_TEMP/coverage-env.sh"
           cargo llvm-cov report --lcov --output-path coverage-debug.lcov
@@ -622,7 +601,6 @@ jobs:
             cargo llvm-cov report --summary-only --fail-under-lines ${{ matrix.coverage_floor }}
           fi
       - name: normalise report paths within the repository
-        if: env.SELECTED == 'true'
         shell: python
         run: |
           import os
@@ -661,7 +639,6 @@ jobs:
               Path(f"coverage-{profile}.json").replace(name + ".json")
               source.unlink()
       - name: retain both coverage profiles
-        if: env.SELECTED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-packages-${{ strategy.job-index }}

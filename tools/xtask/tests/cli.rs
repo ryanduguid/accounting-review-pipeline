@@ -10,7 +10,14 @@ use std::process::{Command, Output};
 fn xtask(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
     command.current_dir(dir).args(args);
-    for name in ["CI_BASE", "CI_HEAD", "CI_PATHS", "CI_COMPONENTS"] {
+    for name in [
+        "CI_BASE",
+        "CI_HEAD",
+        "CI_PATHS",
+        "CI_COMPONENTS",
+        "CI_COVERAGE_FLOORS",
+        "CI_MATRIX_OS",
+    ] {
         command.env_remove(name);
     }
     command.envs(vars.iter().copied()).output().expect("xtask")
@@ -101,6 +108,31 @@ fn a_move_selects_both_components_and_a_failed_diff_is_an_error() {
     assert_eq!(
         output.stdout,
         b"components=[\"packages/evatt\", \"packages/review-ready-gate\"]\n"
+    );
+    let floors = "packages/evatt: 96\npackages/review-ready-gate: 97\napps/x: 72\n";
+    let matrix_output = xtask(
+        &dir,
+        &["select-paths"],
+        &[
+            range[0],
+            range[1],
+            ("CI_COMPONENTS", components),
+            ("CI_COVERAGE_FLOORS", floors),
+            ("CI_MATRIX_OS", "ubuntu-latest windows-latest"),
+        ],
+    );
+    assert!(matrix_output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&matrix_output.stdout),
+        concat!(
+            "components=[\"packages/evatt\", \"packages/review-ready-gate\"]\n",
+            "rust_matrix=[",
+            "{\"os\": \"ubuntu-latest\", \"package_dir\": \"packages/evatt\", \"coverage_floor\": 96}, ",
+            "{\"os\": \"ubuntu-latest\", \"package_dir\": \"packages/review-ready-gate\", \"coverage_floor\": 97}, ",
+            "{\"os\": \"windows-latest\", \"package_dir\": \"packages/evatt\", \"coverage_floor\": 96}, ",
+            "{\"os\": \"windows-latest\", \"package_dir\": \"packages/review-ready-gate\", \"coverage_floor\": 97}",
+            "]\n"
+        )
     );
     for (pattern, selected) in [
         ("packages/review-ready-gate/**", true),
