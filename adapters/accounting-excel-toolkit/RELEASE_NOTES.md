@@ -1,3 +1,23 @@
+# v1.1.0
+
+Released 18 December 2026.
+
+Existing Power Query functions and VBA files keep their behaviour.
+
+## Added
+
+- Added `powerquery/Xero.TransactionsByTaxRate.pq` (`Xero.TransactionsByTaxRate`) to load the Australian Activity Statement `Transactions by Tax Rate` worksheet once per transaction line and check the organisation name, GST period, 7 columns, `dd/MM/yyyy` dates, numeric amounts in whole cents, gross against GST plus net and each section's 3 totals (Gross, GST and Net), whilst keeping credits, repeated lines, excluded transactions and original account text (#869).
+- Added the optional `"csv_amount_format": "excel-accounting"` manifest setting for aged receivables review (`xero-aged-receivables`) so parenthesised CSV credit amounts such as `(25.00)` read as negatives in contact rows and the footer whilst preserving the original CSV file and digest; unsupported values are refused and on-screen and control amounts still require signed decimal text (#871).
+- Expanded `tools/native_excel_acceptance.ps1` by 20 checks for `Xero.TransactionsByTaxRate` (from 105 to 125 real-engine cases, 98 core and 27 Payday Super) and updated `tests/native_excel_acceptance.rs`, `tests/aged_review.rs`, `README.md` and `CONTRIBUTING.md` (#869, #871).
+
+## Changed
+
+- Updated locked transitive dependencies in `Cargo.lock`: `autocfg` 1.5.2, `block-buffer` 0.12.2, `const-oid` 0.10.3, `cpufeatures` 0.3.2, `hashbrown` 0.17.2, `hybrid-array` 0.4.16, `indexmap` 2.15.0, `itoa` 1.0.19, `libc` 0.2.191, `memchr` 2.8.4 and `syn` 3.0.10 (#862).
+
+## Known issues
+
+- `CompareFormulaRanges` in `vba/modFormulaCompare.bas` still has no recorded native VBA acceptance.
+
 # v1.0.3
 
 Released 14 December 2026.
