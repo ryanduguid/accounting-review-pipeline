@@ -10,6 +10,7 @@ struct Review<'a> {
     digest: String,
     buckets: Vec<(usize, String)>,
     total_index: usize,
+    excel_accounting: bool,
     width: usize,
     footer_record: Option<BigInt>,
     entity: bool,
@@ -58,6 +59,11 @@ impl<'a> Review<'a> {
             .map(|(i, s)| (i, s.clone()))
             .collect();
         let mut issues = Vec::new();
+        let excel_accounting = match manifest.get("csv_amount_format") {
+            None => false,
+            Some(value) if value.is_str("excel-accounting") => true,
+            Some(_) => return Err("Unsupported csv_amount_format.".into()),
+        };
         let digest = hash(content);
         let (entity, cutoff, footer_record) =
             metadata(records, header, manifest, &digest, &mut issues)?;
@@ -68,6 +74,7 @@ impl<'a> Review<'a> {
             digest,
             buckets,
             total_index: columns.iter().position(|s| s == "Total").unwrap(),
+            excel_accounting,
             width: columns.len(),
             footer_record,
             entity,
@@ -104,12 +111,13 @@ impl<'a> Review<'a> {
     }
 
     fn reconcile(&mut self, number: usize, record: &[String]) -> Result<(), String> {
+        let cell = |i: usize| amount::parse_cell(&record[i], self.excel_accounting);
         let values: Vec<_> = self
             .buckets
             .iter()
-            .map(|(i, _)| amount::parse(&record[*i]))
+            .map(|(i, _)| cell(*i))
             .collect::<Result<_, _>>()?;
-        let total = amount::parse(&record[self.total_index])?;
+        let total = cell(self.total_index)?;
         let sum = values.iter().fold(Amount::zero(), |s, v| s.add(v));
         if self.footer_record.as_ref() == Some(&BigInt::from(number)) {
             if record[0].trim_matches(space) != "Total" {
