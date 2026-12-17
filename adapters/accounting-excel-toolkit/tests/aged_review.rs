@@ -925,6 +925,68 @@ fn blank_is_zero_but_short_extra_and_malformed_rows_are_invalid() {
 }
 
 #[test]
+fn excel_accounting_credits_need_an_explicit_csv_format() {
+    let mut records = records(SOURCE).unwrap();
+    for i in [6, 9] {
+        records[i][1] = "1100".into();
+    }
+    records[6][7] = "1100".into();
+    for i in [7, 9] {
+        records[i][2] = "(1,025.00)".into();
+    }
+    records[7][7] = "(1025.00)".into();
+    records[7][3] = "(0.0000)".into();
+    let source = csv(&records);
+    let mut evidence = manifest(&source);
+    let mut ledger = control();
+    assert!(inspect_export(&source, &evidence, Some(&ledger)).is_err());
+    evidence.set("csv_amount_format", Json::str("excel-accounting"));
+    let result = inspect_export(&source, &evidence, Some(&ledger)).unwrap();
+    status(&result, "PASS");
+    all_agree(&result);
+    assert!(result.at("source_sha256").is_str(&digest(&source)));
+    let credit = &array(&result, "rows")[1];
+    assert!(credit.at("< 1 Month").is_str("-1025.00"));
+    assert!(credit.at("Total").is_str("-1025.00"));
+    assert!(credit.at("1 Month").is_str("-0.0000"));
+    status(&inspect_export(&source, &evidence, None).unwrap(), "REVIEW");
+    ledger.set("amount", Json::str("(85)"));
+    assert!(inspect_export(&source, &evidence, Some(&ledger)).is_err());
+    evidence.set("on_screen_total", Json::str("(85)"));
+    assert!(inspect_export(&source, &evidence, Some(&control())).is_err());
+}
+
+#[test]
+fn excel_accounting_credits_reject_ambiguous_signs_and_malformed_amounts() {
+    let mut evidence = manifest(SOURCE);
+    evidence.set("csv_amount_format", Json::str("unknown"));
+    assert!(inspect_export(SOURCE, &evidence, Some(&control())).is_err());
+    for value in [
+        "()",
+        "( 25)",
+        "(25 )",
+        "(+25)",
+        "(-25)",
+        "((25))",
+        "(25",
+        "25)",
+        "(1,00)",
+        "(0.00001)",
+        "(NaN)",
+    ] {
+        let mut rows = records(SOURCE).unwrap();
+        rows[7][2] = value.into();
+        let source = csv(&rows);
+        let mut evidence = manifest(&source);
+        evidence.set("csv_amount_format", Json::str("excel-accounting"));
+        assert!(
+            inspect_export(&source, &evidence, Some(&control())).is_err(),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn invalid_amounts_and_headers_are_refused() {
     for amount in [
         "NaN",

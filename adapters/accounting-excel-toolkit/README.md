@@ -98,7 +98,14 @@ The output keeps each contact, signed credit and duplicate label, including a
 contact named `Total`. It reports separate ties for contact buckets, footer
 buckets, every supplied ageing column, contact totals, the recorded screen total
 and the comparable [independent control](samples/sample-aged-receivables-control.json).
-`Current` remains optional. Signed decimal differences are compared before rounding,
+`Current` remains optional. If Excel saved credits as `(25.00)`, confirm the
+signs against the recalculated workbook and add `"csv_amount_format": "excel-accounting"`
+to the manifest. This reads parenthesised CSV amounts as negatives in contact
+rows and the footer, preserving the original file and digest. Omit the field
+for the usual signed decimals. The on-screen and control amounts still need
+signed decimal text such as `-25.00`.
+
+Signed decimal differences are compared before rounding,
 with `abs(difference) < 0.005`; the fixed tolerance assumes a two-decimal currency
 convention such as AUD. Supplied amounts accept at most 15 integer digits and
 4 decimal places. A comparable control is required for summary `PASS`, although

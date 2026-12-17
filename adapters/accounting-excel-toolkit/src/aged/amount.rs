@@ -68,12 +68,24 @@ impl std::fmt::Display for Amount {
 }
 
 pub fn parse(text: &str) -> Result<Amount, String> {
+    parse_cell(text, false)
+}
+
+pub(super) fn parse_cell(text: &str, excel_accounting: bool) -> Result<Amount, String> {
     let text = text.trim_matches(space);
     if text.is_empty() {
         return Ok(Amount::zero());
     }
-    let negative = text.starts_with('-');
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (negative, unsigned) = if excel_accounting
+        && let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+    {
+        (true, inner)
+    } else {
+        (
+            text.starts_with('-'),
+            text.strip_prefix(['+', '-']).unwrap_or(text),
+        )
+    };
     let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
     let groups: Vec<_> = whole.split(',').collect();
     let sizes: Vec<_> = groups.iter().map(|s| s.chars().count()).collect();
