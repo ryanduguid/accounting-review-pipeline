@@ -122,6 +122,33 @@ describes the review pack and human decision boundary.
 
 ## Power Query functions
 
+### Load the Xero Activity Statement once per transaction line
+
+Use the original Australian Activity Statement Excel export. Install
+[`Xero.TransactionsByTaxRate`](powerquery/Xero.TransactionsByTaxRate.pq) from
+this checkout, then supply the exact organisation name and GST period you
+expect. Leave the title rows and column headings in place.
+
+```powerquery
+let
+    Source = Excel.Workbook(File.Contents("C:\exports\activity.xlsx"), null, true),
+    Sheet = Source{[Item="Transactions by Tax Rate", Kind="Sheet"]}[Data]
+in
+    Xero.TransactionsByTaxRate(Sheet, "Example Orchard", #date(2026,7,1), #date(2026,9,30))
+```
+
+The function checks the 7 columns, day/month/year dates, numeric amounts in
+whole cents, gross against GST plus net and all 3 section totals. It keeps
+credits, repeated lines, excluded transactions and the original account text.
+`SourceRow` locates the row in that workbook only. Keep the source file with
+the results. Check the accounting basis, statement status and completeness
+separately. The sheet cannot prove that an entire section is present.
+
+Use **Transactions by BAS Field** for comparison only. A sale can appear under
+both G1 and 1A. Appending those rows would count it twice.
+
+### Ageing reports
+
 The aged importers identify a summary footer by its position and shape. With
 `HasSummaryFooter` omitted, they remove only the last 2 nonblank labelled
 records when these are amount-bearing `Total` and `Percentage of total` rows.
@@ -187,6 +214,7 @@ Power BI is the same from step 3 onward: **Get Data**, **Blank Query**, then **A
 
 | Function | Category | What it does |
 |---|---|---|
+| [`Xero.TransactionsByTaxRate`](powerquery/Xero.TransactionsByTaxRate.pq) | Xero | Load the Activity Statement tax rate worksheet and check each section against its gross, GST and net totals. |
 | [`Xero.TrialBalance`](powerquery/Xero.TrialBalance.pq) | Xero | Parse a Xero TB CSV: skips metadata rows, picks the right Debit/Credit pair (plain pair = period movement, YTD pair = as-at balances; default returns as-at, `useYTD = false` for movement), drops Total row, splits account code as text (alphanumeric up to 10 chars with at least one digit, leading zeros survive). Handles 2 observed CSV layouts, a combined account cell (`Business Bank Account (090)`) and separate `Account Code` / `Account Name` columns, plus the Excel export saved as CSV (`Account Code`, `Account`, `Account Type`, `Debit - Year to date`, `Credit - Year to date` and a comparative column named for the prior date), whose labels are mapped onto the separate-column names before the pair is chosen |
 | [`Xero.AgedReceivables`](powerquery/Xero.AgedReceivables.pq) | Xero | Parse a Xero Aged Receivables Summary CSV: skips metadata rows, finds the header by name (`Contact` or `Customer`, returned as `Contact`), identifies the terminal summary footer as described above and removes it and any section row (every amount cell blank) together with its `Total <section>` subtotal, keeps the contact key as text, and types every ageing bucket and the Total under a pinned en-AU culture (a blank cell is a genuine zero; any other cell that will not parse errors and names the column and the value). Every record from the header down must carry the same field count as the header: a present empty cell is valid, whilst a missing or extra field raises a named error instead of loading as a zero or being dropped. Buckets and Total come back as Xero exported them, so the bucket-to-total tie-out stays the caller's |
 | [`Xero.AgedPayables`](powerquery/Xero.AgedPayables.pq) | Xero | The same contract on the payables side: header by name (`Contact`, `Supplier` or `Vendor`, returned as `Supplier`), the identified summary footer, section and section-subtotal rows removed (the observed export groups suppliers under `Aged Payables` and closes it with `Total Aged Payables`), supplier key forced to text, ageing buckets and Total typed under en-AU with the same blank-is-zero, matching-record-width and refuse-to-guess rules, and returned as exported |
@@ -283,7 +311,7 @@ To import a module into Excel:
 Three layers check this repository, and each covers different ground:
 
 - **CI (GitHub Actions, [`ci.yml`](../../.github/workflows/ci.yml))** runs the Rust test suite in `tests/` (`cargo test`, on Linux and Windows) on every push to `main` and on every pull request, with no Excel present. These are static source checks: they read the `.pq` and `.bas` files as text and pin the guards, constants and structures the docs promise. Covered: the M parsers' predicates, pair selection, header promotion and AEST conversion expressions; the VBA recon sheet-marker safety logic and protected-sheet guards; the accounting number format staying byte-identical across both modules; `.bas` files staying ASCII with CRLF endings; sample fixtures balancing and matching across both layouts; README sentences the tests quote; release archive determinism; and the PowerShell runner's own safety properties (portability, fabricated inputs only, COM cleanup). CI never executes M or VBA. [`standard-library-components.yml`](../../.github/workflows/standard-library-components.yml) lints and tests the Python tooling.
-- **[`tools/native_excel_acceptance.ps1`](tools/native_excel_acceptance.ps1)** runs the Power Query functions for real. It evaluates 105 checks in Excel's actual Power Query engine: both fabricated trial-balance layouts, the fabricated Payday Super producer contract, financial-year boundaries, ABN validation, header promotion, and adverse and lazy-evaluation branches. The default run isolates the 78 core checks and 27 Payday Super checks in fresh child PowerShell and Excel processes; the Payday child uses 21 separate single-source queries across 20 fabricated files to avoid Excel's cross-source privacy/firewall composition boundary. The suite also preserves a quoted multiline field, materialises 500-, 5,000- and 10,000-contribution fabricated reports, and prints each measured refresh time. It needs Windows, Windows PowerShell 5.1+, desktop Excel with Power Query, and the `Microsoft.Mashup.OleDb.1` provider. It does not import or execute VBA. The aged-parser checks cover fixed decimal amounts, absent ageing buckets, invalid values, genuine `Total` contacts, explicit footer roles, missing contact labels and separate supplier and expense-claim sections.
+- **[`tools/native_excel_acceptance.ps1`](tools/native_excel_acceptance.ps1)** runs the Power Query functions for real. It evaluates 125 checks in Excel's actual Power Query engine: both fabricated trial-balance layouts, tax rate transactions, the fabricated Payday Super producer contract, financial-year boundaries, ABN validation, header promotion, and adverse and lazy-evaluation branches. The default run isolates the 98 core checks and 27 Payday Super checks in fresh child PowerShell and Excel processes; the Payday child uses 21 separate single-source queries across 20 fabricated files to avoid Excel's cross-source privacy/firewall composition boundary. The suite also preserves a quoted multiline field, materialises 500-, 5,000- and 10,000-contribution fabricated reports, and prints each measured refresh time. It needs Windows, Windows PowerShell 5.1+, desktop Excel with Power Query, and the `Microsoft.Mashup.OleDb.1` provider. It does not import or execute VBA. The aged-parser checks cover fixed decimal amounts, absent ageing buckets, invalid values, genuine `Total` contacts, explicit footer roles, missing contact labels and separate supplier and expense-claim sections.
 - **Manual Excel run** is the only check for VBA behaviour end to end: importing the modules, running `modWorkpaperFormat`, `modReconCompare` and the `modFormulaCompare` cases against real worksheets, and confirming Mac behaviour (the recon module's platform error message). Nothing automated executes the macros.
 
 ## Principles
