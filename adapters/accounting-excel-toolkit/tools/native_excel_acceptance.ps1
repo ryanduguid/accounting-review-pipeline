@@ -8,12 +8,12 @@
 Runs the repository's Power Query acceptance checks in desktop Excel.
 
 .DESCRIPTION
-Evaluates 105 checks in Excel's real Power Query engine. The default All mode
-isolates the 78 core checks and 27 Payday Super checks in fresh child
+Evaluates 125 checks in Excel's real Power Query engine. The default All mode
+isolates the 98 core checks and 27 Payday Super checks in fresh child
 PowerShell and Excel processes. The Payday child uses 21 independent
 single-source queries across 20 fabricated files so Excel's
 cross-source privacy/firewall composition state cannot mask adapter behaviour.
-The checks cover both fabricated Xero trial-balance layouts, financial-year
+The checks cover both fabricated Xero trial-balance layouts, tax rate transactions, financial-year
 boundaries, ABN validation, header promotion, and adverse and lazy-evaluation
 branches. Payday scaling checks materialise 500, 5,000 and 10,000 contribution
 rows and report their measured refresh times.
@@ -31,7 +31,7 @@ repository containing this script.
 
 .PARAMETER CheckSet
 Internal isolation mode. The default All mode launches fresh child PowerShell
-processes for the 78 core checks and 27 Payday Super checks. Core and Payday
+processes for the 98 core checks and 27 Payday Super checks. Core and Payday
 are child modes so Excel's Mashup host cannot carry file-source state from one
 group into the other.
 
@@ -310,7 +310,7 @@ if ($CheckSet -eq 'All') {
             if ($payload.SchemaVersion -ne 1 -or $payload.CheckSet -ne $childSet) {
                 throw "$childSet native acceptance result has the wrong schema or check-set identity."
             }
-            $expectedChildCount = if ($childSet -eq 'Core') { 78 } else { 27 }
+            $expectedChildCount = if ($childSet -eq 'Core') { 98 } else { 27 }
             $childRows = @($payload.Rows)
             if ($childRows.Count -ne $expectedChildCount) {
                 throw (
@@ -361,8 +361,8 @@ if ($CheckSet -eq 'All') {
         }
         $allRows = @($childPayloads['Core'].Rows) + @($childPayloads['Payday'].Rows)
         $rowCount = $allRows.Count
-        if ($rowCount -ne 105) {
-            throw "Combined native acceptance count was $rowCount; expected exactly 105."
+        if ($rowCount -ne 125) {
+            throw "Combined native acceptance count was $rowCount; expected exactly 125."
         }
         $failedChecks = Write-NativeCheckSummary `
             -Rows $allRows `
@@ -714,6 +714,28 @@ let
     suppliers = Table.SelectRows(payablesSections, each [Section] = "Aged Payables"),
     claims = Table.SelectRows(payablesSections, each [Section] = "Expense Claims"),
 
+    // --- Simulated Activity Statement workbook, unpromoted sheet --------
+    titleRow = (v) => {v, null, null, null, null, null, null},
+    taxHead = {
+        titleRow("Transactions by Tax Rate"), titleRow("Example Orchard"),
+        titleRow("For the period 1 July 2026 to 30 September 2026"), titleRow(null),
+        {"Date", "Account", "Reference", "Details", "Gross", "GST", "Net"}
+    },
+    sale = {"08/07/2026", "Sales (200)", "001", "Fruit", 11.11, 1.01, 10.10},
+    credit = {"30/09/2026", "Sales (200)", null, null, -1.10, -0.10, -1.00},
+    income = {titleRow("GST on Income"), sale, sale, credit,
+        {"Total GST on Income", null, null, null, 21.12, 1.92, 19.20}},
+    excluded = {titleRow("BAS Excluded"),
+        {"01/07/2026", "Bank (090)", null, "Transfer", 5, 0, 5},
+        {"Total BAS Excluded", null, null, null, 5, 0, 5}},
+    body = income & {titleRow(null)} & excluded,
+    tax = (rs) => Xero_TransactionsByTaxRate(Table.FromRows(rs),
+        "Example Orchard", #date(2026,7,1), #date(2026,9,30)),
+    loaded = tax(taxHead & body),
+    rejected = (rs) => raises(() => Table.RowCount(tax(rs))),
+    change = (rs, n, c, v) => List.ReplaceRange(rs, n, 1,
+        {List.ReplaceRange(rs{n}, c, 1, {v})}),
+
     // --- Xero_TrialBalance: both layouts -------------------------------
     tbC    = Xero_TrialBalance($mCombined),
     tbX    = Xero_TrialBalance($mColumns),
@@ -737,6 +759,34 @@ let
         List.Sum({Currency.From("1.0000"), Currency.From(difference)}, Precision.Decimal),
         List.Sum({Currency.From("1.0000")}, Precision.Decimal), Precision.Decimal)) < Currency.From("0.005"),
     checks = {
+        chk("Tax rate: source rows and repeated sales", true,
+            loaded[SourceRow] = {7, 8, 9, 13} and loaded[Reference]{0} = "001"),
+        chk("Tax rate: AU dates and signed credit", true,
+            loaded[Date]{0} = #date(2026,7,8) and loaded[GST]{2} = -0.10),
+        chk("Tax rate: excluded retained", true,
+            loaded[TaxRate]{3} = "BAS Excluded" and loaded[Account]{3} = "Bank (090)" and loaded[GST]{3} = 0),
+        chk("Tax rate: refuse BAS field view", true, rejected(change(taxHead, 0, 0, "Transactions by BAS Field") & body)),
+        chk("Tax rate: wrong organisation", true, rejected(change(taxHead, 1, 0, "Another Orchard") & body)),
+        chk("Tax rate: wrong period", true, rejected(change(taxHead, 2, 0, "For the period 1 July 2025 to 30 September 2025") & body)),
+        chk("Tax rate: wrong columns", true, rejected(change(taxHead, 4, 5, "Tax") & body)),
+        chk("Tax rate: missing population", true, rejected(taxHead)),
+        chk("Tax rate: ungrouped line", true, rejected(taxHead & {sale} & body)),
+        chk("Tax rate: repeated section", true, rejected(taxHead & body & income)),
+        chk("Tax rate: out of period", true, rejected(taxHead & change(body, 1, 0, "01/10/2026"))),
+        chk("Tax rate: missing account", true, rejected(taxHead & change(body, 1, 1, " "))),
+        chk("Tax rate: missing zero", true, rejected(taxHead & change(body, 7, 5, null))),
+        chk("Tax rate: fractional cents in balanced lines", true,
+            let a = change(change(body, 1, 4, 11.111), 1, 6, 10.101),
+                b = change(change(a, 2, 4, 11.109), 2, 6, 10.099)
+            in rejected(taxHead & b)),
+        chk("Tax rate: offsetting errors despite matching totals", true,
+            rejected(taxHead & change(change(body, 1, 4, 10.11), 2, 4, 12.11))),
+        chk("Tax rate: subtotal label", true, rejected(taxHead & change(body, 4, 0, "Total Sales"))),
+        chk("Tax rate: subtotal mismatch", true, rejected(taxHead & change(body, 4, 5, 1.91))),
+        chk("Tax rate: missing last subtotal", true, rejected(taxHead & List.RemoveLastN(body, 1))),
+        chk("Tax rate: missing section detail", true, rejected(taxHead & List.RemoveRange(body, 7, 1))),
+        chk("Tax rate: reject late error before returning first row", true,
+            raises(() => Table.First(tax(taxHead & change(body, 8, 6, 6))))),
         chk("receivables: missing label after footer fails inference", true, raisesNamed(() => Table.RowCount(Xero_AgedReceivables($mAgedMissingLabel)), "Missing contact label")),
         chk("payables: missing label after footer fails inference", true, raisesNamed(() => Table.RowCount(Xero_AgedPayables($mAgedMissingLabel)), "Missing supplier label")),
         chk("receivables: missing label fails asserted footer", true, raisesNamed(() => Table.RowCount(Xero_AgedReceivables($mAgedMissingLabel, true)), "Missing contact label")),
@@ -1239,7 +1289,7 @@ in
         if ($CheckSet -eq 'Core') {
             [pscustomobject]@{
                 Name = 'ZZ_CoreChecks'
-                ExpectedRows = 78
+                ExpectedRows = 98
                 Source = $coreChecksM
             }
         }
@@ -1336,7 +1386,7 @@ in
         Release-ComReference $worksheet 'Worksheet'
         $worksheet = $null
     }
-    $expectedRowCount = if ($CheckSet -eq 'Core') { 78 } else { 27 }
+    $expectedRowCount = if ($CheckSet -eq 'Core') { 98 } else { 27 }
     if ($checkRows.Count -ne $expectedRowCount) {
         throw (
             "$CheckSet child aggregated $($checkRows.Count) rows; " +
