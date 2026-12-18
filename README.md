@@ -39,11 +39,14 @@ commands join them, not a shared runtime, and each keeps its own distribution na
 version, licence and command.
 
 The components produce exception reports and review packs for an accountant to work through.
-Close-control components read local files and refuse rather than guessing: a trial balance
-that does not tie is not exported, and an incomplete pack does not reach manager
-review. The Xero trial-balance exporter is the exception: it pulls through Xero OAuth/API
-before writing its CSV (see its [README](packages/xero-trial-balance-export/README.md)).
-None of them approves a close, locks a period or lodges anything.
+The read-only Xero trial-balance exporter is the only component that uses Xero OAuth/API:
+it validates movement and YTD totals before writing its CSV and refuses to export a trial
+balance that does not tie (see its [README](packages/xero-trial-balance-export/README.md)).
+The pack checks and other review components are offline and operate on supplied local files,
+refusing malformed input rather than guessing. The Workpaper Review Gate flags a pack as not
+ready when required evidence or checks fail (and as blocked on integrity or safety failures).
+Readiness is a review flag, not an approval or workflow block; none of the components approves
+a close, locks a period or lodges anything.
 
 For a Xero Activity Statement transaction GST review, use the
 [BAS skill and transaction procedure](https://github.com/ryanduguid/australian-accounting-skills/blob/main/docs/bas-walkthrough.md#transaction-gst-review-in-codex-chatgpt-or-copilot).
@@ -69,6 +72,8 @@ Synthetic examples. A human decides whether the close is acceptable.
 | --- | --- | --- |
 | Creditors reconciliation | $250 difference | Trace and explain the difference before sign-off. |
 | Financial-year reset | 30 June compared with 31 July | Reconsider P&L YTD comparisons across the reset. |
+
+Workpaper Review Gate: [see the fictional BAS result before and after correction](https://duguid.com.au/tools/workpaper-review-gate/#worked-example) (findings and cover sheet, without installing anything).
 
 ## Detection benchmark
 
@@ -163,7 +168,7 @@ The [full command and all 8 exceptions](packages/monthly-close-control-plane/REA
 
 [Read the 5-minute close case](packages/monthly-close-control-plane/docs/manager-case-study.md) · [Workpaper Review Gate](packages/review-ready-gate/README.md)
 
-The Workpaper Review Gate has its own [worked example in your browser](https://duguid.com.au/tools/workpaper-review-gate/#worked-example), with a fictional BAS pack run before and after correction.
+Reproduce the fictional BAS packs locally in [the Workpaper Review Gate examples](packages/review-ready-gate/examples/README.md).
 
 Every invented entity the components share, and the proposal to consolidate them into one fabricated firm, is recorded in [docs/fabricated-firm.md](docs/fabricated-firm.md).
 
@@ -186,15 +191,17 @@ The canonical GitHub repository is
 | Grant Acquittal Workpapers | `apps/grant-acquittal-workpapers/` | Rust command `grant-workpaper`, built with cargo | 0.2.0 | none |
 | evatt | `packages/evatt/` | Rust binary `evatt`; a local pseudonymisation boundary with no network step | 1.0.0 (unreleased) | 0.2.0, GitHub release only |
 
-Data flows in one direction: the exporter (or a manual Excel export) produces the 10-column
-Xero trial-balance file, the readiness gate decides whether a pack reaches review, monthly
-close surfaces exceptions, and the ledger-review boundary or Power BI consumes the result.
+Data flows in one direction. The exporter (or a manual Excel export) produces the 10-column
+Xero trial-balance file, and the readiness gate checks supplied pack files and flags whether
+a pack is ready for review without blocking human review or approving the pack. Monthly close
+then surfaces exceptions, and the ledger-review boundary or Power BI consumes the result.
 evatt works separately: it pseudonymises Markdown locally before an operator hands it to an
 external model. It does not read trial balances.
-Only the exporter may touch OAuth, Xero, HTTP or credentials. Every other component is
-offline and ships fabricated data only. Native review commands preserve the original
-exact decimal money rules. The Excel adapter and Power BI application use their native
-numeric types, including VBA `Double`, so that Decimal guarantee does not cover them.
+Only the read-only Xero exporter may touch OAuth, Xero, HTTP or credentials. Every other
+component operates offline on supplied local files and ships fabricated data only. Native
+review commands preserve the original exact decimal money rules. The Excel adapter and Power
+BI application use their native numeric types, including VBA `Double`, so that Decimal
+guarantee does not cover them.
 
 Directory names follow each component's normalised distribution name so that the reviewed
 Release Policy identity gate (directory leaf, `tag-prefix` and distribution name must agree)
@@ -272,7 +279,7 @@ records that commit; any other value fails the build. Without it, a full lowerca
 
 | JSON field | Meaning |
 |---|---|
-| `overall_status` | The separate readiness result: whether configured evidence permits the pack to enter human review. |
+| `overall_status` | The separate readiness result (`READY`, `NOT_READY` or `BLOCKED`) from the configured checks on supplied files; it flags readiness without blocking review or approving the pack. |
 | `engagement_type` | The selected `bas`, `ias`, `month_end` or `year_end` evidence profile. |
 | `period_end` | The reporting date declared by the preparer's self-review. |
 | `findings` | Missing, incomplete or integrity conditions found by the configured gates. |
@@ -319,9 +326,9 @@ gateway uses result and receipt statuses rather than pack states.
 
 | Output | Status domain | Value | Meaning |
 |---|---|---|---|
-| Review Ready Gate | `ReadinessStatus` | `READY` | Configured evidence permits the pack to enter manager review; a human still decides. |
-| Review Ready Gate | `ReadinessStatus` | `NOT_READY` | Required evidence or preparation is incomplete. |
-| Review Ready Gate | `ReadinessStatus` | `BLOCKED` | Integrity or safety evidence prevents review. |
+| Review Ready Gate | `ReadinessStatus` | `READY` | No configured check tripped on the supplied files (skipped optional controls remain in `controls_not_run`); flagged ready for human review, with a human still responsible for sign-off. |
+| Review Ready Gate | `ReadinessStatus` | `NOT_READY` | Required evidence, preparation or configured checks failed or are incomplete (including a required control that did not run); flagged as not ready. |
+| Review Ready Gate | `ReadinessStatus` | `BLOCKED` | An integrity or safety check failed on the supplied files; flagged as blocked. |
 | Monthly Close Control Plane | `PackState` | `PASS` | No configured exception requires review. |
 | Monthly Close Control Plane | `PackState` | `REVIEW` | One or more bounded exceptions need human review. |
 | Monthly Close Control Plane | `PackState` | `BLOCKED` | An integrity or input condition prevents a reliable result. |
