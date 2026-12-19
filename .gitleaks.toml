@@ -24,10 +24,11 @@ filter = '''
   finding.rule_id in ["au-tax-file-number", "au-business-number", "au-bank-account", "au-medicare-number"]
   && matchesAny(attributes["path"] ?? "", [`^packages/evatt/`, `^docs/superpowers/plans/2026-09-09-evatt\.md$`])
 )
-|| (
-  finding.rule_id == "au-business-number"
-  && finding.secret in ["51 824 753 556", "51824753556", "80000000001", "80000000002", "80 000 000 002"]
-)
+|| (finding.rule_id == "au-business-number" && finding.secret == "51 824 753 556")
+|| (finding.rule_id == "au-business-number" && finding.secret == "51824753556")
+|| (finding.rule_id == "au-business-number" && finding.secret == "80000000001")
+|| (finding.rule_id == "au-business-number" && finding.secret == "80000000002")
+|| (finding.rule_id == "au-business-number" && finding.secret == "80 000 000 002")
 '''
 
 [extend]
