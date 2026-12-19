@@ -1,3 +1,29 @@
+# v1.7.0
+
+## Added
+
+- `close-control bas --source-ledger <CSV>`: checks in-period workpaper rows
+  against an independent ledger in the same format, matched by `LineID`, and
+  reports changed, missing and extra rows as `BAS_SOURCE_DIFFERENCE` findings
+  without altering the draft. A source ledger for another tenant is refused.
+  The option is optional and the `mcp` tool does not pass it (#867).
+- `install.sh` and `install.ps1`: user-local installers that download a pinned
+  release archive and `SHA256SUMS` (never `latest`), verify the archive digest
+  before inspecting and extracting `close-control`, and optionally verify
+  GitHub build provenance attestations with `--verify-attestation` or
+  `-VerifyAttestation` (#859). This is the first release tag that contains
+  them, so they can be downloaded from the pinned tag.
+
+## Changed
+
+- `pdf-writer` 0.16.0 and refreshed compatible Cargo dependencies (#854, #861,
+  #862).
+- The release caller pins `ryanduguid/release-policy` `v0.15.1` (`3c9de7be`)
+  (#874).
+- The Monthly Close utility example runs in Rust, split into focused support
+  modules; the Python utility scripts are retired (#865, #878). The Linux
+  timeout test treats a reaped process as stopped (#857).
+
 # v1.6.1
 
 `v1.6.0` was not published after GitHub's `windows-latest` runner image removed

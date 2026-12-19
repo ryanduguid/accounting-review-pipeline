@@ -31,7 +31,7 @@ then answer questions from that pack alone.
 If `close-control` is not on PATH, tell the user to run the verified user-local
 installer from a checkout of `ryanduguid/accounting-review-pipeline` after
 inspecting it (it downloads and verifies the pinned
-`monthly-close-control-plane/v1.6.1` release archive):
+`monthly-close-control-plane/v1.7.0` release archive):
 
 - Linux and macOS:
   `sh packages/monthly-close-control-plane/install.sh`
@@ -39,11 +39,11 @@ inspecting it (it downloads and verifies the pinned
   `.\packages\monthly-close-control-plane\install.ps1`
 
 Alternatively, the user can download the platform archive directly from release
-`monthly-close-control-plane/v1.6.1` and verify it with `RELEASING.md`. From
-the next release tag `monthly-close-control-plane/v<version>` that includes the
-installers, the user can also download `install.sh` or `install.ps1` directly
-from that pinned release tag (never mutable `main` and never piped directly
-into a shell), inspect it and run it.
+`monthly-close-control-plane/v1.7.0` and verify it with `RELEASING.md`. From
+release tag `monthly-close-control-plane/v1.7.0` onwards, the user can also
+download `install.sh` or `install.ps1` directly from a pinned release tag
+(never mutable `main` and never piped directly into a shell), inspect it and
+run it.
 
 `install.sh` and `install.ps1` verify `SHA256SUMS` download integrity before
 extracting into a user-local directory (`~/.local/bin` or
