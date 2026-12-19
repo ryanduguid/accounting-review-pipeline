@@ -77,7 +77,7 @@ mod credential_redaction {
     #[test]
     fn short_secrets_are_replaced_whole_without_their_length_or_prefix() {
         let expected = "https://example.invalid/cb?code=[REDACTED credential]";
-        for secret in [
+        for value in [
             "a",
             "zq",
             "x1y",
@@ -88,9 +88,9 @@ mod credential_redaction {
             "eightchr",
             "a-much-longer-fake-code",
         ] {
-            let shown = url(&format!("https://example.invalid/cb?code={secret}"));
-            assert_eq!(shown, expected, "{secret}");
-            let shown = url(&format!("https://synthetic-user:{secret}@example.invalid/"));
+            let shown = url(&format!("https://example.invalid/cb?code={value}"));
+            assert_eq!(shown, expected, "{value}");
+            let shown = url(&format!("https://synthetic-user:{value}@example.invalid/"));
             assert_eq!(
                 shown,
                 "https://synthetic-user:[REDACTED credential]@example.invalid/"
