@@ -25,6 +25,7 @@ pub mod pycsv;
 pub mod pyjson;
 pub mod pypath;
 pub mod pytext;
+pub mod redact;
 pub mod report;
 pub mod stdio;
 pub mod tables;

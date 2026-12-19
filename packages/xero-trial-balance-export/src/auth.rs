@@ -169,11 +169,22 @@ fn bind_error(config: &CallbackConfig, error: std::io::Error) -> Failure {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Callback {
     pub code: Option<String>,
     pub error: Option<String>,
     pub state: Option<String>,
+}
+
+/// The authorisation code is a credential, so `Debug` shows only whether it came.
+impl std::fmt::Debug for Callback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Callback")
+            .field("code", &self.code.as_ref().map(|_| crate::redact::MARKER))
+            .field("error", &self.error)
+            .field("state", &self.state)
+            .finish()
+    }
 }
 
 #[expect(
