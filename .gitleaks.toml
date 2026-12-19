@@ -5,30 +5,30 @@
 # label) to the default betterleaks credential rules. That file is a copy of
 # rules.toml in ryanduguid/release-policy's secrets-scan action, which the
 # workflow runs; the action fails when the copy differs. This file holds only
-# this repository's allowlists.
+# this repository's exceptions, as a prefilter or filter before [extend]
+# (betterleaks 2 syntax, which 1.10.1 also loads).
 #
 # Run a local scan from the repository root, where the path below resolves:
-# betterleaks git . --config .gitleaks.toml
+# betterleaks git . --config .gitleaks.toml --ignore-file .gitleaksignore
 
 title = "accounting-review-pipeline"
 
+# Published examples and the Evatt redactor's examples. Evatt redacts these
+# identifiers, so its documents, samples and tests must show them, and its
+# design plan quotes the same examples. Anywhere, as exact ABN values in the
+# forms the history holds: the ATO's own ABN (the usual published example of a
+# valid ABN) and Monthly Close's fabricated contact ABNs, 80 000 000 001 and
+# 80 000 000 002, which its contact_register tests quote in expected messages.
+filter = '''
+(
+  finding.rule_id in ["au-tax-file-number", "au-business-number", "au-bank-account", "au-medicare-number"]
+  && matchesAny(attributes["path"] ?? "", [`^packages/evatt/`, `^docs/superpowers/plans/2026-09-09-evatt\.md$`])
+)
+|| (
+  finding.rule_id == "au-business-number"
+  && finding.secret in ["51 824 753 556", "51824753556", "80000000001", "80000000002", "80 000 000 002"]
+)
+'''
+
 [extend]
 path = ".github/secrets-rules.toml"
-
-[[allowlists]]
-description = "Published examples and the Evatt redactor's examples"
-targetRules = ["au-tax-file-number", "au-business-number", "au-bank-account", "au-medicare-number"]
-paths = [
-  # Evatt redacts these identifiers: its documents, samples and tests must
-  # show them.
-  '''^packages/evatt/''',
-  # Evatt's design plan, which quotes the same examples.
-  '''^docs/superpowers/plans/2026-09-09-evatt\.md$''',
-]
-regexes = [
-  # The ATO's own ABN, the usual published example of a valid ABN.
-  '''^51[ -]?824[ -]?753[ -]?556$''',
-  # Monthly Close's fabricated contact ABNs, 80 000 000 001 and 80 000 000 002,
-  # which its contact_register tests quote in expected messages.
-  '''^80[ -]?000[ -]?000[ -]?00[12]$''',
-]
