@@ -147,9 +147,14 @@ impl NativeHttp {
     }
 }
 
+/// After a redirect the error's URL is the server's choice, so its password and
+/// parameter values are redacted before it is shown.
 fn transport(error: reqwest::Error) -> Failure {
+    let url = error.url().map(|url| crate::redact::url(url.as_str()));
+    let target = url.map_or_else(String::new, |url| format!(" for url ({url})"));
     Failure::message(format!(
-        "error: could not reach Xero ({error}) - re-run later."
+        "error: could not reach Xero ({}{target}) - re-run later.",
+        error.without_url()
     ))
 }
 
@@ -846,6 +851,51 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn a_transport_error_redacts_the_url_a_redirect_chose() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let next = format!("http://{address}/next?code=ab&access_token=fake-access");
+        let server = std::thread::spawn(move || {
+            // A redirect carrying credentials, then a body cut short.
+            for reply in [
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {next}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ),
+                "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{}".into(),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut line = String::from("start");
+                while !matches!(line.as_str(), "" | "\r\n") {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                }
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let failure = http
+            .get(&format!("http://{address}/start"), "fake-bearer", None, &[])
+            .err()
+            .unwrap();
+        server.join().unwrap();
+        assert!(
+            failure.stderr.ends_with(&format!(
+                " for url (http://{address}/next?code=[REDACTED credential]&access_token=[REDACTED credential])) - re-run later.\n"
+            )),
+            "{}",
+            failure.stderr
+        );
+        for secret in ["code=ab", "fake-access", "fake-bearer"] {
+            assert!(!failure.stderr.contains(secret), "{}", failure.stderr);
+        }
+    }
+
     #[test]
     fn a_retry_after_that_is_not_text_is_dropped() {
         use std::{
