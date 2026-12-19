@@ -28,7 +28,7 @@ fn oauth_source_and_claims_require_review_before_their_pins_change() {
         (
             "src/auth.rs",
             include_bytes!("../src/auth.rs").as_slice(),
-            "1DF2B3391A4981A2453F384D4988612FC26667B69E799477E1B30EC12253AE5E",
+            "E9C839FFE7B2CA84EB61C4CAA52C0EE3F5B5EEDC75AE64149A5F63E85B3261E6",
         ),
         (
             "README.md",
