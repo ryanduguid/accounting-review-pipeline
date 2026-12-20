@@ -6,7 +6,9 @@
 //!
 //! With `CI_COMPONENTS` (`<component dir>: <dependent dir> ...` lines) it prints
 //! `components=<JSON list>`: a path inside a component selects it and its
-//! dependents, and any other path selects them all. When `CI_COVERAGE_FLOORS`
+//! dependents, a path matching a `CI_INERT_PATHS` line (`<pattern>: <component
+//! dir> ...`) selects only the components named there, and any other path
+//! selects them all. When `CI_COVERAGE_FLOORS`
 //! (`<component dir>: <0..=100>` lines) and `CI_MATRIX_OS` are also set, it
 //! prints `rust_matrix=<JSON list>` for the selected components and runners.
 //! Otherwise it prints `run=true` when a changed path matches a `CI_PATHS` line
@@ -49,15 +51,39 @@ fn parse_components(text: &str) -> Result<Graph, String> {
     }
 }
 
-fn select_components<'a>(paths: &[String], graph: &'a Graph) -> Vec<&'a str> {
+fn parse_inert(text: &str, graph: &Graph) -> Result<Graph, String> {
+    let mut inert: Graph = Vec::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let (pattern, readers) = line.split_once(':').unwrap_or((line, ""));
+        let readers: Vec<String> = readers.split_whitespace().map(str::to_owned).collect();
+        if pattern.contains('[')
+            || readers.is_empty()
+            || readers.iter().any(|r| !graph.iter().any(|(name, _)| name == r))
+        {
+            return Err(format!(
+                "CI_INERT_PATHS line needs a pattern without '[' and known components: {line:?}"
+            ));
+        }
+        inert.push((pattern.trim().to_owned(), readers));
+    }
+    Ok(inert)
+}
+
+fn select_components<'a>(paths: &[String], graph: &'a Graph, inert: &Graph) -> Vec<&'a str> {
     let every = || graph.iter().map(|(name, _)| name.as_str()).collect();
     let mut selected: Vec<&str> = Vec::new();
     for path in paths {
-        let Some((owner, dependents)) = graph.iter().find(|(name, _)| path.starts_with(&format!("{name}/"))) else {
+        if let Some((owner, dependents)) = graph.iter().find(|(name, _)| path.starts_with(&format!("{name}/"))) {
+            selected.push(owner);
+            selected.extend(dependents.iter().map(String::as_str));
+        } else if let Some((_, readers)) = inert
+            .iter()
+            .find(|(pattern, _)| matches(std::slice::from_ref(path), &[pattern.as_str()]))
+        {
+            selected.extend(readers.iter().map(String::as_str));
+        } else {
             return every();
-        };
-        selected.push(owner);
-        selected.extend(dependents.iter().map(String::as_str));
+        }
     }
     let chosen: Vec<&str> = graph
         .iter()
@@ -237,12 +263,13 @@ fn run_components(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<String, String> {
     let graph = parse_components(components)?;
+    let inert = parse_inert(&env("CI_INERT_PATHS").unwrap_or_default(), &graph)?;
     let paths = if known_commit(base)? {
         changed_paths(base, head)?
     } else {
         Vec::new()
     };
-    let selected = select_components(&paths, &graph);
+    let selected = select_components(&paths, &graph, &inert);
     let mut out = format!("components={}\n", json_list(&selected));
     if let Some(floors_text) = env("CI_COVERAGE_FLOORS") {
         let floors = parse_floors(&floors_text, &graph)?;
