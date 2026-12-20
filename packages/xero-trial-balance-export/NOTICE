@@ -42,7 +42,8 @@ Inc. They are used under the Unicode License v3; see data/Unicode-LICENSE.txt.
 The executables statically include third-party Rust crates under the MIT,
 Apache-2.0, ISC, BSD-3-Clause and Unicode-3.0 licences.
 data/THIRD-PARTY-LICENSES.txt gives each licence text with the copyright
-notices of the crates in Cargo.lock, generated as RELEASING.md describes.
+notices of the crates the executables are built from, generated as
+RELEASING.md describes.
 
 The executables also statically include the Rust standard library, which is
 licensed under the Apache-2.0 or MIT licence with exceptions for some files.
