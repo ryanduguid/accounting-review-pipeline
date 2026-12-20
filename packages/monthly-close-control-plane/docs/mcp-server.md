@@ -94,9 +94,13 @@ release executable for your platform as shown above.
 
 The release workflow builds the bundle's executables from the tagged commit in
 jobs of its own, in the same run as the release archives, and packs them with
-`zip` in a fixed order with fixed times, so the same 9 files always give the
-same bundle. `SHA256SUMS` lists the bundle and the release's provenance
-attestation covers it, but that attestation shows only that the release
-workflow received the bundle from that run. The bundle has no SBOM, and its
-executables did not pass the audit and linkage checks that the archived
-executables did.
+`zip` in a fixed order with fixed times, so the same 9 files give the same
+bundle with the same `zip`. `SHA256SUMS` lists the bundle and the release's
+provenance attestation covers it, but that attestation shows only that the
+release workflow received the bundle from that run, not that the bundle's
+executables equal the archived ones. The maintainer checks before tagging
+that the Linux `server/close-control` is byte-identical to the archived x86_64
+Linux executable from the same commit. The Windows `server/close-control.exe`
+differs from the archived one at least in its PE timestamp and is not
+compared. The bundle has no SBOM, and its executables did not pass the audit
+and linkage checks that the archived executables did.

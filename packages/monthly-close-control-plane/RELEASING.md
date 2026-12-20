@@ -38,12 +38,17 @@ tag only with the owner's explicit approval for that release.
 
     A manual dispatch builds and checks the MCP Bundle and runs the same checks,
     6 target builds, admission, SBOMs and attestations for `main`'s head. It
-    creates no tag or release. Its artefacts are kept for 3 days. Download
-    `monthly-close-control-plane-mcpb-<attempt>`,
-    `binary-<run id>-<attempt>-x86_64-unknown-linux-musl` and
-    `binary-<run id>-<attempt>-x86_64-pc-windows-msvc`, and record whether the
-    bundle's `server/close-control` and `server/close-control.exe` have the same
-    SHA-256 as the executables in those archives.
+    creates no tag or release. Merge nothing to `main` from the dispatch until
+    the run's `release / require the consumer's mandatory checks` job has
+    passed: its `main-matches` gate refuses a commit that is no longer `main`'s
+    head. Its artefacts are kept for 3 days. Download
+    `monthly-close-control-plane-mcpb-<attempt>` and
+    `binary-<run id>-<attempt>-x86_64-unknown-linux-musl`, and compare the
+    bundle's `server/close-control` with the executable in that archive. They
+    must have the same SHA-256; if they differ, do not tag. The bundle's
+    `server/close-control.exe` is not compared: rustc does not ask the MSVC
+    linker for a reproducible build, so it differs from the archived Windows
+    executable at least in its PE timestamp.
 5. Confirm release immutability from an operator session with repository
    Administration read access; the workflow token cannot read it:
 
@@ -60,11 +65,16 @@ tag only with the owner's explicit approval for that release.
     git push origin monthly-close-control-plane/v1.7.0
     ```
 
-First, 3 jobs of the caller build `close-control` for x86_64 Linux and Windows
-as the release workflow does, pack them with `mcpb/manifest.json`, `LICENSE`,
-`NOTICE` and the 4 licence files under `data/` into
-`monthly-close-control-plane.mcpb`, check its members, start the Linux server
-from the packed bundle and validate its manifest with the MCPB CLI.
+    Merge nothing to `main` from the tag push until the run's
+    `release / require the consumer's mandatory checks` job has passed. A merge
+    before then fails its `main-matches` gate and leaves a signed tag with no
+    release.
+
+First, the caller's 2 `executable` jobs build `close-control` for x86_64 Linux
+and Windows as the release workflow does. Its `bundle` job packs them with
+`mcpb/manifest.json`, `LICENSE`, `NOTICE` and the 4 licence files under `data/`
+into `monthly-close-control-plane.mcpb`, checks its members and starts the
+Linux server from the packed bundle.
 The workflow then runs `cargo test --locked` and builds `close-control` with
 `cargo-auditable` on each target, checks static linkage and `close-control --version`,
 audits the embedded dependency list against RustSec, then publishes 18 assets:
