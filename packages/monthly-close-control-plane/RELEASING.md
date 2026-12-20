@@ -12,7 +12,8 @@ tag only with the owner's explicit approval for that release.
 
 1. In a reviewed pull request, set the same version in `VERSION`, the
    `[package] version` in `Cargo.toml` and `Cargo.lock`, `version` in the
-   Claude Code plugin's `.claude-plugin/plugin.json`, the default versions in
+   Claude Code plugin's `.claude-plugin/plugin.json`, `version` in
+   `server.json`, the default versions in
    `install.sh` and `install.ps1`, and the pinned installer version references
    in root `README.md` and `skills/close-review/SKILL.md` (switching to the
    pinned-tag direct download recipe once a release tag ships the installers),
@@ -232,6 +233,25 @@ must equal its copy at the tag (`LICENSE` and `NOTICE` in this directory,
 Version 1.0.0 replaces the Python runtime and import API with the close-control
 Rust binary. Existing Python tags and artefacts remain historical records.
 A PASS review pack does not approve accounting or authorise a software release.
+
+## List a release on the MCP Registry
+
+After 'Verify a release' passes for the new tag, and whilst `main`'s `VERSION`
+still names that release, the owner may dispatch
+[publish-mcp.yml](../../.github/workflows/publish-mcp.yml) on `main`:
+
+```bash
+gh workflow run publish-mcp.yml --repo ryanduguid/accounting-review-pipeline --ref main
+```
+
+It refuses unless `server.json` names the version in `VERSION` and has no
+`packages`, the release of that version is immutable, and its `SHA256SUMS`
+lists `monthly-close-control-plane.mcpb` at the digest GitHub records for that
+asset. It then publishes `server.json` to the Official MCP Registry as
+`io.github.ryanduguid/monthly-close-control-plane` through GitHub OIDC, with no
+stored secret, and fails unless the registry's public API returns the same
+record. A published registry version cannot be changed; correct a mistake in
+the next version.
 
 ## Historical Python release procedure
 

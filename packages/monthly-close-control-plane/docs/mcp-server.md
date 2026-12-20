@@ -104,3 +104,18 @@ Linux executable from the same commit. The Windows `server/close-control.exe`
 differs from the archived one at least in its PE timestamp and is not
 compared. The bundle has no SBOM, and its executables did not pass the audit
 and linkage checks that the archived executables did.
+
+## MCP Registry
+
+[`server.json`](../server.json) describes the server for the Official MCP
+Registry as `io.github.ryanduguid/monthly-close-control-plane`. A manually
+dispatched workflow,
+[publish-mcp.yml](../../../.github/workflows/publish-mcp.yml), publishes a
+version only after that version's immutable release lists the MCP Bundle in
+its `SHA256SUMS`, then reads the entry back from the registry. The entry has
+no package, because the registry accepts a bundle only from a release tag
+without a `/` and this component's tags are
+`monthly-close-control-plane/vMAJOR.MINOR.PATCH`. A client therefore cannot
+install the server from the entry; its website link opens this page. The
+registry's public API returns each published version at
+`https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ryanduguid%2Fmonthly-close-control-plane/versions/VERSION`.

@@ -634,3 +634,26 @@ fn crate_documents(component: &str, krate: &Path, version: &str) {
         "{component}: Cargo.lock or about.toml is not tracked"
     );
 }
+
+// ---- MCP Registry listing ----
+
+#[test]
+fn registry_listing_names_the_current_version_and_publishes_only_by_dispatch() {
+    let component = "monthly-close-control-plane";
+    let path = root().join(format!("packages/{component}/server.json"));
+    let server: Value = serde_json::from_str(&read(&path)).expect("server.json");
+    assert_eq!(server["version"], package_version(component), "server.json");
+    let document = yaml_file(&workflows().join("publish-mcp.yml"));
+    assert_eq!(document["on"], json!({"workflow_dispatch": null}));
+    assert_eq!(document["permissions"], json!({"contents": "read"}));
+    let jobs = document["jobs"].as_object().expect("jobs");
+    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["preflight", "publish", "readback"]);
+    for (name, job) in jobs {
+        let permissions = if name == "publish" {
+            json!({"contents": "read", "id-token": "write"})
+        } else {
+            json!({"contents": "read"})
+        };
+        assert_eq!(job["permissions"], permissions, "{name}");
+    }
+}
