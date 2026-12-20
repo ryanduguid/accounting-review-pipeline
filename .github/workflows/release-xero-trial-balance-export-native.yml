@@ -3,8 +3,9 @@ name: Release xero-trial-balance-export
 # One namespaced tag releases exactly one component: the export-tb and
 # xero-tb-auth executables for Linux, macOS and Windows (x86_64 and arm64),
 # with the source archives, SBOMs and signed provenance. Each archive also
-# carries the certifi CA bundle the executables embed, its MPL-2.0 licence and
-# the Python licence NOTICE names. The reusable workflow refuses the release
+# carries the certifi CA bundle the executables embed, its MPL-2.0 licence, the
+# Python licence NOTICE names, the third-party crate licences and the Unicode
+# licence for the character tables. The reusable workflow refuses the release
 # unless the directory leaf, the tag prefix and the artifact stem agree
 # (xero-trial-balance-export).
 #
@@ -43,6 +44,8 @@ jobs:
         data/cacert.pem
         data/certifi-LICENSE
         data/Python-LICENSE.txt
+        data/THIRD-PARTY-LICENSES.txt
+        data/Unicode-LICENSE.txt
       dry-run: ${{ github.event_name == 'workflow_dispatch' }}
       source-directory: packages/xero-trial-balance-export
       tag-prefix: xero-trial-balance-export

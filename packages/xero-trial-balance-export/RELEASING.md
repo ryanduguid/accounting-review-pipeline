@@ -16,13 +16,33 @@ replace release assets by hand. The Python procedure under
 
 ## Archive contents
 
-Each candidate archive must include `NOTICE`, `cacert.pem` and
-`certifi-LICENSE` alongside both commands. The caller lists `data/cacert.pem`,
-`data/certifi-LICENSE` and `data/Python-LICENSE.txt` as `data-files`. The workflow
-ships each beside the executables under its file name (`cacert.pem`,
-`certifi-LICENSE` and `Python-LICENSE.txt`) with `LICENSE`, `NOTICE` and
-`README.md`, and refuses an archive whose copy differs from the tagged file. The
-source archives keep them under `data/`.
+Each candidate archive must include `NOTICE`, `cacert.pem`, `certifi-LICENSE`,
+`THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt` alongside both commands.
+The caller lists `data/cacert.pem`, `data/certifi-LICENSE`,
+`data/Python-LICENSE.txt`, `data/THIRD-PARTY-LICENSES.txt` and
+`data/Unicode-LICENSE.txt` as `data-files`. The workflow ships each beside the
+executables under its file name (`cacert.pem`, `certifi-LICENSE`,
+`Python-LICENSE.txt`, `THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt`)
+with `LICENSE`, `NOTICE` and `README.md`, and refuses an archive whose copy
+differs from the tagged file. The source archives keep them under `data/`.
+
+`THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
+crates compiled into the commands on the 6 release targets. cargo-about
+generates it from `Cargo.lock` with `about.toml` and `about.hbs`; the
+`dependency-audit` CI job fails when the committed file differs. After any
+change to `Cargo.lock`, regenerate it from this directory with cargo-about
+0.9.3:
+
+```bash
+cargo fetch --locked
+cargo about generate --frozen --fail -o data/THIRD-PARTY-LICENSES.txt about.hbs
+```
+
+A clarification in `about.toml` whose checksum no longer matches, or a crate
+with no licence that `accepted` allows, fails generation: read the crate's new
+licence file before updating `about.toml`. `Unicode-LICENSE.txt` covers the
+Unicode Character Database 17.0.0 data behind `src/tables.rs`; update it when
+the tables are regenerated from a newer Unicode version.
 The CA bundle must match the SHA-256 recorded in `NOTICE`. It is the unmodified
 MPL-2.0 source embedded in the executables, and recipients must receive its
 source and licence notice. Preserve these files when installing or redistributing
@@ -57,8 +77,10 @@ no upload is approved.
     and attestations for `main`'s head, and creates no tag or release. Download
     one target's build artefact (`binary-<run id>-<attempt>-<target>`, kept for
     3 days) and confirm that its archive holds both commands, `NOTICE`,
-    `cacert.pem` and `certifi-LICENSE`, and that the SHA-256 of `cacert.pem`
-    equals the digest in `NOTICE`.
+    `cacert.pem`, `certifi-LICENSE`, `THIRD-PARTY-LICENSES.txt` and
+    `Unicode-LICENSE.txt`, that the SHA-256 of `cacert.pem` equals the digest
+    in `NOTICE`, and that `THIRD-PARTY-LICENSES.txt` equals
+    `data/THIRD-PARTY-LICENSES.txt` on `main`.
 5. Confirm release immutability and the tag ruleset as steps 2 to 4 of the
    [Python procedure](#before-tagging-a-python-release) show. Do not push the
    tag unless the immutability check prints exactly `true` and the
