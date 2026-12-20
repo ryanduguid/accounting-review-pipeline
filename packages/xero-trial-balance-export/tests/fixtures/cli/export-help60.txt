@@ -1,11 +1,14 @@
-usage: export-tb [-h] [--date DATE] [--tenant TENANT]
-                 [--out OUT] [--payments-only] [--quiet]
+usage: export-tb [-h] [--version] [--date DATE]
+                 [--tenant TENANT] [--out OUT]
+                 [--payments-only] [--quiet]
                  [--no-manifest] [--token-file TOKEN_FILE]
 
 Export a Xero Trial Balance to CSV.
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and
+                        exit
   --date DATE           Report date YYYY-MM-DD
   --tenant TENANT       Tenant name substring or exact
                         tenantId (required when multiple

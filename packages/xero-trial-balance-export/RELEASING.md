@@ -1,17 +1,135 @@
 # Releasing
 
-Version 1.0.0 is an unreleased Rust binary port. Follow the
-[crates.io release checks](../../docs/crates-io.md) for the native source package.
-A native release requires the owner's approval of the release route, version
-and commit. The Python release procedure below records the historical releases.
+The owner approved the native route for 1.0.0: from 1.0.0 the `export-tb` and
+`xero-tb-auth` executables ship only on an immutable GitHub Release. The root caller
+[release-xero-trial-balance-export-native.yml](../../.github/workflows/release-xero-trial-balance-export-native.yml)
+calls Release Policy's `release-binary.yml`, which signs the release provenance, at a
+pinned commit on an annotated `xero-trial-balance-export/vMAJOR.MINOR.PATCH` tag.
+The caller is not named `release-xero-trial-balance-export.yml`: that file name
+was the Python release's publishing identity and must not be reused.
+No crates.io upload is approved. The manifest keeps `publish = ["crates-io"]`, so the
+caller declares `crate-registry: crates-io`, but the workflow only checks that
+declaration and uploads nothing to crates.io or PyPI. Each native release needs
+the owner's approval of its route, version and commit. Never build, upload or
+replace release assets by hand. The Python procedure under
+[Historical Python releases](#historical-python-releases) records the 0.1.x releases.
 
-Before approving a native publisher, verify that its candidate archive includes
-`NOTICE`, `data/cacert.pem` and `data/certifi-LICENSE` alongside both commands.
+## Archive contents
+
+Each candidate archive must include `NOTICE`, `cacert.pem` and
+`certifi-LICENSE` alongside both commands. The caller lists `data/cacert.pem`,
+`data/certifi-LICENSE` and `data/Python-LICENSE.txt` as `data-files`. The workflow
+ships each beside the executables under its file name (`cacert.pem`,
+`certifi-LICENSE` and `Python-LICENSE.txt`) with `LICENSE`, `NOTICE` and
+`README.md`, and refuses an archive whose copy differs from the tagged file. The
+source archives keep them under `data/`.
 The CA bundle must match the SHA-256 recorded in `NOTICE`. It is the unmodified
 MPL-2.0 source embedded in the executables, and recipients must receive its
 source and licence notice. Preserve these files when installing or redistributing
 the commands. This source availability requirement follows
 [MPL-2.0 sections 3.1 to 3.4](https://www.mozilla.org/en-US/MPL/2.0/).
+
+Apply steps 1 to 3 of the [crates.io release checks](../../docs/crates-io.md),
+which concern the source package's contents. Skip step 4 and any `cargo publish`:
+no upload is approved.
+
+## Before tagging
+
+1. In a reviewed pull request, set the same version in `VERSION`, the
+   `[package] version` in `Cargo.toml` and `Cargo.lock` and `version` in
+   `CITATION.cff`, and make the first line of `RELEASE_NOTES.md` exactly
+   `# vMAJOR.MINOR.PATCH`. The whole file becomes the release body.
+2. From this directory, run the component checks that the root `AGENTS.md` lists
+   and the crates.io checks above. The workflow's smoke test requires
+   `export-tb --version` and `xero-tb-auth --version` to exit 0 with a first line
+   ending in the version. Both commands print `<command> <version>`, taking the
+   version from `Cargo.toml`.
+3. Merge, then wait until every check the caller's `required-checks` names has
+   succeeded in the push run of `main`'s head. The release refuses a tag on any
+   other commit, or one whose checks are missing, skipped or failed.
+4. Rehearse the release from `main` with a dry run:
+
+    ```bash
+    gh workflow run release-xero-trial-balance-export-native.yml --repo ryanduguid/accounting-review-pipeline --ref main
+    ```
+
+    A manual dispatch runs the same checks, 6 target builds, admission, SBOMs
+    and attestations for `main`'s head, and creates no tag or release. Download
+    one target's build artefact (`binary-<run id>-<attempt>-<target>`, kept for
+    3 days) and confirm that its archive holds both commands, `NOTICE`,
+    `cacert.pem` and `certifi-LICENSE`, and that the SHA-256 of `cacert.pem`
+    equals the digest in `NOTICE`.
+5. Confirm release immutability and the tag ruleset as steps 2 to 4 of the
+   [Python procedure](#before-tagging-a-python-release) show. Do not push the
+   tag unless the immutability check prints exactly `true` and the
+   `Protect version tags` ruleset covers `refs/tags/xero-trial-balance-export/v*`
+   with no bypass actor.
+6. Tag `main`'s head with a signed annotated tag and push only that tag:
+
+    ```bash
+    git fetch origin main
+    git tag -s xero-trial-balance-export/v1.0.0 -m "xero-trial-balance-export/v1.0.0" origin/main
+    git push origin xero-trial-balance-export/v1.0.0
+    ```
+
+The workflow runs `cargo test --locked` and builds both commands with
+`cargo-auditable` on each target, checks their linkage and `--version`, audits
+the embedded dependency lists against RustSec, then publishes 17 assets:
+
+| Asset | Contents |
+| --- | --- |
+| `xero-trial-balance-export-<version>.zip`, `.tar.gz` | deterministic source archives |
+| `xero-trial-balance-export-<version>.spdx.json` | SPDX SBOM of the source |
+| `xero-trial-balance-export-<version>-x86_64-unknown-linux-musl.tar.gz`, `aarch64-unknown-linux-musl.tar.gz` | static Linux `export-tb` and `xero-tb-auth` with the files under [Archive contents](#archive-contents) |
+| `xero-trial-balance-export-<version>-x86_64-unknown-linux-musl.spdx.json`, `aarch64-unknown-linux-musl.spdx.json` | SBOMs of the Linux executables |
+| `xero-trial-balance-export-<version>-x86_64-apple-darwin.tar.gz`, `aarch64-apple-darwin.tar.gz` | macOS executables with the same files |
+| `xero-trial-balance-export-<version>-x86_64-apple-darwin.spdx.json`, `aarch64-apple-darwin.spdx.json` | SBOMs of the macOS executables |
+| `xero-trial-balance-export-<version>-x86_64-pc-windows-msvc.zip`, `aarch64-pc-windows-msvc.zip` | Windows `export-tb.exe` and `xero-tb-auth.exe` with the same files |
+| `xero-trial-balance-export-<version>-x86_64-pc-windows-msvc.spdx.json`, `aarch64-pc-windows-msvc.spdx.json` | SBOMs of the Windows executables |
+| `SHA256SUMS` | digests of the 15 files above |
+| `xero-trial-balance-export-<version>.intoto.jsonl` | signed provenance bundle |
+
+If any gate fails, inspect it before touching the tag or draft. Never move,
+delete or reuse a protected release tag; cut a new version instead.
+
+## Verify a release
+
+Download an explicit tag and target, never `latest`. The signer digest comes
+from the caller at the tagged commit, so the recipe stays right when the pin moves:
+
+```bash
+tag=xero-trial-balance-export/v1.0.0
+repo=ryanduguid/accounting-review-pipeline
+version="${tag#xero-trial-balance-export/v}"
+asset="xero-trial-balance-export-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
+release_commit="$(git ls-remote "https://github.com/$repo.git" "refs/tags/$tag^{}" | cut -f1)"
+test -n "$release_commit"
+policy_sha="$(gh api -H "Accept: application/vnd.github.raw+json" \
+  "repos/$repo/contents/.github/workflows/release-xero-trial-balance-export-native.yml?ref=$release_commit" \
+  | sed -n 's#.*release-policy/\.github/workflows/release-binary\.yml@\([0-9a-f]\{40\}\).*#\1#p')"
+test -n "$policy_sha"
+pins=(--repo "$repo" --source-ref "refs/tags/$tag" --source-digest "$release_commit"
+      --signer-workflow ryanduguid/release-policy/.github/workflows/release-binary.yml
+      --signer-digest "$policy_sha")
+gh release download "$tag" -R "$repo" --pattern SHA256SUMS --pattern "$asset"
+gh attestation verify SHA256SUMS "${pins[@]}"
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$asset" "${pins[@]}"
+gh attestation verify "$asset" "${pins[@]}" --predicate-type https://spdx.dev/Document/v2.3
+gh release view "$tag" -R "$repo" --json isImmutable --jq .isImmutable
+gh release verify "$tag" -R "$repo"
+gh release verify-asset "$tag" "$asset" -R "$repo"
+```
+
+Verify `SHA256SUMS` before trusting a digest it lists, expect `true` from the
+immutability check, and fail closed on any mismatch. A checksum alone, or an
+attestation check without the pins, is not enough.
+
+## Historical Python releases
+
+Versions 0.1.x were Python releases, and 0.1.15 is the last. Their tags, PyPI
+artefacts and release history remain historical records. Do not move or reuse
+them.
 
 The Accounting Review Pipeline
 [releases](https://github.com/ryanduguid/accounting-review-pipeline/releases)
@@ -23,13 +141,13 @@ A separate changelog is intentionally not maintained.
 
 Releases are built by GitHub Actions from an annotated tag on the exact `main` commit. Do not create or upload release assets by hand.
 
-## Protected v0.1.2 failed tag
+### Protected v0.1.2 failed tag
 
 The annotated `v0.1.2` tag in the standalone repository recorded commit `bd4cd417b06fb9dba3d6b36fbedbe544b1e0fec7`; the tag and its run went with that repository when it was retired. Release workflow run 31832080223 completed the tests, deterministic archives, checksums and both attestation steps, then failed safely at the immediate remote recheck because that GitHub CLI step did not receive `GH_TOKEN`. The publication step was skipped, and the authenticated release inventory confirmed that no v0.1.2 release or draft exists.
 
 Do not reuse `v0.1.2` as a version number; `v0.1.3` is the recovery version.
 
-## Protected xero-trial-balance-export/v0.1.5 failed tag
+### Protected xero-trial-balance-export/v0.1.5 failed tag
 
 The annotated `xero-trial-balance-export/v0.1.5` tag is protected. Release
 workflow run 33648952579 ran at commit `9b1cc3b8d1403c6779436b96f3f54e3202b9b407`, reached through tag
@@ -53,7 +171,7 @@ Do not move, delete or reuse that tag. Version 0.1.6 adds the complete pinned
 test manifest required by the shared archive policy and is the recovery
 version.
 
-## Historical squash-boundary releases
+### Historical squash-boundary releases
 
 Two tags in the retired standalone repository pointed at pull-request-side
 commits that preceded their squash merges to `main`. They were intentional
@@ -67,7 +185,7 @@ historical exceptions outside `main` ancestry:
 Those tags went with the retired repository, so the table is their record.
 Every future release tag must point to a commit reachable from protected `main`.
 
-Before tagging:
+### Before tagging a Python release
 
 1. Merge the release pull request and require every `main` check to pass.
 2. Enable release immutability in the repository settings.
@@ -116,7 +234,7 @@ release assets are the wheel and source distribution.
 
 The authenticated release inventory must prove that no release or draft already uses the tag. The workflow creates the candidate as a draft, finds that draft through the all-releases API, and addresses it only by release ID. Before publication it verifies the exact notes, asset names and digests, then rechecks that the remote annotated tag and `main` still peel to the tested workflow commit. After publication it checks immutability, latest-release classification, digests and every release attestation. A failure after draft creation leaves that draft for deliberate inspection; an earlier failure may leave no draft, as v0.1.2 demonstrated. Query the authenticated release inventory, preserve the failed tag and do not replace or rerun blindly. The immediate pre-publication check narrows, but cannot make atomic, the residual race with a concurrent merge to `main`; do not merge other work during a release run, and rely on the no-bypass tag ruleset to prevent tag movement.
 
-Verify the downloaded release with:
+Verify a downloaded Python release with:
 
 ```bash
 tag=xero-trial-balance-export/v0.1.15

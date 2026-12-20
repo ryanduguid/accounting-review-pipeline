@@ -34,7 +34,9 @@ These repository-wide rules apply everywhere:
   the prior Python release, which was never published to PyPI.
   The same approved binary-only exception applies to the Xero exporter in
   1.0.0: its Rust commands retain the CSV and token-cache contracts, and the
-  Python import API is removed. It has no native release caller yet.
+  Python import API is removed. Its release caller publishes the `export-tb`
+  and `xero-tb-auth` executables through `release-binary.yml`; no crates.io
+  or PyPI upload is approved.
   The same approved binary-only exception applies to Workpaper Review Gate
   1.0.0. Its Python runtime and import API are removed; its native commands
   retain the readiness and file contracts, with documented parser and diagnostic
@@ -61,7 +63,8 @@ These repository-wide rules apply everywhere:
   use their own `Cargo.lock`. Update the owning lock after dependency changes.
 - Only workflows under the root `.github/workflows/` are active. Components carry no
   `.github/` directory; the subtree merge commits recorded in IMPORTS.md hold the imported ones.
-- Release only through the root callers `.github/workflows/release-<component>.yml` on a
+- Release only through the root callers `.github/workflows/release-<component>.yml`
+  (`release-xero-trial-balance-export-native.yml` for the exporter) on a
   namespaced annotated tag `<component>/vMAJOR.MINOR.PATCH`, never through a nested
   `release.yml`. One tag publishes exactly one component.
 - Never commit client data, workpapers, credentials, tokens, generated review packs,

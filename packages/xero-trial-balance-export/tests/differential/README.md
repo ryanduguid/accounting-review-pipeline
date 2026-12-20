@@ -27,6 +27,8 @@ deadline exits non-zero.
 
 The comparison accounts for the documented migration changes: recovery guidance
 uses native command names, token-file help names the executable-adjacent legacy
-cache, and an unpaired Unicode surrogate in CSV output produces the native UTF-8
+cache, both commands add a `--version` option (the oracle gains it through
+argparse's own version action, so help and usage text is still compared), and
+an unpaired Unicode surrogate in CSV output produces the native UTF-8
 refusal. It does not normalise other value, output or exit-code differences.
 Python remains a test oracle only.

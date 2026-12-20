@@ -172,7 +172,7 @@ fn pin_set() -> BTreeSet<String> {
 
 #[test]
 fn every_release_caller_pins_a_full_commit() {
-    assert_eq!(caller_pins().len(), 3, "{:?}", caller_pins());
+    assert_eq!(caller_pins().len(), 4, "{:?}", caller_pins());
 }
 
 #[test]
@@ -187,7 +187,10 @@ fn readme_names_the_pins_the_callers_run() {
         .collect();
     assert_eq!(named, pin_set());
     for (workflow, _) in caller_pins() {
-        let component = workflow.trim_start_matches("release-").trim_end_matches(".yml");
+        let component = workflow
+            .trim_start_matches("release-")
+            .trim_end_matches(".yml")
+            .trim_end_matches("-native");
         assert!(section.contains(&format!("`{component}/v*`")), "{component}");
     }
 }
@@ -240,7 +243,10 @@ fn releasing_recipes_name_the_current_version() {
     for recipe in recipes() {
         let directory = recipe.parent().expect("parent");
         let component = directory.file_name().expect("name").to_string_lossy();
-        if !workflows().join(format!("release-{component}.yml")).exists() {
+        if !["", "-native"]
+            .iter()
+            .any(|suffix| workflows().join(format!("release-{component}{suffix}.yml")).exists())
+        {
             continue;
         }
         let text = read(&recipe);
@@ -255,7 +261,7 @@ fn releasing_recipes_name_the_current_version() {
         assert_eq!(&tag[2], version, "{component}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 4);
 }
 
 // ---- Release callers: required checks and push runs ----
@@ -263,7 +269,7 @@ fn releasing_recipes_name_the_current_version() {
 /// Component jobs from successful main-branch runs, plus aggregates that require
 /// every job in their workflow to succeed; never a skip-tolerant aggregate gate.
 /// Review the list when a component's CI contract changes.
-const REQUIRED: [(&str, &[&str]); 3] = [
+const REQUIRED: [(&str, &[&str]); 4] = [
     (
         "release-accounting-excel-toolkit.yml",
         &[
@@ -297,6 +303,19 @@ const REQUIRED: [(&str, &[&str]); 3] = [
             ".github/workflows/ci.yml: dependency-audit",
             ".github/workflows/ci.yml: packages/review-ready-gate / rust (ubuntu-latest)",
             ".github/workflows/ci.yml: packages/review-ready-gate / rust (windows-latest)",
+            ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/codeql.yml: Analyze Rust",
+            ".github/workflows/codeql.yml: codeql-gates",
+        ],
+    ),
+    (
+        "release-xero-trial-balance-export-native.yml",
+        &[
+            ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
+            ".github/workflows/ci.yml: dependency-audit",
+            ".github/workflows/ci.yml: packages/xero-trial-balance-export / rust (ubuntu-latest)",
+            ".github/workflows/ci.yml: packages/xero-trial-balance-export / rust (windows-latest)",
+            ".github/workflows/ci.yml: tools/xtask / rust (ubuntu-latest)",
             ".github/workflows/joined-conformance.yml: verify",
             ".github/workflows/codeql.yml: Analyze Rust",
             ".github/workflows/codeql.yml: codeql-gates",
@@ -441,6 +460,58 @@ fn native_crates_provide_what_the_binary_release_requires() {
         assert!(exact.is_match(channel), "{component}: {channel}");
         crate_documents(component, &krate, version);
     }
+}
+
+/// The exporter ships 2 commands with the CA bundle's sources, and a dispatch only rehearses.
+#[test]
+fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
+    let component = "xero-trial-balance-export";
+    // Not release-{component}.yml: that name was the Python release's PyPI publishing identity.
+    let document = yaml_file(&workflows().join(format!("release-{component}-native.yml")));
+    assert_eq!(
+        document["on"],
+        json!({"push": {"tags": [format!("{component}/v*")]}, "workflow_dispatch": null})
+    );
+    assert_eq!(document["permissions"], json!({"contents": "read"}));
+    let jobs = document["jobs"].as_object().expect("jobs");
+    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["release"]);
+    let job = &jobs["release"];
+    let permissions = json!({"actions": "read", "attestations": "write", "contents": "write", "id-token": "write"});
+    assert_eq!(job["permissions"], permissions);
+    let uses = Regex::new(r"^ryanduguid/release-policy/\.github/workflows/release-binary\.yml@[0-9a-f]{40}$").unwrap();
+    assert!(uses.is_match(job["uses"].as_str().expect("uses")));
+    let inputs = &job["with"];
+    assert_eq!(inputs["artifact-stem"], component);
+    assert_eq!(inputs["tag-prefix"], component);
+    assert_eq!(inputs["source-directory"], format!("packages/{component}"));
+    assert_eq!(inputs["binary"], "export-tb xero-tb-auth");
+    // Matches the manifest's `publish = ["crates-io"]`; the workflow uploads nothing there.
+    assert_eq!(inputs["crate-registry"], "crates-io");
+    assert_eq!(
+        inputs["data-files"],
+        "data/cacert.pem\ndata/certifi-LICENSE\ndata/Python-LICENSE.txt\n"
+    );
+    assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
+
+    let krate = root().join("packages").join(component);
+    let version = read(&krate.join("VERSION"));
+    let version = version.strip_suffix('\n').expect("one VERSION line");
+    let manifest = toml_file(&krate.join("Cargo.toml"));
+    assert_eq!(manifest["package"]["version"].as_str(), Some(version));
+    assert_eq!(
+        manifest["package"]["publish"],
+        toml::Value::Array(vec!["crates-io".into()])
+    );
+    let bins: Vec<&str> = manifest["bin"]
+        .as_array()
+        .expect("bins")
+        .iter()
+        .filter_map(|item| item["name"].as_str())
+        .collect();
+    for binary in ["export-tb", "xero-tb-auth"] {
+        assert!(bins.contains(&binary), "{binary}");
+    }
+    crate_documents(component, &krate, version);
 }
 
 /// Release notes, citation, licence documents and a tracked lock file.

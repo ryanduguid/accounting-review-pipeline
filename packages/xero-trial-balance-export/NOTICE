@@ -26,7 +26,9 @@ The exporter's own licence (see LICENSE) does not replace MPL-2.0 for the
 bundle.
 See https://mozilla.org/MPL/2.0/.
 Native distributions must include this NOTICE, data/cacert.pem and
-data/certifi-LICENSE so recipients receive the source and its licence notice.
+data/certifi-LICENSE so recipients receive the source and its licence notice
+(the native archives carry these files and data/Python-LICENSE.txt at top
+level).
 
 Retry-After date parsing adapts CPython 3.15 email._parseaddr. Copyright
 2002 Python Software Foundation. The CLI formatting and date helpers also
