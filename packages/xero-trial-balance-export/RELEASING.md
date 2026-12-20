@@ -18,13 +18,63 @@ replace release assets by hand. The Python procedure under
 
 ## Archive contents
 
-Each candidate archive must include `NOTICE`, `cacert.pem` and
-`certifi-LICENSE` alongside both commands. The caller lists `data/cacert.pem`,
-`data/certifi-LICENSE` and `data/Python-LICENSE.txt` as `data-files`. The workflow
-ships each beside the executables under its file name (`cacert.pem`,
-`certifi-LICENSE` and `Python-LICENSE.txt`) with `LICENSE`, `NOTICE` and
-`README.md`, and refuses an archive whose copy differs from the tagged file. The
-source archives keep them under `data/`.
+Each candidate archive must include `LICENSE`, `NOTICE`, `README.md`,
+`cacert.pem`, `certifi-LICENSE`, `Python-LICENSE.txt`,
+`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
+`Unicode-LICENSE.txt` alongside both commands. The caller lists
+`data/cacert.pem`, `data/certifi-LICENSE`, `data/Python-LICENSE.txt`,
+`data/Rust-COPYRIGHT-library.html`, `data/THIRD-PARTY-LICENSES.txt` and
+`data/Unicode-LICENSE.txt` as `data-files`. The workflow ships each beside the
+executables under its file name with `LICENSE`, `NOTICE` and `README.md`, and
+refuses an archive whose copy differs from the tagged file. The source archives
+keep them under `data/`.
+
+`THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
+crates in `Cargo.lock` for the 6 release targets, followed by musl's
+`COPYRIGHT`. cargo-about generates it from `Cargo.lock` with `about.toml` and
+`about.hbs`. The `dependency-audit` CI job fails when the committed file
+differs, when cargo-about warns, or when a licence text keeps a template
+placeholder such as `<year>`. After any change to `Cargo.lock`, `about.toml` or
+`about.hbs`, regenerate it from this directory with cargo-about 0.9.3:
+
+```bash
+cargo install cargo-about@0.9.3 --locked --features cli
+cargo fetch --locked
+messages="$(mktemp)"
+cargo about generate --frozen --fail -o data/THIRD-PARTY-LICENSES.txt about.hbs 2> "$messages"
+echo "exit $?"; cat "$messages"
+grep -e WARN -e ERROR "$messages"
+grep -iF -e '<year>' -e '<owner>' data/THIRD-PARTY-LICENSES.txt
+```
+
+Commit the file only if the generator exits 0 and neither `grep` prints
+anything. A clarification in `about.toml` whose checksum no longer matches
+draws only a `[WARN]` line, and cargo-about then substitutes a standard licence
+text without the crate's copyright lines; read the crate's new licence file
+before updating the clarification. A crate with no licence that `accepted`
+allows fails generation.
+
+`Rust-COPYRIGHT-library.html` is the unmodified
+`share/doc/rust/COPYRIGHT-library.html` that the `rustc` component of the
+toolchain pinned in `rust-toolchain.toml` installs under its sysroot. The musl
+section at the end of `about.hbs` holds the `COPYRIGHT` file of the musl
+release that the pinned toolchain bundles for its musl targets. The
+`dependency-audit` job compares the HTML file with the pinned toolchain's copy
+and reads the musl version from that toolchain's self-contained `libc.a`, so a
+toolchain change fails it until both are current. After changing
+`rust-toolchain.toml`, run from this directory:
+
+```bash
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" data/Rust-COPYRIGHT-library.html
+```
+
+If the job reports another musl version, replace the text after the musl
+heading in `about.hbs` with that release's `COPYRIGHT` from
+<https://musl.libc.org/releases/>, update the version in the heading and the
+version in `NOTICE`, then regenerate `THIRD-PARTY-LICENSES.txt`.
+`Unicode-LICENSE.txt` covers the
+Unicode Character Database 17.0.0 data behind `src/tables.rs`; update it when
+the tables are regenerated from a newer Unicode version.
 The CA bundle must match the SHA-256 recorded in `NOTICE`. It is the unmodified
 MPL-2.0 source embedded in the executables, and recipients must receive its
 source and licence notice. Preserve these files when installing or redistributing
@@ -59,9 +109,13 @@ apply step 4.
     A manual dispatch runs the same checks, 6 target builds, admission, SBOMs
     and attestations for `main`'s head, and creates no tag or release. Download
     one target's build artefact (`binary-<run id>-<attempt>-<target>`, kept for
-    3 days) and confirm that its archive holds both commands, `NOTICE`,
-    `cacert.pem` and `certifi-LICENSE`, and that the SHA-256 of `cacert.pem`
-    equals the digest in `NOTICE`.
+    3 days) and confirm that its archive holds both commands, `LICENSE`,
+    `NOTICE`, `README.md`, `cacert.pem`, `certifi-LICENSE`,
+    `Python-LICENSE.txt`, `Rust-COPYRIGHT-library.html`,
+    `THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt`, that the SHA-256 of
+    `cacert.pem` equals the digest in `NOTICE`, and that `LICENSE`, `NOTICE`
+    and each of the 5 licence files equal their copies on `main` (the licence
+    files under `data/`).
 5. Confirm release immutability and the tag ruleset as steps 2 to 4 of the
    [Python procedure](#before-tagging-a-python-release) show. Do not push the
    tag unless the immutability check prints exactly `true` and the
@@ -126,7 +180,11 @@ gh release verify-asset "$tag" "$asset" -R "$repo"
 
 Verify `SHA256SUMS` before trusting a digest it lists, expect `true` from the
 immutability check, and fail closed on any mismatch. A checksum alone, or an
-attestation check without the pins, is not enough.
+attestation check without the pins, is not enough. Then unpack the archive and
+confirm that it holds both commands, `LICENSE`, `NOTICE`, `README.md`,
+`cacert.pem`, `certifi-LICENSE`, `Python-LICENSE.txt`,
+`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
+`Unicode-LICENSE.txt`, and that each licence file equals its copy at the tag.
 
 ## Historical Python releases
 

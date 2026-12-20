@@ -51,6 +51,8 @@ build/
 /test-target/
 !data/cacert.pem
 !data/Python-LICENSE.txt
+!data/THIRD-PARTY-LICENSES.txt
+!data/Unicode-LICENSE.txt
 !tests/fixtures/
 !tests/fixtures/*.json
 !tests/data/float_repr.txt
