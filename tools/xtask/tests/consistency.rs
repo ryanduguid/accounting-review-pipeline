@@ -429,7 +429,7 @@ fn native_callers_use_the_binary_release_family() {
         let mut names: Vec<&str> = jobs.keys().map(String::as_str).collect();
         names.sort_unstable();
         let expected: &[&str] = if bundled {
-            &["bundle", "executable", "release", "validate"]
+            &["bundle", "executable", "release"]
         } else {
             &["release"]
         };
@@ -454,40 +454,73 @@ fn native_callers_use_the_binary_release_family() {
     }
 }
 
-/// The bundle jobs only read, the bundle carries the archives' licence files, and the
-/// release attaches exactly the bundle they packed.
+/// The bundle jobs only read and build for x86_64 musl Linux and Windows, the bundle
+/// carries the archives' licence files, and the release attaches the bundle they packed.
 fn close_control_bundle(jobs: &serde_json::Map<String, Value>) {
     for name in ["bundle", "executable"] {
         assert_eq!(jobs[name]["permissions"], json!({"contents": "read"}), "{name}");
     }
-    // The unlocked npm CLI runs in this job, so it gets no token permissions.
-    assert_eq!(jobs["validate"]["permissions"], json!({}));
+    assert_eq!(
+        jobs["executable"]["strategy"]["matrix"]["include"],
+        json!([
+            {"target": "x86_64-unknown-linux-musl", "runner": "ubuntu-24.04"},
+            {"target": "x86_64-pc-windows-msvc", "runner": "windows-2025"},
+        ])
+    );
     let release = &jobs["release"];
-    assert_eq!(release["needs"], json!(["bundle", "validate"]));
+    assert_eq!(release["needs"], "bundle");
     let inputs = &release["with"];
     assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
-    assert_eq!(
-        inputs["extra-assets-artifact"],
-        "monthly-close-control-plane-mcpb-${{ github.run_attempt }}"
-    );
+    let artefact = "monthly-close-control-plane-mcpb-${{ github.run_attempt }}";
+    assert_eq!(inputs["extra-assets-artifact"], artefact);
     assert_eq!(inputs["extra-assets"], "monthly-close-control-plane.mcpb\n");
-    // Every archive's licence file, under its file name, in byte order of the names.
-    let licences = inputs["data-files"]
-        .as_str()
-        .expect("data-files")
-        .lines()
-        .map(|path| path.rsplit('/').next().unwrap_or(path));
-    let fixed = [
-        "LICENSE",
-        "NOTICE",
-        "manifest.json",
-        "server/close-control",
-        "server/close-control.exe",
-    ];
-    let mut expected: Vec<&str> = fixed.into_iter().chain(licences).collect();
-    expected.sort_unstable();
-    let members = jobs["bundle"]["env"]["MEMBERS"].as_str().expect("MEMBERS");
-    assert_eq!(members.split_whitespace().collect::<Vec<_>>(), expected);
+    let bundle = &jobs["bundle"];
+    let members = bundle["env"]["MEMBERS"].as_str().expect("MEMBERS");
+    assert_eq!(
+        members.split_whitespace().collect::<Vec<_>>(),
+        [
+            "LICENSE",
+            "NOTICE",
+            "Python-LICENSE.txt",
+            "Rust-COPYRIGHT-library.html",
+            "THIRD-PARTY-LICENSES.txt",
+            "Unicode-LICENSE.txt",
+            "manifest.json",
+            "server/close-control",
+            "server/close-control.exe",
+        ]
+    );
+    close_control_bundle_steps(jobs, artefact);
+}
+
+/// The bundle takes the component's `LICENSE` and `NOTICE`, one step names its artefact,
+/// and no step overwrites an artefact or runs npm code.
+fn close_control_bundle_steps(jobs: &serde_json::Map<String, Value>, artefact: &str) {
+    let steps: Vec<&Value> = jobs
+        .values()
+        .flat_map(|job| job["steps"].as_array().into_iter().flatten())
+        .collect();
+    // The component's NOTICE differs from the repository root's.
+    let pack = steps
+        .iter()
+        .find(|step| step["name"] == "Pack the bundle")
+        .and_then(|step| step["run"].as_str())
+        .expect("pack step");
+    assert!(pack.contains("crate=packages/monthly-close-control-plane\n"));
+    assert!(pack.contains(r#"LICENSE | NOTICE) source="$crate/$member""#));
+    // Every job holds the token that replaces an artefact, so only the bundle job may
+    // name the bundle's, and no step may overwrite one or run unlocked npm code.
+    let named = steps.iter().filter(|step| step["with"]["name"] == artefact);
+    assert_eq!(named.count(), 1);
+    let npm = Regex::new(r"\bnp[mx]\b").unwrap();
+    for step in steps {
+        assert_eq!(step["with"]["overwrite"], Value::Null, "{}", step["name"]);
+        assert!(
+            !npm.is_match(step["run"].as_str().unwrap_or_default()),
+            "{}",
+            step["name"]
+        );
+    }
 }
 
 #[test]
