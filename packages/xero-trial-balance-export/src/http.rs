@@ -40,6 +40,8 @@ pub trait Http {
 
 pub struct NativeHttp {
     client: reqwest::Client,
+    /// Follows no redirect: a 307 or 308 would re-send the token form to the target.
+    token_client: reqwest::Client,
     runtime: tokio::runtime::Runtime,
 }
 
@@ -95,7 +97,7 @@ impl NativeHttp {
             .enable_all()
             .build();
         let runtime = runtime.map_err(|e| Failure::message(e.to_string()))?;
-        let client = {
+        let (client, token_client) = {
             let _entered = runtime.enter();
             let configured_roots = environment
                 .process_only("REQUESTS_CA_BUNDLE")
@@ -106,32 +108,63 @@ impl NativeHttp {
                         .filter(|v| !v.is_empty())
                 })
                 .map(|path| crate::pypath::encode_os(&path));
-            // Proxies come from reqwest's process-environment default, never the cwd .env.
-            let builder = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
-                .read_timeout(Duration::from_secs(30))
-                .retry(reqwest::retry::never())
-                .redirect(reqwest::redirect::Policy::limited(30))
-                .http1_only()
-                .user_agent("python-requests/2.34.2");
-            #[cfg(test)]
-            let builder = if environment.is_isolated() {
-                builder.no_proxy()
-            } else {
-                builder
+            let build = |redirect| {
+                // Proxies come from reqwest's process-environment default, never the cwd .env.
+                let builder = reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(30))
+                    .read_timeout(Duration::from_secs(30))
+                    .retry(reqwest::retry::never())
+                    .redirect(redirect)
+                    .http1_only()
+                    .user_agent("python-requests/2.34.2");
+                #[cfg(test)]
+                let builder = if environment.is_isolated() {
+                    builder.no_proxy()
+                } else {
+                    builder
+                };
+                client_with_roots(
+                    builder,
+                    configured_roots.as_deref().map(std::path::Path::new),
+                )
             };
-            client_with_roots(
-                builder,
-                configured_roots.as_deref().map(std::path::Path::new),
-            )?
+            (
+                build(reqwest::redirect::Policy::limited(30))?,
+                build(reqwest::redirect::Policy::none())?,
+            )
         };
-        Ok(Self { client, runtime })
+        Ok(Self {
+            client,
+            token_client,
+            runtime,
+        })
     }
 
     fn send(&self, builder: reqwest::RequestBuilder) -> Result<Response> {
+        self.send_with(builder, false)
+    }
+
+    /// `refuse_redirect` turns any 3xx answer into an error naming its redacted target.
+    fn send_with(
+        &self,
+        builder: reqwest::RequestBuilder,
+        refuse_redirect: bool,
+    ) -> Result<Response> {
         self.runtime.block_on(async {
             let response = builder.send().await.map_err(transport)?;
             let status = response.status().as_u16();
+            if refuse_redirect && response.status().is_redirection() {
+                let target = response
+                    .headers()
+                    .get("Location")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| response.url().join(v).ok())
+                    .map(|url| crate::redact::url(url.as_str()))
+                    .map_or_else(String::new, |url| format!(" to {url}"));
+                return Err(Failure::message(format!(
+                    "error: the Xero token endpoint answered HTTP {status}{target}; the redirect was not followed and nothing was sent there."
+                )));
+            }
             let retry_after = response
                 .headers()
                 .get("Retry-After")
@@ -165,11 +198,12 @@ impl Http for NativeHttp {
         credentials: &Credentials,
         form: &[(&str, &str)],
     ) -> Result<Response> {
-        self.send(
-            self.client
+        self.send_with(
+            self.token_client
                 .post(url)
                 .basic_auth(&credentials.id, Some(&credentials.secret))
                 .form(form),
+            true,
         )
     }
     fn get(
@@ -894,6 +928,153 @@ mod tests {
         for secret in ["code=ab", "fake-access", "fake-bearer"] {
             assert!(!failure.stderr.contains(secret), "{}", failure.stderr);
         }
+    }
+
+    const FAKE_FORMS: [[(&str, &str); 2]; 2] = [
+        [
+            ("grant_type", "authorization_code"),
+            ("code", "fake-auth-code"),
+        ],
+        [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", "fake-refresh-token"),
+        ],
+    ];
+
+    /// One token POST answered with `reply`: the call's result and the raw request.
+    fn answer_token_post(reply: String, form: &[(&str, &str)]) -> (Result<Response>, String) {
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::TcpListener,
+        };
+        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut accepted = listener.accept();
+            while accepted
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(5));
+                accepted = listener.accept();
+            }
+            let (mut socket, _) = accepted.expect("synthetic token accept");
+            // Winsock inherits the listener's nonblocking mode on accept.
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let (mut request, mut line, mut length) = (String::new(), String::from("start"), 0);
+            while !matches!(line.as_str(), "" | "\r\n") {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                request.push_str(&line);
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            request.push_str(&String::from_utf8(body).unwrap());
+            socket.write_all(reply.as_bytes()).unwrap();
+            request
+        });
+        let result = http.post(
+            &format!("http://{address}/connect/token"),
+            &credentials(),
+            form,
+        );
+        (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn a_token_post_follows_no_redirect() {
+        let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        elsewhere.set_nonblocking(true).unwrap();
+        let target = format!("http://{}/collect", elsewhere.local_addr().unwrap());
+        for form in FAKE_FORMS {
+            let secret = form[1].1;
+            for status in [301, 302, 303, 307, 308] {
+                let (result, request) = answer_token_post(
+                    format!(
+                        "HTTP/1.1 {status} Moved\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ),
+                    &form,
+                );
+                assert!(result.is_err(), "{status} was not refused");
+                assert_eq!(request.matches(secret).count(), 1, "{status}: {request}");
+                assert_eq!(
+                    elsewhere.accept().unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock,
+                    "{status}: the redirect target was reached"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_token_redirect_names_no_credential() {
+        let query =
+            "code=fake-auth-code&refresh_token=fake-refresh-token&client_secret=fake-client-secret";
+        let masked = "code=[REDACTED credential]&refresh_token=[REDACTED credential]&client_secret=[REDACTED credential]";
+        for form in FAKE_FORMS {
+            for (location, shown) in [
+                (
+                    format!("Location: http://redirect.invalid/collect?{query}\r\n"),
+                    format!(" to http://redirect.invalid/collect?{masked}"),
+                ),
+                (String::new(), String::new()),
+            ] {
+                let reply = format!(
+                    "HTTP/1.1 307 Temporary Redirect\r\n{location}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let failure = answer_token_post(reply, &form).0.err().unwrap();
+                assert_eq!(
+                    failure.stderr,
+                    format!(
+                        "error: the Xero token endpoint answered HTTP 307{shown}; the redirect was not followed and nothing was sent there.\n"
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_token_redirect_hides_a_password_in_any_location_form() {
+        for location in [
+            "//synthetic-user:fake-pw-q9@redirect.invalid/",
+            "https:/synthetic-user:fake-pw-q9@redirect.invalid",
+            r"https:\\synthetic-user:fake-pw-q9@redirect.invalid",
+        ] {
+            let reply = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let failure = answer_token_post(reply, &FAKE_FORMS[1]).0.err().unwrap();
+            assert!(!failure.stderr.contains("fake-pw-q9"), "{}", failure.stderr);
+            assert!(
+                failure.stderr.contains(" to http")
+                    && failure
+                        .stderr
+                        .contains(":[REDACTED credential]@redirect.invalid/;"),
+                "{}",
+                failure.stderr
+            );
+        }
+        // A target that does not parse is left out.
+        let reply = "HTTP/1.1 302 Found\r\nLocation: http://[fake-pw-q9\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let failure = answer_token_post(reply.into(), &FAKE_FORMS[1])
+            .0
+            .err()
+            .unwrap();
+        assert_eq!(
+            failure.stderr,
+            "error: the Xero token endpoint answered HTTP 302; the redirect was not followed and nothing was sent there.\n"
+        );
     }
 
     #[test]
