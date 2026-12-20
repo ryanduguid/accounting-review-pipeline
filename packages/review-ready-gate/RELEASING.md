@@ -29,7 +29,19 @@ tag only with the owner's explicit approval for that release.
 3. Merge, then wait until every check the caller's `required-checks` names has
    succeeded in the push run of `main`'s head. The release refuses a tag on any
    other commit, or one whose checks are missing, skipped or failed.
-4. Confirm release immutability from an operator session with repository
+4. Rehearse the release from `main` with a dry run:
+
+    ```bash
+    gh workflow run release-review-ready-gate.yml --repo ryanduguid/accounting-review-pipeline --ref main
+    ```
+
+    Dispatch it only once step 3's checks have passed on `main`'s head. A
+    manual dispatch runs the same checks, 6 target builds, admission, SBOMs and
+    attestations for `main`'s head, and creates no tag or release. Merge nothing
+    to `main` from the dispatch until the run's
+    `release / require the consumer's mandatory checks` job has passed: its
+    `main-matches` gate refuses a commit that is no longer `main`'s head.
+5. Confirm release immutability from an operator session with repository
    Administration read access; the workflow token cannot read it:
 
     ```bash
@@ -37,7 +49,7 @@ tag only with the owner's explicit approval for that release.
     ```
 
     Do not push the tag unless the output is exactly `true`.
-5. Tag `main`'s head and push only that tag:
+6. Tag `main`'s head and push only that tag:
 
     ```bash
     git fetch origin main

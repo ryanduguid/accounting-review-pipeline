@@ -7,10 +7,14 @@ name: Release review-ready-gate
 # copyright notices and the Unicode licence for the character tables. The
 # reusable workflow refuses the release unless the directory leaf, the tag
 # prefix and the artifact stem agree (review-ready-gate).
+#
+# A manual dispatch is a dry run: it rehearses the checks, builds, admission,
+# SBOMs and attestations for main's head and creates no tag or release.
 on:
   push:
     tags:
       - "review-ready-gate/v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,6 +41,7 @@ jobs:
         data/Rust-COPYRIGHT-library.html
         data/THIRD-PARTY-LICENSES.txt
         data/Unicode-LICENSE.txt
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
       source-directory: packages/review-ready-gate
       tag-prefix: review-ready-gate
       required-checks: |
