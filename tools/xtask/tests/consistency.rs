@@ -519,7 +519,7 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     crate_documents(component, &krate, version);
 }
 
-/// Release notes, citation, licence documents and a tracked lock file.
+/// Release notes, citation and licence documents, with a tracked lock file and about.toml.
 fn crate_documents(component: &str, krate: &Path, version: &str) {
     let notes = read(&krate.join("RELEASE_NOTES.md"));
     let heading = notes.lines().next().unwrap_or_default();
@@ -541,8 +541,13 @@ fn crate_documents(component: &str, krate: &Path, version: &str) {
             "ls-files",
             "--error-unmatch",
             &format!("packages/{component}/Cargo.lock"),
+            // The CI notices step checks only packages with a tracked about.toml.
+            &format!("packages/{component}/about.toml"),
         ])
         .output()
         .expect("git");
-    assert!(tracked.status.success(), "{component}: Cargo.lock is not tracked");
+    assert!(
+        tracked.status.success(),
+        "{component}: Cargo.lock or about.toml is not tracked"
+    );
 }
