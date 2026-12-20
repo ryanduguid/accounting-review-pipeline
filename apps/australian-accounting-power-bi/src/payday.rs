@@ -36,6 +36,7 @@ impl GicRates {
             ((2026, 3), Decimal::parse("0.1143")),
             // Published by the ATO on 4 September 2026
             ((2026, 4), Decimal::parse("0.1151")),
+            ((2027, 1), Decimal::parse("0.1193")),
         ]);
         let projected = published.values().next_back().expect("a published rate").clone();
         GicRates { published, projected }

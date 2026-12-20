@@ -36,16 +36,13 @@ fixture assertion confirms these supplied examples; it does not resolve their
 
 ## Check the installed package separately
 
-Run the documented [package smoke outside the checkout](../AGENTS.md#package-smoke-outside-the-checkout).
-Build one wheel into a fresh directory, install it in a fresh environment, and
-run `close-control` from outside the source checkout. The fabricated close
-returns `REVIEW` with exit `2`; require the review JSON and verify the pack with
-the installed viewer. Check the installed `drivers` command and `review
---balance-policy` option when assessing 0.1.8 capability claims.
+Follow the [native checks](../AGENTS.md#native-checks). The [release smoke test](../tests/release_smoke.rs)
+runs the release binary from an empty directory against fabricated examples.
+Check the version, command exits and outputs against that test when verifying
+the downloaded binary.
 
-Keep the wheel version, wheel hash, command exits and output checks beside the
-example manifest. Source tests, an installed wheel, native Excel and hosted CI
-are separate evidence. Record which ran; do not infer the others.
+Keep the binary version, hash and results beside the example manifest. Record
+source tests, downloaded binary checks, native Excel and hosted CI separately.
 
 ## Hand the review pack to its owner
 
