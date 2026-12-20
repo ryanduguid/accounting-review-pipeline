@@ -219,8 +219,10 @@ namespaced tags in this repository.
 ## Releases
 
 Each active release caller uses its own namespaced annotated tag, `<component>/vMAJOR.MINOR.PATCH`,
-through a root caller pinned to a Release Policy commit, v0.15.1's
-`3c9de7be918bc9a37b90a9c2a16d028c4402bacf`. `accounting-excel-toolkit/v*` calls the
+through a root caller pinned to a Release Policy commit: v0.15.1's
+`3c9de7be918bc9a37b90a9c2a16d028c4402bacf`, except `monthly-close-control-plane/v*`, which
+pins `1345c166f85f7dd4025c71b6a19d1b1b9ea030e9`, the commit that verifies v0.17.0's
+downloads and accepts extra release assets. `accounting-excel-toolkit/v*` calls the
 source-archive workflow. `monthly-close-control-plane/v*`, `review-ready-gate/v*` and
 `xero-trial-balance-export/v*` call the native binary workflow, which publishes the component's commands for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.

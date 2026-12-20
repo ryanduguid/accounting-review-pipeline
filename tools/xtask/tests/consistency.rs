@@ -414,15 +414,26 @@ const NATIVE: [(&str, &str); 2] = [
 fn native_callers_use_the_binary_release_family() {
     let uses = Regex::new(r"^ryanduguid/release-policy/\.github/workflows/release-binary\.yml@[0-9a-f]{40}$").unwrap();
     for (component, binary) in NATIVE {
+        // Close-control's caller also packs an MCP Bundle, and a dispatch only rehearses.
+        let bundled = component == "monthly-close-control-plane";
         let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
-        assert_eq!(
-            document["on"],
-            json!({"push": {"tags": [format!("{component}/v*")]}}),
-            "{component}"
-        );
+        let push = json!({"tags": [format!("{component}/v*")]});
+        let on = if bundled {
+            json!({"push": push, "workflow_dispatch": null})
+        } else {
+            json!({"push": push})
+        };
+        assert_eq!(document["on"], on, "{component}");
         assert_eq!(document["permissions"], json!({"contents": "read"}), "{component}");
         let jobs = document["jobs"].as_object().expect("jobs");
-        assert_eq!(jobs.keys().collect::<Vec<_>>(), ["release"], "{component}");
+        let mut names: Vec<&str> = jobs.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let expected: &[&str] = if bundled {
+            &["bundle", "executable", "release", "validate"]
+        } else {
+            &["release"]
+        };
+        assert_eq!(names, expected, "{component}");
         let job = &jobs["release"];
         let permissions = json!({"actions": "read", "attestations": "write", "contents": "write", "id-token": "write"});
         assert_eq!(job["permissions"], permissions, "{component}");
@@ -437,7 +448,46 @@ fn native_callers_use_the_binary_release_family() {
             "data/Python-LICENSE.txt\ndata/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n",
             "{component}"
         );
+        if bundled {
+            close_control_bundle(jobs);
+        }
     }
+}
+
+/// The bundle jobs only read, the bundle carries the archives' licence files, and the
+/// release attaches exactly the bundle they packed.
+fn close_control_bundle(jobs: &serde_json::Map<String, Value>) {
+    for name in ["bundle", "executable"] {
+        assert_eq!(jobs[name]["permissions"], json!({"contents": "read"}), "{name}");
+    }
+    // The unlocked npm CLI runs in this job, so it gets no token permissions.
+    assert_eq!(jobs["validate"]["permissions"], json!({}));
+    let release = &jobs["release"];
+    assert_eq!(release["needs"], json!(["bundle", "validate"]));
+    let inputs = &release["with"];
+    assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
+    assert_eq!(
+        inputs["extra-assets-artifact"],
+        "monthly-close-control-plane-mcpb-${{ github.run_attempt }}"
+    );
+    assert_eq!(inputs["extra-assets"], "monthly-close-control-plane.mcpb\n");
+    // Every archive's licence file, under its file name, in byte order of the names.
+    let licences = inputs["data-files"]
+        .as_str()
+        .expect("data-files")
+        .lines()
+        .map(|path| path.rsplit('/').next().unwrap_or(path));
+    let fixed = [
+        "LICENSE",
+        "NOTICE",
+        "manifest.json",
+        "server/close-control",
+        "server/close-control.exe",
+    ];
+    let mut expected: Vec<&str> = fixed.into_iter().chain(licences).collect();
+    expected.sort_unstable();
+    let members = jobs["bundle"]["env"]["MEMBERS"].as_str().expect("MEMBERS");
+    assert_eq!(members.split_whitespace().collect::<Vec<_>>(), expected);
 }
 
 #[test]

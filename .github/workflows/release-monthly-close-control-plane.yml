@@ -7,10 +7,21 @@ name: Release monthly-close-control-plane
 # copyright notices and the Unicode licence for the character tables. The
 # reusable workflow refuses the release unless the directory leaf, the tag
 # prefix and the artifact stem agree (monthly-close-control-plane).
+#
+# The release also carries monthly-close-control-plane.mcpb, an MCP Bundle that
+# the jobs before it build from the same commit: close-control for x86_64 Linux
+# and Windows, built as the release workflow builds it, with the bundle
+# manifest, LICENSE, NOTICE and the same 4 licence files. The release lists it
+# in SHA256SUMS and attests it as received from this run; it has no SBOM or
+# audit of its own.
+#
+# A manual dispatch is a dry run: it rehearses the bundle, checks, builds,
+# admission, SBOMs and attestations for main's head and creates no tag or release.
 on:
   push:
     tags:
       - "monthly-close-control-plane/v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +31,198 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Mirrors release-binary.yml's build job: same runners, checkout path,
+  # cargo-auditable, C runtime and command, so the executables can match.
+  executable:
+    name: build close-control for the bundle (${{ matrix.target }})
+    timeout-minutes: 45
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The Windows image converts line endings on checkout, which would change
+      # the help text the executable embeds.
+      - name: Check out files exactly as committed
+        run: git config --global core.autocrlf false
+
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: consumer
+          persist-credentials: false
+
+      - name: Install the pinned cargo-auditable
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-auditable@0.7.7
+          fallback: none
+
+      - name: Install the musl C toolchain
+        if: endsWith(matrix.target, '-linux-musl')
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
+
+      - name: Link the C runtime statically
+        if: endsWith(matrix.target, '-windows-msvc')
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+
+      - name: Build and smoke-test close-control
+        working-directory: consumer/packages/monthly-close-control-plane
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add "$TARGET"
+          cargo auditable build --locked --release --target "$TARGET" --bin close-control
+          suffix=""
+          [[ "$TARGET" != *-windows-msvc ]] || suffix=".exe"
+          exe="target/$TARGET/release/close-control$suffix"
+          test "$("$exe" --version | tr -d '\r')" = "close-control $(cat VERSION)"
+          mkdir -p "$RUNNER_TEMP/exe"
+          cp "$exe" "$RUNNER_TEMP/exe/"
+
+      - name: Hand the executable to the bundle job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: close-control-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/exe/
+          if-no-files-found: error
+          retention-days: 3
+
+  bundle:
+    name: pack and check the MCP Bundle
+    needs: executable
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      BUNDLE: monthly-close-control-plane.mcpb
+      # Every member, in the order packed and listed: byte order of the names.
+      MEMBERS: >-
+        LICENSE NOTICE Python-LICENSE.txt Rust-COPYRIGHT-library.html
+        THIRD-PARTY-LICENSES.txt Unicode-LICENSE.txt manifest.json
+        server/close-control server/close-control.exe
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the 2 executables
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: close-control-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/exe
+          merge-multiple: true
+
+      - name: Install zip, unzip and jq
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends zip unzip jq
+
+      # Fixed member order, modes, times and attributes make the archive a
+      # function of its 9 files, so anyone with the same files can rebuild the
+      # same bytes. zip -MM refuses a member that is missing.
+      - name: Pack the bundle
+        run: |
+          set -euo pipefail
+          crate=packages/monthly-close-control-plane
+          version="$(cat "$crate/VERSION")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(jq -r .version "$crate/mcpb/manifest.json")" = "$version" \
+            || { echo "::error::mcpb/manifest.json version is not $version"; exit 1; }
+          read -r -a members <<< "$MEMBERS"
+          stage="$RUNNER_TEMP/stage"
+          for member in "${members[@]}"; do
+            case "$member" in
+              server/*) source="$RUNNER_TEMP/exe/${member#server/}" mode=0755 ;;
+              manifest.json) source="$crate/mcpb/manifest.json" mode=0644 ;;
+              LICENSE | NOTICE) source="$crate/$member" mode=0644 ;;
+              *) source="$crate/data/$member" mode=0644 ;;
+            esac
+            install -D -m "$mode" "$source" "$stage/$member"
+          done
+          epoch="$(git log -1 --format=%ct HEAD)"
+          find "$stage" -type f -exec touch --date="@$epoch" {} +
+          mkdir -p dist
+          (cd "$stage" && env -u ZIP -u ZIPOPT TZ=UTC zip -X -D -MM -9 -q "$GITHUB_WORKSPACE/dist/$BUNDLE" "${members[@]}")
+
+      - name: Check the packed files and start the Linux server from the bundle
+        run: |
+          set -euo pipefail
+          version="$(cat packages/monthly-close-control-plane/VERSION)"
+          read -r -a members <<< "$MEMBERS"
+          stage="$RUNNER_TEMP/stage"
+          check="$RUNNER_TEMP/check"
+          test "$(unzip -Z1 "dist/$BUNDLE")" = "$(printf '%s\n' "${members[@]}")" \
+            || { echo "::error::the bundle does not hold exactly the listed members in order"; exit 1; }
+          unzip -q "dist/$BUNDLE" -d "$check"
+          for member in "${members[@]}"; do cmp -- "$stage/$member" "$check/$member"; done
+          test -x "$check/server/close-control"
+          test "$("$check/server/close-control" --version)" = "close-control $version"
+          folder="$(mktemp -d)"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"release-check","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | timeout 60 "$check/server/close-control" mcp "$folder" > "$RUNNER_TEMP/replies.jsonl"
+          jq -e -s --slurpfile manifest "$check/manifest.json" \
+            '[.[] | select(.id == 2) | .result.tools[].name] == [$manifest[0].tools[].name]' \
+            "$RUNNER_TEMP/replies.jsonl" > /dev/null \
+            || { echo "::error::tools/list from the bundled server differs from the manifest"; exit 1; }
+          {
+            echo '```'
+            sha256sum "dist/$BUNDLE"
+            (cd "$check" && sha256sum server/close-control server/close-control.exe)
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand the bundle to the release workflow
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monthly-close-control-plane-mcpb-${{ github.run_attempt }}
+          path: dist/monthly-close-control-plane.mcpb
+          if-no-files-found: error
+          retention-days: 3
+
+  # The MCPB CLI's npm dependencies are not locked, so it runs alone here, with
+  # no token permissions, and nothing it could change reaches the release.
+  validate:
+    name: validate the bundle manifest with the MCPB CLI
+    needs: bundle
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      MCPB_VERSION: "2.1.2"
+    steps:
+      - name: Download the packed bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: monthly-close-control-plane-mcpb-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bundle
+
+      - name: Install unzip
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends unzip
+
+      - name: Validate the packed manifest
+        run: |
+          set -euo pipefail
+          unzip -q "$RUNNER_TEMP/bundle/monthly-close-control-plane.mcpb" -d "$RUNNER_TEMP/unpacked"
+          npx --yes --ignore-scripts "@anthropic-ai/mcpb@$MCPB_VERSION" validate "$RUNNER_TEMP/unpacked/manifest.json"
+
   release:
+    needs: [bundle, validate]
     # A job that calls a reusable workflow accepts no timeout-minutes; every
     # job in release-binary.yml sets its own.
     permissions:
@@ -28,7 +230,7 @@ jobs:
       attestations: write # Record provenance and SBOM attestations for release assets.
       contents: write # Create the draft release, upload assets and publish it.
       id-token: write # Obtain the OIDC identity required to sign attestations.
-    uses: ryanduguid/release-policy/.github/workflows/release-binary.yml@3c9de7be918bc9a37b90a9c2a16d028c4402bacf
+    uses: ryanduguid/release-policy/.github/workflows/release-binary.yml@1345c166f85f7dd4025c71b6a19d1b1b9ea030e9
     with:
       artifact-stem: monthly-close-control-plane
       binary: close-control
@@ -37,6 +239,10 @@ jobs:
         data/Rust-COPYRIGHT-library.html
         data/THIRD-PARTY-LICENSES.txt
         data/Unicode-LICENSE.txt
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+      extra-assets-artifact: monthly-close-control-plane-mcpb-${{ github.run_attempt }}
+      extra-assets: |
+        monthly-close-control-plane.mcpb
       source-directory: packages/monthly-close-control-plane
       tag-prefix: monthly-close-control-plane
       required-checks: |
