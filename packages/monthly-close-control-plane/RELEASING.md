@@ -83,7 +83,13 @@ Each native archive must include `LICENSE`, `NOTICE`, `README.md`,
 executable under its file name, and refuses an archive whose copy differs
 from the tagged file. The source archives keep them under `data/`.
 `install.sh` and `install.ps1` accept these 4 files in an archive, refuse any
-other unexpected member and install only the executable.
+other unexpected member and install only the executable. An installer from a
+release before these files were added refuses an archive that carries them:
+it stops with `Unexpected archive member rejected`. Each installer installs
+its own pinned version by default, so this happens only when an older
+installer is given a newer version with `--version` or `-Version`. The
+release notes of the first release with these archives must say to use that
+release's installer.
 
 `THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
 crates in `Cargo.lock` for the 6 release targets, followed by musl's
