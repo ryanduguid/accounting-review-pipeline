@@ -92,12 +92,13 @@ release notes of the first release with these archives must say to use that
 release's installer.
 
 `THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
-crates in `Cargo.lock` for the 6 release targets, followed by musl's
-`COPYRIGHT`. cargo-about generates it from `Cargo.lock` with `about.toml` and
-`about.hbs`. The `dependency-audit` CI job fails when the committed file
-differs, when cargo-about warns, or when a licence text keeps a template
-placeholder such as `<year>`. After any change to `Cargo.lock`, `about.toml` or
-`about.hbs`, regenerate it from this directory with cargo-about 0.9.3:
+crates the executables are built from for the 6 release targets, followed by
+musl's `COPYRIGHT`. cargo-about generates it from `Cargo.lock` with
+`about.toml` and `about.hbs`. The `dependency-audit` CI job fails when the
+committed file differs, when cargo-about warns, or when a licence text keeps a
+template placeholder such as `<year>`. After any change to `Cargo.lock`,
+`about.toml` or `about.hbs`, regenerate it from this directory with cargo-about
+0.9.3:
 
 ```bash
 cargo install cargo-about@0.9.3 --locked --features cli
