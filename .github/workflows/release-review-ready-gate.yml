@@ -4,9 +4,9 @@ name: Release review-ready-gate
 # Linux, macOS and Windows (x86_64 and arm64), with the source archives, SBOMs
 # and signed provenance. Each archive also carries the Python licence NOTICE
 # names, the third-party crate and musl licences, the Rust standard library's
-# copyright notices and the Unicode licence for the character tables. The reusable workflow refuses the release
-# unless the directory leaf, the tag prefix and the artifact stem agree
-# (review-ready-gate).
+# copyright notices and the Unicode licence for the character tables. The
+# reusable workflow refuses the release unless the directory leaf, the tag
+# prefix and the artifact stem agree (review-ready-gate).
 on:
   push:
     tags:
