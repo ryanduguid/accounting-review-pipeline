@@ -12,7 +12,8 @@ tag only with the owner's explicit approval for that release.
 
 1. In a reviewed pull request, set the same version in `VERSION`, the
    `[package] version` in `Cargo.toml` and `Cargo.lock`, `version` in the
-   Claude Code plugin's `.claude-plugin/plugin.json`, the default versions in
+   Claude Code plugin's `.claude-plugin/plugin.json`, `version` in
+   `server.json`, the default versions in
    `install.sh` and `install.ps1`, and the pinned installer version references
    in root `README.md` and `skills/close-review/SKILL.md` (switching to the
    pinned-tag direct download recipe once a release tag ships the installers),
@@ -61,8 +62,8 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     git fetch origin main
-    git tag -a monthly-close-control-plane/v1.7.0 -m "monthly-close-control-plane/v1.7.0" origin/main
-    git push origin monthly-close-control-plane/v1.7.0
+    git tag -a monthly-close-control-plane/v1.7.1 -m "monthly-close-control-plane/v1.7.1" origin/main
+    git push origin monthly-close-control-plane/v1.7.1
     ```
 
     Merge nothing to `main` from the tag push until the run's
@@ -177,7 +178,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=monthly-close-control-plane/v1.7.0
+tag=monthly-close-control-plane/v1.7.1
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#monthly-close-control-plane/v}"
 asset="monthly-close-control-plane-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
@@ -210,7 +211,7 @@ the licence files were added, then unpack the archive and confirm that it holds
 `data/` at the tag. Earlier archives hold only the executable, `LICENSE`,
 `NOTICE` and `README.md`.
 
-A release after 1.7.0 also carries the MCP Bundle. Verify it with the same
+A release from 1.7.1 also carries the MCP Bundle. Verify it with the same
 pins; it has a provenance attestation but no SBOM attestation:
 
 ```bash
@@ -232,6 +233,45 @@ must equal its copy at the tag (`LICENSE` and `NOTICE` in this directory,
 Version 1.0.0 replaces the Python runtime and import API with the close-control
 Rust binary. Existing Python tags and artefacts remain historical records.
 A PASS review pack does not approve accounting or authorise a software release.
+
+## List a release on the MCP Registry
+
+After 'Verify a release' passes for the new tag, and whilst `main`'s `VERSION`
+still names that release, the owner may dispatch
+[publish-mcp.yml](../../.github/workflows/publish-mcp.yml) on `main`:
+
+```bash
+gh workflow run publish-mcp.yml --repo ryanduguid/accounting-review-pipeline --ref main
+```
+
+Its preflight refuses unless all of these hold; the publishing job checks the
+first again:
+
+- the run is on `refs/heads/main` in this repository and its commit is still
+  `main`'s head, so re-running an old run after `main` has moved fails;
+- `server.json` names `io.github.ryanduguid/monthly-close-control-plane`, the
+  version in `VERSION` and the repository URL
+  `https://github.com/ryanduguid/accounting-review-pipeline` with source
+  `github`;
+- `server.json` has exactly the keys `$schema`, `name`, `title`,
+  `description`, `websiteUrl`, `repository` and `version`, and `repository`
+  exactly `url`, `source` and `subfolder`, so it has no `packages` or
+  `remotes` (`mcp-publisher` drops keys it does not know, so a misspelt key
+  would otherwise vanish from the permanent record);
+- the release of that version is published, neither a draft nor a
+  pre-release, and immutable, carries exactly one
+  `monthly-close-control-plane.mcpb`, and its `SHA256SUMS` lists that asset
+  at the digest GitHub records for it;
+- `mcp-publisher validate` accepts `server.json`.
+
+It then publishes `server.json` to the Official MCP Registry through GitHub
+OIDC, with no stored secret, and fails unless the registry's public API
+returns the same active record. The registry accepts this name from any
+workflow run of this account that holds an identity token, so these checks
+are the workflow's own. It publishes with `--skip-existing`: a repeat dispatch
+for a version already published passes, and reaches the read-back, only if the
+stored record is active and identical to `server.json`. A published registry
+version cannot be changed; correct a mistake in the next version.
 
 ## Historical Python release procedure
 

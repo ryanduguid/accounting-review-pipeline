@@ -1,3 +1,33 @@
+# v1.3.2
+
+## Added
+
+- Third-party licence notices in each release archive, beside `review-ready`:
+  `THIRD-PARTY-LICENSES.txt` (the licence texts and copyright notices of the
+  Rust crates the executables are built from, followed by musl's
+  `COPYRIGHT`), `Rust-COPYRIGHT-library.html` (the Rust standard library's
+  copyright notices), `Unicode-LICENSE.txt` (for the Unicode Character
+  Database 17.0.0 data behind the character tables) and `Python-LICENSE.txt`
+  (CPython's licence, for the code ported from or adapting CPython). Each
+  archive holds 8 files instead of 4. The source archives keep these files
+  under `data/`.
+
+## Fixed
+
+- `NOTICE` now names the code ported from or adapting CPython 3.15, the
+  Unicode data behind the character tables, and the third-party crates, Rust
+  standard library and musl libc 1.2.5 that the executables include, with the
+  licence file that covers each.
+
+## Changed
+
+- Readiness JSON is parsed in place and its field ordering is reused; number,
+  error and report formats are unchanged (#863).
+- Refreshed compatible Cargo dependencies, including `sha2` 0.11.3 and
+  `windows-sys` 0.101 (#835, #854, #862).
+- The release caller pins `ryanduguid/release-policy` `v0.15.1` (`3c9de7be`)
+  (#874).
+
 # v1.3.1
 
 `v1.3.0` was not published after GitHub's `windows-latest` runner image removed

@@ -634,3 +634,94 @@ fn crate_documents(component: &str, krate: &Path, version: &str) {
         "{component}: Cargo.lock or about.toml is not tracked"
     );
 }
+
+// ---- MCP Registry listing ----
+
+#[test]
+fn registry_listing_names_the_current_version_and_publishes_only_by_dispatch() {
+    let component = "monthly-close-control-plane";
+    let path = root().join(format!("packages/{component}/server.json"));
+    let server: Value = serde_json::from_str(&read(&path)).expect("server.json");
+    assert_eq!(server["version"], package_version(component), "server.json");
+    let document = yaml_file(&workflows().join("publish-mcp.yml"));
+    assert_eq!(document["on"], json!({"workflow_dispatch": null}));
+    assert_eq!(document["permissions"], json!({"contents": "read"}));
+    let jobs = document["jobs"].as_object().expect("jobs");
+    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["preflight", "publish", "readback"]);
+    for (name, job) in jobs {
+        let permissions = if name == "publish" {
+            json!({"contents": "read", "id-token": "write"})
+        } else {
+            json!({"contents": "read"})
+        };
+        assert_eq!(job["permissions"], permissions, "{name}");
+    }
+}
+
+fn keys(object: &Value) -> BTreeSet<&str> {
+    object.as_object().expect("object").keys().map(String::as_str).collect()
+}
+
+/// mcp-publisher drops keys it does not know, so a misspelt key would vanish from a permanent record.
+#[test]
+fn registry_listing_has_exactly_the_keys_it_publishes() {
+    let path = root().join("packages/monthly-close-control-plane/server.json");
+    let server: Value = serde_json::from_str(&read(&path)).expect("server.json");
+    assert_eq!(server["name"], "io.github.ryanduguid/monthly-close-control-plane");
+    assert_eq!(
+        server["repository"]["url"],
+        "https://github.com/ryanduguid/accounting-review-pipeline"
+    );
+    assert!(server.get("packages").is_none(), "packages");
+    assert!(server.get("remotes").is_none(), "remotes");
+    let top = [
+        "$schema",
+        "name",
+        "title",
+        "description",
+        "websiteUrl",
+        "repository",
+        "version",
+    ];
+    assert_eq!(keys(&server), BTreeSet::from(top));
+    assert_eq!(
+        keys(&server["repository"]),
+        BTreeSet::from(["url", "source", "subfolder"])
+    );
+}
+
+/// A stale re-run, a repeat dispatch or an unpinned action in the privileged job could publish the wrong record.
+#[test]
+fn registry_workflow_guards_main_and_repeats_safely() {
+    let document = yaml_file(&workflows().join("publish-mcp.yml"));
+    assert_eq!(
+        document["concurrency"],
+        json!({"group": "mcp-registry", "cancel-in-progress": false})
+    );
+    let jobs = &document["jobs"];
+    for name in ["preflight", "publish"] {
+        let guard = jobs[name]["steps"][0]["run"].as_str().expect("guard step");
+        for needle in [
+            "\"$GITHUB_REF\" = \"refs/heads/main\"",
+            "git ls-remote",
+            "= \"$GITHUB_SHA\"",
+        ] {
+            assert!(guard.contains(needle), "{name}: {needle}");
+        }
+    }
+    for name in ["publish", "readback"] {
+        let condition = jobs[name]["if"].as_str().expect("if");
+        assert!(condition.contains("github.ref == 'refs/heads/main'"), "{name}");
+    }
+    let steps = jobs["publish"]["steps"].as_array().expect("steps");
+    let uses: Vec<&str> = steps.iter().filter_map(|step| step["uses"].as_str()).collect();
+    let pinned = Regex::new("^actions/checkout@[0-9a-f]{40}$").expect("regex");
+    assert!(uses.len() == 1 && pinned.is_match(uses[0]), "{uses:?}");
+    let publish = r#""$RUNNER_TEMP/mcp-publisher" publish --skip-existing "$SERVER_JSON""#;
+    assert!(
+        steps
+            .iter()
+            .any(|step| step["run"].as_str().is_some_and(|run| run.contains(publish))),
+        "publish --skip-existing"
+    );
+}
