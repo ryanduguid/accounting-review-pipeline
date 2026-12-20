@@ -30,12 +30,13 @@ refuses an archive whose copy differs from the tagged file. The source archives
 keep them under `data/`.
 
 `THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
-crates in `Cargo.lock` for the 6 release targets, followed by musl's
-`COPYRIGHT`. cargo-about generates it from `Cargo.lock` with `about.toml` and
-`about.hbs`. The `dependency-audit` CI job fails when the committed file
-differs, when cargo-about warns, or when a licence text keeps a template
-placeholder such as `<year>`. After any change to `Cargo.lock`, `about.toml` or
-`about.hbs`, regenerate it from this directory with cargo-about 0.9.3:
+crates the executables are built from, across the 6 release targets, followed
+by musl's `COPYRIGHT`. cargo-about generates it from `Cargo.lock` with
+`about.toml` and `about.hbs`. The `dependency-audit` CI job fails when the
+committed file differs, when cargo-about warns, or when a licence text keeps a
+template placeholder such as `<year>`. After any change to `Cargo.lock`,
+`about.toml` or `about.hbs`, regenerate it from this directory with
+cargo-about 0.9.3:
 
 ```bash
 cargo install cargo-about@0.9.3 --locked --features cli
@@ -125,8 +126,8 @@ apply step 4.
 
     ```bash
     git fetch origin main
-    git tag -s xero-trial-balance-export/v1.0.0 -m "xero-trial-balance-export/v1.0.0" origin/main
-    git push origin xero-trial-balance-export/v1.0.0
+    git tag -s xero-trial-balance-export/v1.0.1 -m "xero-trial-balance-export/v1.0.1" origin/main
+    git push origin xero-trial-balance-export/v1.0.1
     ```
 
 The workflow runs `cargo test --locked` and builds both commands with
@@ -155,7 +156,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=xero-trial-balance-export/v1.0.0
+tag=xero-trial-balance-export/v1.0.1
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#xero-trial-balance-export/v}"
 asset="xero-trial-balance-export-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
