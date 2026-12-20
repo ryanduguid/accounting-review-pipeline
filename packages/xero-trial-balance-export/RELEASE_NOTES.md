@@ -1,6 +1,8 @@
 # v1.0.1
 
-Version 1.0.1 adds the missing licence notices to the native archives and corrects the documentation. Neither `export-tb` nor `xero-tb-auth` changes behaviour: apart from the version number, the source, dependencies and lock file are those of 1.0.0.
+Version 1.0.1 adds the missing licence notices to the native archives and corrects the documentation. Neither `export-tb` nor `xero-tb-auth` changes behaviour: apart from the version number, the Rust source, dependencies and lock file are those of 1.0.0.
+
+The crate and the source archives no longer carry `requirements.txt`, an unused file left from the Python implementation.
 
 ## Licence notices
 
