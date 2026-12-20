@@ -11,7 +11,7 @@
 
 set -eu
 
-DEFAULT_VERSION="1.7.0"
+DEFAULT_VERSION="1.7.1"
 REPO="ryanduguid/accounting-review-pipeline"
 TAG_PREFIX="monthly-close-control-plane"
 ASSET_STEM="monthly-close-control-plane"
@@ -448,9 +448,8 @@ inspect_and_extract() {
 
     list_count=0
     binary_count=0
-    license_count=0
-    notice_count=0
-    readme_count=0
+    seen=""
+    duplicate=0
 
     while IFS= read -r member || [ -n "$member" ]; do
         list_count=$((list_count + 1))
@@ -461,19 +460,18 @@ inspect_and_extract() {
             "$BINARY_NAME")
                 binary_count=$((binary_count + 1))
                 ;;
-            LICENSE)
-                license_count=$((license_count + 1))
-                ;;
-            NOTICE)
-                notice_count=$((notice_count + 1))
-                ;;
-            README.md)
-                readme_count=$((readme_count + 1))
+            LICENSE|NOTICE|README.md|Python-LICENSE.txt|Rust-COPYRIGHT-library.html|THIRD-PARTY-LICENSES.txt|Unicode-LICENSE.txt)
                 ;;
             *)
                 die "Unexpected archive member rejected: ${member}"
                 ;;
         esac
+        case " $seen " in
+            *" $member "*)
+                duplicate=1
+                ;;
+        esac
+        seen="$seen $member"
     done < "$list_file"
 
     if [ "$list_count" -eq 0 ]; then
@@ -482,7 +480,7 @@ inspect_and_extract() {
     if [ "$binary_count" -ne 1 ]; then
         die "Archive must contain exactly 1 '${BINARY_NAME}' entry (found ${binary_count})."
     fi
-    if [ "$license_count" -gt 1 ] || [ "$notice_count" -gt 1 ] || [ "$readme_count" -gt 1 ]; then
+    if [ "$duplicate" -ne 0 ]; then
         die "Archive contains duplicate entries."
     fi
 

@@ -136,13 +136,13 @@ Get-Content packages\monthly-close-control-plane\install.ps1 | Out-Host -Paging
 .\packages\monthly-close-control-plane\install.ps1
 ```
 
-Each installer downloads the pinned `monthly-close-control-plane/v1.7.0` release archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation.
+Each installer downloads the pinned `monthly-close-control-plane/v1.7.1` release archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation.
 
 From `monthly-close-control-plane/v1.7.0`, each release tag ships the installers, so you can also download the script directly from a pinned release tag (`https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v<version>/packages/monthly-close-control-plane/install.sh` or `install.ps1`), inspect it and then run it. Earlier tags do not contain them. Always download from a pinned release tag; never fetch mutable `main` or pipe straight into a shell.
 
 `SHA256SUMS` checks download integrity against the release asset list whilst publisher provenance authentication comes from GitHub's immutable-release and build provenance attestations. Pass `--verify-attestation` (`sh packages/monthly-close-control-plane/install.sh --verify-attestation`) or `-VerifyAttestation` (`.\packages\monthly-close-control-plane\install.ps1 -VerifyAttestation`) with the GitHub CLI (`gh`) to verify GitHub provenance attestations for both `SHA256SUMS` and the archive before extraction, or run the full commit-pinned recipe in [RELEASING.md](packages/monthly-close-control-plane/RELEASING.md#verify-a-release).
 
-For another platform, or for the Xero exporter and the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
+Install the Xero exporter's `export-tb` and `xero-tb-auth` from a `xero-trial-balance-export/v*` GitHub release or from crates.io, as [its README](packages/xero-trial-balance-export/README.md) describes. For another platform, or for the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
 
 ## Reproduce the sample pack
 
@@ -182,9 +182,9 @@ The canonical GitHub repository is
 
 | Component | Directory | Identity | Source version | Latest release |
 |---|---|---|---|---|
-| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.0 (unreleased) | 0.1.15, Python, PyPI |
-| Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.3.1 | 1.3.1, native, GitHub release |
-| Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.7.0 | 1.7.0, native, GitHub release |
+| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.1 | 1.0.1, native, GitHub release and crates.io |
+| Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.3.2 | 1.3.1, native, GitHub release |
+| Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.7.1 | 1.7.0, native, GitHub release |
 | Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | Rust binary `elizabeth-anne-alexander`; the released Python distribution imports `elizabeth_anne_alexander` | 1.0.0 (unreleased) | 0.2.6, Python, PyPI |
 | Accounting Excel Toolkit | `adapters/accounting-excel-toolkit/` | source-archive adapter `accounting-excel-toolkit` (Power Query and VBA) | 1.1.0 | 1.1.0, GitHub release archive |
 | Australian Accounting Power BI | `apps/australian-accounting-power-bi/` | PBIP reference application | 1.0.0 | none |
@@ -219,10 +219,12 @@ namespaced tags in this repository.
 ## Releases
 
 Each active release caller uses its own namespaced annotated tag, `<component>/vMAJOR.MINOR.PATCH`,
-through a root caller pinned to a Release Policy commit, v0.15.1's
-`3c9de7be918bc9a37b90a9c2a16d028c4402bacf`. `accounting-excel-toolkit/v*` calls the
-source-archive workflow. `monthly-close-control-plane/v*` and
-`review-ready-gate/v*` call the native binary workflow, which publishes the command for Linux, macOS
+through a root caller pinned to a Release Policy commit: v0.15.1's
+`3c9de7be918bc9a37b90a9c2a16d028c4402bacf`, except `monthly-close-control-plane/v*`, which
+pins `1345c166f85f7dd4025c71b6a19d1b1b9ea030e9`, the commit that verifies v0.17.0's
+downloads and accepts extra release assets. `accounting-excel-toolkit/v*` calls the
+source-archive workflow. `monthly-close-control-plane/v*`, `review-ready-gate/v*` and
+`xero-trial-balance-export/v*` call the native binary workflow, which publishes the component's commands for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.
 One tag publishes exactly one component; the
 identity gate refuses a tag whose prefix does not equal the component directory leaf and its
@@ -230,8 +232,10 @@ distribution name or archive stem. Each component's `RELEASING.md` describes its
 is the only difference. `IMPORTS.md` lists the callers and publisher environments.
 To check a downloaded release's checksum and SLSA provenance, follow [Verify a release](https://github.com/ryanduguid/release-policy/blob/main/docs/verify-a-release.md).
 
-The Rust Xero exporter, Xero Ledger Review Gate and evatt 1.0.0 have no release callers
-until their Rust release paths are approved. The PyPI releases in the component table
+The Xero exporter's first native release is `xero-trial-balance-export/v1.0.0`; it and
+1.0.1 are also published to crates.io by hand from their signed tags; the release workflow uploads nothing to
+crates.io or PyPI. Xero Ledger Review Gate and evatt 1.0.0 have no release callers
+until their Rust release paths are approved. The PyPI releases
 (Xero exporter 0.1.15, Workpaper Review Gate 0.3.0, Monthly Close Controls 0.2.0 and the
 ledger review gate 0.2.6) are the earlier Python distributions; they predate the native
 commands documented here. evatt 0.2.0 was released on GitHub only, never on PyPI.

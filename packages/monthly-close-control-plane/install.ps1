@@ -15,7 +15,7 @@ directory with no privilege escalation.
 
 [CmdletBinding()]
 param(
-    [string]$Version = "1.7.0",
+    [string]$Version = "1.7.1",
     [string]$InstallDir,
     [switch]$VerifyAttestation,
     [string]$SourceDigest,
@@ -393,7 +393,7 @@ function Expand-VerifiedArchive {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
 
     $allowedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    foreach ($allowed in @($script:BinaryName, "LICENSE", "NOTICE", "README.md")) {
+    foreach ($allowed in @($script:BinaryName, "LICENSE", "NOTICE", "README.md", "Python-LICENSE.txt", "Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt")) {
         [void]$allowedNames.Add($allowed)
     }
 

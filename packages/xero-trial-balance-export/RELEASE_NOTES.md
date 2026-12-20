@@ -1,16 +1,56 @@
-# v1.0.0 (unreleased)
+# v1.0.1
 
-- Relicensed from Apache-2.0 to the Ryan Duguid Public Attribution Licence 1.0 (the FSL-1.1-ALv2 text with a public attribution condition, and Apache-2.0 as the future licence). Released versions keep their licence.
-- Replace the Python runtime with native Rust `export-tb` and `xero-tb-auth` commands. Install from this directory with `cargo install --locked --path .`; Python imports and direct `.py` entrypoints are removed.
+Version 1.0.1 adds the missing licence notices to the native archives and corrects the documentation. Neither `export-tb` nor `xero-tb-auth` changes behaviour: apart from the version number, the Rust source, dependencies and lock file are those of 1.0.0.
+
+The crate and the source archives no longer carry `requirements.txt`, an unused file left from the Python implementation.
+
+## Licence notices
+
+- Each archive now also holds `Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt`, beside `LICENSE`, `NOTICE`, `README.md`, `cacert.pem`, `certifi-LICENSE` and `Python-LICENSE.txt`. `THIRD-PARTY-LICENSES.txt` gives the licence texts and copyright notices of the Rust crates the commands are built from, followed by musl's `COPYRIGHT` for the Linux builds. `Rust-COPYRIGHT-library.html` is the Rust standard library's copyright notices file, unmodified. `Unicode-LICENSE.txt` covers the Unicode Character Database 17.0.0 data behind the character tables. The source archives and the crates.io package carry the same files under `data/`. Keep these files with the commands when you copy or redistribute them.
+- `NOTICE` is corrected. It names every licence file the archives carry and records the licences of the third-party crates, the Rust standard library and, in the Linux builds, musl libc 1.2.5. The character tables are now credited to the Unicode Character Database under the Unicode License v3; 1.0.0's `NOTICE` attributed that data to CPython.
+
+## Documentation
+
+- The 1.0.0 notes shipped in the 1.0.0 archives and crate say that 1.0.0 is not published to PyPI or crates.io. 1.0.0 is on crates.io; the copy of those notes below is corrected.
+- The README gives the crates.io install command, cites this release in place of the Python 0.1.15 release, and shows a crates.io badge in place of the PyPI badge.
+- `RELEASING.md` lists the archive contents, says how to regenerate and check the licence files, and records that a crates.io upload is made by hand from the signed tag after the GitHub release, once the owner approves it.
+
+## Install
+
+- Download the archive for your platform from the `xero-trial-balance-export/v1.0.1` GitHub release: `xero-trial-balance-export-1.0.1-<target>.tar.gz` for Linux (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) and macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), or `xero-trial-balance-export-1.0.1-<target>.zip` for Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`). Verify it as [RELEASING.md](RELEASING.md#verify-a-release) describes before extracting it, then replace both commands on your PATH. `export-tb --version` prints `export-tb 1.0.1`.
+- The token cache, `.env` settings and CSV and manifest formats carry over from 1.0.0 unchanged.
+- Once [crates.io](https://crates.io/crates/xero-trial-balance-export) lists 1.0.1, `cargo install --locked xero-trial-balance-export --version 1.0.1` builds and installs both commands. To build from source instead, run `cargo install --locked --path .` from `packages/xero-trial-balance-export`.
+- 1.0.1 is not uploaded to PyPI. `pip install xero-trial-balance-export` installs the retired Python 0.1.15, not these commands.
+
+# v1.0.0
+
+Version 1.0.0 replaces the Python 0.1.x exporter with native `export-tb` and `xero-tb-auth` commands. The command names, CSV columns and token cache carry over; the Python import API and the direct `.py` entrypoints are removed.
+
+## Security
+
+- The token request, which exchanges the sign-in authorisation code and each refresh token, no longer follows redirects. Any 3xx answer stops the command, so the authorisation code or refresh token is sent only to Xero's token endpoint. Earlier versions, including the Python releases 0.1.5 to 0.1.15, re-sent that sign-in form to the address a 307 or 308 answer named.
+- A connection error names its URL with any password and every query and fragment value replaced by `[REDACTED credential]`, so a token or authorisation code in a redirect's query cannot reach stderr; the URL's path and parameter names are shown as sent. The OAuth callback's `Debug` output hides its code, and `Debug` output of a parsed JSON value shows its shape only, never a key or string, so a token cannot reach a debug message.
+- TLS CA overrides (`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`) and proxy variables are read only from the process environment. A `.env` in the working directory can no longer replace the bundled Xero roots or route the Basic-authenticated token request through a proxy; 0.1.15 honoured both through its `.env` loader. Move any such settings from `.env` into the environment of the shell, scheduled task or service that starts the command.
+
+## Install
+
+- Download the archive for your platform from the `xero-trial-balance-export/v1.0.0` GitHub release: `xero-trial-balance-export-1.0.0-<target>.tar.gz` for Linux (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) and macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), or `xero-trial-balance-export-1.0.0-<target>.zip` for Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`). Verify it as [RELEASING.md](RELEASING.md#verify-a-release) describes before extracting it, then put `export-tb` and `xero-tb-auth` on your PATH.
+- Each archive holds both commands with `LICENSE`, `NOTICE` and `README.md`. It also holds `cacert.pem` (the unmodified certifi 2026.11.20 CA bundle the commands embed, under MPL-2.0) with its licence `certifi-LICENSE`, and `Python-LICENSE.txt`, which covers the CPython code and data the commands adapt. Keep these files with the commands when you copy or redistribute them.
+- Version 0.1.15 installed Python commands with the same 2 names through pip. Remove them with `pip uninstall xero-trial-balance-export`, or put the folder holding the native commands first on your PATH, then check that `export-tb --version` prints `export-tb 1.0.0`, which the Python commands never print.
+- To build from source instead, run `cargo install --locked --path .` from `packages/xero-trial-balance-export`.
+- 1.0.0 is published to crates.io but not to PyPI. `cargo install --locked xero-trial-balance-export --version 1.0.0` builds and installs both commands; `pip install xero-trial-balance-export` still installs the retired Python 0.1.15.
+
+## Changes from 0.1.15
+
+- Licensed under AGPL-3.0-or-later with additional attribution terms under section 7(b); see `LICENSE` and `NOTICE`. 0.1.15 was released under the MIT licence, and released versions keep the licences they were released with.
 - Keep the CSV and token-cache formats, exact balance controls, current-user Windows DPAPI protection and the POSIX mode-0600 fallback. The compatibility oracle is the 0.1.15 source at `1af8a855578afaec97bd2e56836a8aa8fb15e729` on CPython 3.15.
 - Use `XERO_TOKEN_FILE` to select an earlier Python cache. Automatic legacy selection now checks beside the executable. Authorisation guidance names `xero-tb-auth` and `export-tb`.
 - Require `HOME` on Unix or `USERPROFILE` on Windows for home-directory resolution. Expand `~` for the current user; named-user forms remain literal paths.
 - Replace the offline Python evaluation and proof scripts with the `tools` feature's `xero-tb-evaluate` and `xero-tb-proof` commands.
 - Report unexpected HTTP statuses and UTF-8 encoding refusals on one line. OS diagnostics use Rust's platform messages. JSON documents deeper than 1,000 containers are refused; the command runs with a bounded 32 MiB parser stack. Custom TLS CA overrides accept PEM bundle files; OpenSSL CA directories are unsupported.
-- Read TLS CA overrides (`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`) and proxy variables only from the process environment. A `.env` in the working directory can no longer replace the bundled Xero roots or route the Basic-authenticated token request through a proxy; 0.1.15 honoured both through python-dotenv. Move any such settings from `.env` into the environment of the shell, scheduled task or service that starts the command.
 - Request `accounting.settings.read` as well as `accounting.reports.trialbalance.read`, and read Xero's Organisation endpoint once per export to record `organisation.base_currency`, `gst_basis` and `country_code` in the manifest; no other organisation detail is kept. Re-run `xero-tb-auth` once to grant the scope; the README's [Scope and disclaimer](README.md#scope-and-disclaimer) says what it reaches. Until then an export with a manifest stops with a message naming it, and `--no-manifest` runs as before. An Organisation reply missing one of those fields, or with an undocumented `SalesTaxBasis`, stops the export.
-- A connection error names its URL with any password and every query and fragment value replaced by `[REDACTED credential]`, so a token or authorisation code in a redirect's query cannot reach stderr; the URL's path and parameter names are shown as sent. The OAuth callback's `Debug` output hides its code.
-- Remove the Python release caller. No native release or PyPI publication is configured until a Rust release path is approved.
+- Releases are native archives with signed provenance on GitHub Releases, built by the root `release-xero-trial-balance-export-native.yml` caller. The Python release caller and PyPI publication are retired.
+- Add `--version` to both commands: `export-tb --version` prints `export-tb 1.0.0` and `xero-tb-auth --version` prints `xero-tb-auth 1.0.0`; both then exit 0 without reading `.env`, the environment, the token cache or the network.
 
 # v0.1.15
 

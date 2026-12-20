@@ -33,7 +33,7 @@ fn oauth_source_and_claims_require_review_before_their_pins_change() {
         (
             "README.md",
             include_bytes!("../README.md").as_slice(),
-            "2A91B856607D313452C1DD3B0A55CBFE8052F2CE7EF52B2F78A9B56228078BD6",
+            "19F73DE56A207E507ACD07D678384EA88389425E7E67BE2328971FB6628ECEDE",
         ),
     ] {
         assert_eq!(
@@ -88,7 +88,7 @@ fn native_scopes_endpoints_and_documented_boundary_match_the_reviewed_contract()
 }
 
 #[test]
-fn repository_wiring_has_no_python_runtime_or_release_caller() {
+fn repository_wiring_has_no_python_runtime() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for file in [
         "auth.py",
@@ -99,12 +99,7 @@ fn repository_wiring_has_no_python_runtime_or_release_caller() {
     ] {
         assert!(!root.join(file).exists(), "obsolete runtime: {file}");
     }
-    assert!(
-        !root
-            .join("../../.github/workflows/release-xero-trial-balance-export.yml")
-            .exists()
-    );
     let cargo = include_str!("../Cargo.toml");
     assert!(cargo.contains("publish = [\"crates-io\"]"));
-    assert!(cargo.contains("version = \"1.0.0\""));
+    assert!(cargo.contains("version = \"1.0.1\""));
 }

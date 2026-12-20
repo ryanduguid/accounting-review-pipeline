@@ -254,6 +254,14 @@ function Write-ZipFixture {
                 "dir-entry" { [void]$zip.CreateEntry("subdir/") }
                 "extra" { Add-ZipTextEntry -Archive $zip -EntryName "unexpected.txt" -Text "surprise" }
                 "valid" { }
+                { $_ -in @("licence-files", "dup-licence-file") } {
+                    foreach ($name in @("Python-LICENSE.txt", "Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt")) {
+                        Add-ZipTextEntry -Archive $zip -EntryName $name -Text "licence`n"
+                    }
+                    if ($Mode -eq "dup-licence-file") {
+                        Add-ZipTextEntry -Archive $zip -EntryName "THIRD-PARTY-LICENSES.txt" -Text "duplicate`n"
+                    }
+                }
                 "missing-bin" { }
                 default { throw "Unknown fixture mode: $Mode" }
             }
@@ -277,7 +285,8 @@ function Write-Sha256Manifest {
     $other = "0" * 64
     switch ($Style) {
         "crlf" {
-            $text = "$other  monthly-close-control-plane-1.6.1.zip`r`n$Digest  $ArchiveName`r`n"
+            # A release also lists its MCP Bundle, which the installer must pass over.
+            $text = "$other  monthly-close-control-plane-1.6.1.zip`r`n$Digest  $ArchiveName`r`n$other  monthly-close-control-plane.mcpb`r`n"
         }
         "lf-star" {
             $text = "$other *monthly-close-control-plane-1.6.1.zip`n$Digest *$ArchiveName`n"
@@ -401,7 +410,7 @@ try {
     $tmpDir = Join-Path $caseDir "tmp"
     [void][System.IO.Directory]::CreateDirectory($relDir)
     $zipPath = Join-Path $relDir $ArchiveName
-    Write-ZipFixture -ZipPath $zipPath -StubExePath $StubValidExe -Mode "valid"
+    Write-ZipFixture -ZipPath $zipPath -StubExePath $StubValidExe -Mode "licence-files"
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
     Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "crlf"
 
@@ -502,8 +511,8 @@ try {
     Assert-TempDirClean -TempDir $tmpDir -Context "corrupt-zip"
     Write-Pass "corrupt ZIP archive rejected"
 
-    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, dup-member, dir-entry, extra, missing-bin)
-    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "dup-member", "dir-entry", "extra", "missing-bin")) {
+    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, dup-member, dup-licence-file, dir-entry, extra, missing-bin)
+    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "dup-member", "dup-licence-file", "dir-entry", "extra", "missing-bin")) {
         $caseDir = Join-Path $WorkRoot "malicious-$mode"
         $relDir = Join-Path $caseDir "release"
         $destDir = Join-Path $caseDir "bin"
@@ -520,7 +529,7 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpDir "escape.txt"))) "malicious-$mode escaped temp dir"
         Assert-TempDirClean -TempDir $tmpDir -Context "malicious-$mode"
     }
-    Write-Pass "rejects ZIP path traversal, drive/UNC paths, symlinks, reparse points, extra entries and missing binary"
+    Write-Pass "rejects ZIP path traversal, absolute and drive paths, symlinks, reparse points, duplicate members, directory entries, extra entries and missing binary"
 
     # 11. Staged version mismatch preserves existing binary
     $caseDir = Join-Path $WorkRoot "staged-version-mismatch"

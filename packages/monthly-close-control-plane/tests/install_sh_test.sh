@@ -79,7 +79,8 @@ EOF
 }
 
 # Build a deterministic tar.gz fixture using Python's tarfile module.
-# mode: valid | traversal | absolute | drive | symlink | hardlink | hardlink-bin | dup-member | dir-entry | extra | missing-bin
+# mode: valid | licence-files | traversal | absolute | drive | symlink | hardlink | hardlink-bin | dup-member |
+#       dup-licence-file | dir-entry | extra | missing-bin
 build_tar_fixture() {
     archive_path="$1"
     version_printed="$2"
@@ -135,6 +136,11 @@ with tarfile.open(archive_path, "w:gz") as tf:
         tf.addfile(info)
     elif mode == "extra":
         add_bytes(tf, "unexpected.txt", b"surprise\n")
+    if mode in ("licence-files", "dup-licence-file"):
+        for name in ("Python-LICENSE.txt", "Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt"):
+            add_bytes(tf, name, b"licence\n")
+    if mode == "dup-licence-file":
+        add_bytes(tf, "THIRD-PARTY-LICENSES.txt", b"duplicate\n")
 PY
 }
 
@@ -158,7 +164,8 @@ elif style == "missing":
 elif style == "malformed":
     content = f"not-a-valid-hash  {archive_name}\n"
 else:
-    content = f"{other}  monthly-close-control-plane-1.6.1.tar.gz\n{digest}  {archive_name}\n"
+    # A release also lists its MCP Bundle, which the installer must pass over.
+    content = f"{other}  monthly-close-control-plane-1.6.1.tar.gz\n{digest}  {archive_name}\n{other}  monthly-close-control-plane.mcpb\n"
 Path(sums_path).write_bytes(content.encode("utf-8"))
 PY
 }
@@ -192,7 +199,7 @@ test_valid_install_linux_x86_64() {
     make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
 
     archive="monthly-close-control-plane-${PINNED_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-    build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "valid"
+    build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "licence-files"
     digest="$(file_sha256 "${rel_dir}/${archive}")"
     write_sums "${rel_dir}/SHA256SUMS" "$archive" "$digest" "lf"
 
@@ -206,7 +213,7 @@ test_valid_install_linux_x86_64() {
     ver="$("${dest_dir}/close-control" --version)"
     [ "$ver" = "close-control ${PINNED_VERSION}" ] || fail "valid-linux-x64: unexpected version '${ver}'"
     assert_tmpdir_clean "$tmp_dir" "valid-linux-x64"
-    pass "valid install on Linux x86_64"
+    pass "valid install on Linux x86_64 from an archive with the licence files"
 }
 
 # 3. Spaces in install dir, CRLF + '*' SHA256SUMS, Darwin arm64, and shasum -a 256 fallback
@@ -450,9 +457,10 @@ test_sha256sums_edge_cases() {
     pass "rejects duplicate, missing and malformed SHA256SUMS entries"
 }
 
-# 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, hardlink-bin, dup-member, dir-entry, unexpected, missing-bin)
+# 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, hardlink-bin, dup-member,
+# dup-licence-file, dir-entry, unexpected, missing-bin)
 test_malicious_archives() {
-    for mode in traversal absolute drive symlink hardlink hardlink-bin dup-member dir-entry extra missing-bin; do
+    for mode in traversal absolute drive symlink hardlink hardlink-bin dup-member dup-licence-file dir-entry extra missing-bin; do
         case_dir="${WORK_ROOT}/malicious-${mode}"
         rel_dir="${case_dir}/release"
         shim_dir="${case_dir}/shims"
@@ -477,7 +485,7 @@ test_malicious_archives() {
         [ ! -e "${tmp_dir}/escape.txt" ] || fail "malicious-${mode} escaped temp dir"
         assert_tmpdir_clean "$tmp_dir" "malicious-${mode}"
     done
-    pass "rejects path traversal, absolute path, drive path, symlink, hardlink, extra entry and missing binary"
+    pass "rejects path traversal, absolute path, drive path, symlink, hardlink, duplicate, extra entry and missing binary"
 }
 
 # 12. Preserves existing working binary if staged --version verification fails
@@ -690,6 +698,46 @@ test_rejects_invalid_flags_and_digests() {
     pass "rejects empty explicit flags, invalid/trailing-newline digests and unsafe install dirs"
 }
 
+# 16. Duplicate members are refused on a PATH without sort or uniq
+test_duplicate_refused_without_sort_uniq() {
+    case_dir="${WORK_ROOT}/dup-restricted-path"
+    rel_dir="${case_dir}/release"
+    shim_dir="${case_dir}/shims"
+    dest_dir="${case_dir}/bin"
+    tmp_dir="${case_dir}/tmp"
+    mkdir -p -- "$rel_dir" "$tmp_dir"
+    make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
+
+    sh_abs="$(type -P sh)"
+    for tool in tr mkdir cp mv rm chmod mktemp tar gzip cat sed basename find sha256sum shasum; do
+        tool_path="$(type -P "$tool" 2>/dev/null || true)"
+        if [ -n "$tool_path" ] && [ -x "$tool_path" ]; then
+            cat > "${shim_dir}/${tool}" <<EOF
+#!${sh_abs}
+exec "${tool_path}" "\$@"
+EOF
+            chmod -- 0755 "${shim_dir}/${tool}"
+        fi
+    done
+
+    archive="monthly-close-control-plane-${PINNED_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+    build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "dup-licence-file"
+    digest="$(file_sha256 "${rel_dir}/${archive}")"
+    write_sums "${rel_dir}/SHA256SUMS" "$archive" "$digest" "lf"
+
+    set +e
+    out="$(PATH="${shim_dir}" TMPDIR="$tmp_dir" \
+        CLOSE_CONTROL_RELEASE_BASE_URL="file://${rel_dir}" \
+        "$sh_abs" "$INSTALLER" --install-dir "$dest_dir" 2>&1)"
+    rc=$?
+    set -e
+    [ "$rc" -ne 0 ] || fail "dup-restricted-path unexpectedly succeeded: ${out}"
+    assert_contains "$out" "Archive contains duplicate entries." "dup-restricted-path"
+    [ ! -e "${dest_dir}/close-control" ] || fail "dup-restricted-path installed binary"
+    assert_tmpdir_clean "$tmp_dir" "dup-restricted-path"
+    pass "rejects a duplicate archive member on a PATH without sort or uniq"
+}
+
 test_default_version_sync
 test_valid_install_linux_x86_64
 test_spaces_crlf_darwin_arm64_shasum_fallback
@@ -705,5 +753,6 @@ test_preserves_existing_on_staged_version_mismatch
 test_verify_attestation
 test_rejects_malicious_base_urls
 test_rejects_invalid_flags_and_digests
+test_duplicate_refused_without_sort_uniq
 
 printf 'All %d install.sh checks passed.\n' "$PASS_COUNT"

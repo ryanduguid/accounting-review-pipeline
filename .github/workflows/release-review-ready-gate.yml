@@ -2,8 +2,11 @@ name: Release review-ready-gate
 
 # One namespaced tag releases exactly one component: the review-ready executable for
 # Linux, macOS and Windows (x86_64 and arm64), with the source archives, SBOMs
-# and signed provenance. The reusable workflow refuses the release unless the
-# directory leaf, the tag prefix and the artifact stem agree (review-ready-gate).
+# and signed provenance. Each archive also carries the Python licence NOTICE
+# names, the third-party crate and musl licences, the Rust standard library's
+# copyright notices and the Unicode licence for the character tables. The
+# reusable workflow refuses the release unless the directory leaf, the tag
+# prefix and the artifact stem agree (review-ready-gate).
 on:
   push:
     tags:
@@ -29,6 +32,11 @@ jobs:
     with:
       artifact-stem: review-ready-gate
       binary: review-ready
+      data-files: |
+        data/Python-LICENSE.txt
+        data/Rust-COPYRIGHT-library.html
+        data/THIRD-PARTY-LICENSES.txt
+        data/Unicode-LICENSE.txt
       source-directory: packages/review-ready-gate
       tag-prefix: review-ready-gate
       required-checks: |

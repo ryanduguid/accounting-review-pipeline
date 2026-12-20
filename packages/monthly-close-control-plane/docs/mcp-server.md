@@ -77,7 +77,46 @@ A client that starts local servers takes the executable and the directories:
 ```
 
 [`mcpb/manifest.json`](../mcpb/manifest.json) describes the same server as an
-MCP Bundle (`.mcpb`), which asks for the folder when it is installed. A bundle
-holds the manifest and the release executable at `server/close-control`
-(`server/close-control.exe` on Windows) and is packed with
-`npx @anthropic-ai/mcpb pack`. Bundles are not yet attached to releases.
+MCP Bundle (`.mcpb`), which asks for the folder when it is installed.
+
+## Install the MCP Bundle
+
+Each release from 1.7.1 carries `monthly-close-control-plane.mcpb`. It holds
+the manifest, `close-control` for x86_64 Linux (`server/close-control`) and
+x86_64 Windows (`server/close-control.exe`), and the licence files each release
+archive carries: `LICENSE`, `NOTICE`, `Python-LICENSE.txt`,
+`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
+`Unicode-LICENSE.txt`. Download it from an explicit release tag, never
+`latest`, check it against that release's `SHA256SUMS` and verify its
+provenance as [RELEASING.md](../RELEASING.md#verify-a-release) describes. Then
+open it in a client that installs MCP Bundles. On macOS or arm64, configure the
+release executable for your platform as shown above.
+
+The release workflow builds the bundle's executables from the tagged commit in
+jobs of its own, in the same run as the release archives, and packs them with
+`zip` in a fixed order with fixed times, so the same 9 files give the same
+bundle with the same `zip`. `SHA256SUMS` lists the bundle and the release's
+provenance attestation covers it, but that attestation shows only that the
+release workflow received the bundle from that run, not that the bundle's
+executables equal the archived ones. The maintainer checks before tagging
+that the Linux `server/close-control` is byte-identical to the archived x86_64
+Linux executable from the same commit. The Windows `server/close-control.exe`
+differs from the archived one at least in its PE timestamp and is not
+compared. The bundle has no SBOM, and its executables did not pass the audit
+and linkage checks that the archived executables did.
+
+## MCP Registry
+
+[`server.json`](../server.json) describes the server for the Official MCP
+Registry as `io.github.ryanduguid/monthly-close-control-plane`. A manually
+dispatched workflow,
+[publish-mcp.yml](../../../.github/workflows/publish-mcp.yml), publishes a
+version only from `main`'s head and only after that version's immutable
+release lists the MCP Bundle in its `SHA256SUMS`, then reads the entry back
+from the registry. The entry has
+no package, because the registry accepts a bundle only from a release tag
+without a `/` and this component's tags are
+`monthly-close-control-plane/vMAJOR.MINOR.PATCH`. A client therefore cannot
+install the server from the entry; its website link opens this page. The
+registry's public API returns each published version at
+`https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ryanduguid%2Fmonthly-close-control-plane/versions/VERSION`.

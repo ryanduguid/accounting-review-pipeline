@@ -1,0 +1,13 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ryanduguid/monthly-close-control-plane",
+  "title": "Monthly Close Controls",
+  "description": "Read-only close review over local files: verified packs and BAS, payroll, statement and rule checks.",
+  "websiteUrl": "https://github.com/ryanduguid/accounting-review-pipeline/blob/main/packages/monthly-close-control-plane/docs/mcp-server.md",
+  "repository": {
+    "url": "https://github.com/ryanduguid/accounting-review-pipeline",
+    "source": "github",
+    "subfolder": "packages/monthly-close-control-plane"
+  },
+  "version": "1.7.1"
+}

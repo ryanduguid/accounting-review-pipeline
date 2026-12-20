@@ -26,12 +26,36 @@ The exporter's own licence (see LICENSE) does not replace MPL-2.0 for the
 bundle.
 See https://mozilla.org/MPL/2.0/.
 Native distributions must include this NOTICE, data/cacert.pem and
-data/certifi-LICENSE so recipients receive the source and its licence notice.
+data/certifi-LICENSE so recipients receive the source and its licence notice
+(the native archives carry these files, data/Python-LICENSE.txt,
+data/Rust-COPYRIGHT-library.html, data/THIRD-PARTY-LICENSES.txt and
+data/Unicode-LICENSE.txt at top level).
 
 Retry-After date parsing adapts CPython 3.15 email._parseaddr. Copyright
 2002 Python Software Foundation. The CLI formatting and date helpers also
-adapt CPython behaviour, and its Unicode data generated the character tables.
-See data/Python-LICENSE.txt.
+adapt CPython behaviour. See data/Python-LICENSE.txt.
+
+The character tables in src/tables.rs were generated through CPython 3.15
+from the Unicode Character Database, Version 17.0.0. Copyright 2025 Unicode,
+Inc. They are used under the Unicode License v3; see data/Unicode-LICENSE.txt.
+
+The executables statically include third-party Rust crates under the MIT,
+Apache-2.0, ISC, BSD-3-Clause and Unicode-3.0 licences.
+data/THIRD-PARTY-LICENSES.txt gives each licence text with the copyright
+notices of the crates the executables are built from, generated as
+RELEASING.md describes.
+
+The executables also statically include the Rust standard library, which is
+licensed under the Apache-2.0 or MIT licence with exceptions for some files.
+data/Rust-COPYRIGHT-library.html is the standard library's copyright notices
+file, unmodified, from the pinned Rust toolchain: it names the licences of the
+library's own files and gives the licence texts and notices of its third-party
+dependencies.
+
+The Linux (musl) executables also statically include musl libc 1.2.5, which
+is licensed as a whole under the MIT licence. data/THIRD-PARTY-LICENSES.txt
+ends with musl's COPYRIGHT file, unmodified, which also names the parts under
+other permissive terms.
 
 Versions released before this change keep the licences they were released with,
 including any future grants under those terms.

@@ -5,19 +5,19 @@
 <div align="center">
 
 [![Verify](https://img.shields.io/github/actions/workflow/status/ryanduguid/accounting-review-pipeline/ci.yml?branch=main&label=Verify&labelColor=000000&style=flat)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
-[![PyPI](https://img.shields.io/pypi/v/xero-trial-balance-export.svg?color=66023C&labelColor=000000&style=flat)](https://pypi.org/project/xero-trial-balance-export/)
+[![crates.io](https://img.shields.io/crates/v/xero-trial-balance-export.svg?color=66023C&labelColor=000000&style=flat)](https://crates.io/crates/xero-trial-balance-export)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-66023C?labelColor=000000&style=flat)](LICENSE)
 [![Rust 1.99](https://img.shields.io/badge/Rust-1.99-66023C?logo=rust&logoColor=E5E4E2&labelColor=000000&style=flat)](https://www.rust-lang.org/tools/install)
 
 </div>
 
-Export a validated Xero trial balance to CSV for Power BI and Excel. Version 1.0.0 supplies the native Rust commands `export-tb` and `xero-tb-auth`. Build and install them from this component directory:
+Export a validated Xero trial balance to CSV for Power BI and Excel. Version 1.0.1 supplies the native Rust commands `export-tb` and `xero-tb-auth`. Build and install them from this component directory:
 
 ```bash
 cargo install --locked --path .
 ```
 
-The Python import API is removed. The Rust release workflow is pending approval; the earlier Python distribution remains on PyPI. See [release notes](RELEASE_NOTES.md) for migration details.
+The Python import API is removed. From 1.0.0, releases are native archives for Linux, macOS and Windows on [GitHub Releases](https://github.com/ryanduguid/accounting-review-pipeline/releases), tagged `xero-trial-balance-export/v<version>`; verify one as [RELEASING.md](RELEASING.md#verify-a-release) describes. [crates.io](https://crates.io/crates/xero-trial-balance-export) also lists the native versions uploaded there by hand after their GitHub release, from 1.0.0; `cargo install --locked xero-trial-balance-export --version <version>` builds and installs both commands from a listed version. PyPI holds only the earlier Python versions, up to 0.1.15. See [release notes](RELEASE_NOTES.md) for migration details.
 
 The maintained source is under `packages/xero-trial-balance-export` in the
 Accounting Review Pipeline. The `xero-trial-balance-export` distribution,
@@ -25,9 +25,8 @@ Accounting Review Pipeline. The `xero-trial-balance-export` distribution,
 `xero-trial-balance-export-token-cache` cache format remain compatibility
 identifiers.
 
-For citation metadata, see [`CITATION.cff`](CITATION.cff), which describes this
-unreleased 1.0.0 source; to cite released software, cite the latest
-[`xero-trial-balance-export/v0.1.15` release](https://github.com/ryanduguid/accounting-review-pipeline/releases/tag/xero-trial-balance-export%2Fv0.1.15).
+For citation metadata, see [`CITATION.cff`](CITATION.cff), which describes the
+[`xero-trial-balance-export/v1.0.1` release](https://github.com/ryanduguid/accounting-review-pipeline/releases/tag/xero-trial-balance-export%2Fv1.0.1).
 The API path is read-only and cannot write to the ledger; see
 [Scope and disclaimer](#scope-and-disclaimer) and the fabricated
 [`samples/sample-output.csv`](samples/sample-output.csv) output.
@@ -59,7 +58,7 @@ Reproduce the offline movement and YTD gate with the fabricated fixtures in the 
 ## Setup
 
 1. Create an app at [developer.xero.com](https://developer.xero.com/app/manage) → New app → Web app. Redirect URI: `http://localhost:8400/callback`. The command intentionally accepts `localhost` only: it runs a local plain-HTTP callback and does not expose an OAuth listener to your LAN. Xero's free [Starter plan](https://developer.xero.com/pricing) lets an app connect up to 5 organisations, at 1,000 API calls a day each. Core allows up to 50 for A$35 a month excluding tax. An integration an accountant or bookkeeper builds for their own practice or a single client is [exempt from this pricing](https://developer.xero.com/faq/pricing-and-policy-updates), as Xero determines. (Both pages read on 4 November 2026.)
-2. Install Rust 1.99 stable, then run `cargo install --locked --path .` from this component directory.
+2. Install `export-tb` and `xero-tb-auth` from a verified GitHub release archive, or install Rust 1.99 stable and run `cargo install --locked xero-trial-balance-export --version 1.0.1` to build from crates.io once it lists 1.0.1, or `cargo install --locked --path .` from this component directory.
 3. Copy `.env.example` to `.env`, fill in the app's client ID and secret.
 4. `xero-tb-auth`: browser opens, consent, done. On Windows, `token.json` is protected immediately with current-user DPAPI. Works with Xero's free Demo Company; no paid subscription needed.
 
@@ -69,7 +68,7 @@ Reproduce the offline movement and YTD gate with the fabricated fixtures in the 
 export-tb --date 2026-06-30
 ```
 
-Options: `--tenant "name-or-id"` (name substring, or an exact `tenantId` when display names collide), `--out relative/path.csv`, `--payments-only` (cash basis), `--token-file path/to/token.json` (where the token cache lives; the flag beats the `XERO_TOKEN_FILE` environment variable, and the default is the per-user state directory: `~/.local/state/xero-trial-balance-export/token.json` on Unix, `%LOCALAPPDATA%\xero-trial-balance-export\token.json` on Windows. An existing `token.json` beside the executable takes precedence over the state default. Point `XERO_TOKEN_FILE` at an earlier Python cache to reuse it). `--out` must be a `.csv` path beneath the process working directory; absolute paths outside the working directory, `..` traversal and paths through an existing symlink that escapes that directory are rejected. A missing parent directory under `--out` is created rather than refused (`--out exports/tb.csv` makes `exports/` if it is not there), so a fetched report is never thrown away for want of a folder. `--quiet` drops the `Tenant:` line, the balance-check totals line and every written filename, in failure messages as well as successful ones, for a run whose log is not access-controlled; the default filename embeds the organisation name, so the output directory is printed instead of the path. The account count, the fact that a manifest was written and every warning still print. Default filename: `{tenant}-{tenantid8}-tb-{date}-{accrual|cash}.csv`, so the 2 bases never overwrite each other. The `{tenant}` segment is sanitised for filesystem safety; see the [Filename reference](#filename-reference) appendix for the exact rules and their edge cases.
+Options: `--tenant "name-or-id"` (name substring, or an exact `tenantId` when display names collide), `--out relative/path.csv`, `--payments-only` (cash basis), `--version` (prints the command name and version, such as `export-tb 1.0.1`, and exits; `xero-tb-auth --version` works the same way), `--token-file path/to/token.json` (where the token cache lives; the flag beats the `XERO_TOKEN_FILE` environment variable, and the default is the per-user state directory: `~/.local/state/xero-trial-balance-export/token.json` on Unix, `%LOCALAPPDATA%\xero-trial-balance-export\token.json` on Windows. An existing `token.json` beside the executable takes precedence over the state default. Point `XERO_TOKEN_FILE` at an earlier Python cache to reuse it). `--out` must be a `.csv` path beneath the process working directory; absolute paths outside the working directory, `..` traversal and paths through an existing symlink that escapes that directory are rejected. A missing parent directory under `--out` is created rather than refused (`--out exports/tb.csv` makes `exports/` if it is not there), so a fetched report is never thrown away for want of a folder. `--quiet` drops the `Tenant:` line, the balance-check totals line and every written filename, in failure messages as well as successful ones, for a run whose log is not access-controlled; the default filename embeds the organisation name, so the output directory is printed instead of the path. The account count, the fact that a manifest was written and every warning still print. Default filename: `{tenant}-{tenantid8}-tb-{date}-{accrual|cash}.csv`, so the 2 bases never overwrite each other. The `{tenant}` segment is sanitised for filesystem safety; see the [Filename reference](#filename-reference) appendix for the exact rules and their edge cases.
 
 `--date` is an as-at date, not a range. Xero's `Reports/TrialBalance` endpoint takes
 only `date` and `paymentsOnly`, so this tool reproduces the `Trial Balance` report and

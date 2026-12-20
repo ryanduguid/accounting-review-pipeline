@@ -1,0 +1,56 @@
+# cargo-about configuration for data/THIRD-PARTY-LICENSES.txt: the licence
+# texts and copyright notices of the crates the executables are built from
+# for the 6 native release targets, followed by musl's COPYRIGHT from
+# about.hbs. RELEASING.md gives the command; CI fails when the committed file
+# differs from its output.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# This crate's own terms are in LICENSE and NOTICE.
+private = { ignore = true, registries = ["crates-io"] }
+# Where a crate offers a choice, the first of these it offers. winx is
+# offered only under Apache-2.0 with the LLVM exception, and ryu under
+# Apache-2.0 or BSL-1.0.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+]
+
+# The clarifications below use each crate's own licence file where the scan
+# does not recognise it. After an update, a clarification whose checksum no
+# longer matches draws only a warning from cargo-about, which then substitutes
+# a standard licence text without the crate's copyright lines; the CI check and
+# the command in RELEASING.md treat any warning as a failure.
+
+[ryu.clarify]
+license = "Apache-2.0 OR BSL-1.0"
+
+[[ryu.clarify.files]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+# The windows crates share one MIT file, named license-mit.
+[windows-link.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-link.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[windows-sys.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-sys.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"

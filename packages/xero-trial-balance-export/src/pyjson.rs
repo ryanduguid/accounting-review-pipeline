@@ -11,8 +11,15 @@ use num_bigint::BigInt;
 use num_traits::{FromPrimitive, ToPrimitive};
 
 /// A Python `str`: Unicode code points, possibly including lone surrogates.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PyStr(pub Vec<u32>);
+
+/// A token is a `PyStr`, so `Debug` shows only its length.
+impl std::fmt::Debug for PyStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PyStr(len {})", self.0.len())
+    }
+}
 
 impl From<&str> for PyStr {
     fn from(text: &str) -> PyStr {
@@ -46,7 +53,7 @@ impl PyStr {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Json {
     Null,
     Bool(bool),
@@ -55,6 +62,22 @@ pub enum Json {
     Str(PyStr),
     Array(Vec<Json>),
     Object(Vec<(PyStr, Json)>),
+}
+
+/// A token response is a `Json`, so `Debug` shows its shape only: the variant
+/// and, for a string or container, its length. No key or value is shown.
+impl std::fmt::Debug for Json {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Json::Null => f.write_str("Null"),
+            Json::Bool(_) => f.write_str("Bool"),
+            Json::Int(_) => f.write_str("Int"),
+            Json::Float(_) => f.write_str("Float"),
+            Json::Str(text) => write!(f, "Str(len {})", text.0.len()),
+            Json::Array(items) => write!(f, "Array(len {})", items.len()),
+            Json::Object(pairs) => write!(f, "Object(len {})", pairs.len()),
+        }
+    }
 }
 
 impl Json {
@@ -888,6 +911,51 @@ mod tests {
         let mismatch_count = wrong.len();
         let examples = &wrong[..mismatch_count.min(10)];
         assert!(examples.is_empty(), "{mismatch_count} wrong: {examples:?}");
+    }
+
+    #[test]
+    fn debug_shows_shape_without_any_string() {
+        #[derive(Debug)]
+        #[expect(dead_code, reason = "read only through Debug")]
+        struct Holder {
+            tokens: Json,
+        }
+        let token = "fake-access-token-q7";
+        let value = loads(&format!(
+            r#"{{"access_token":"{token}","nested":[{{"{token}":["{token}",1,1.5,true,null]}}]}}"#
+        ))
+        .unwrap();
+        let holder = Holder {
+            tokens: value.clone(),
+        };
+        let held: crate::Result<Json> = Ok(value.clone());
+        let duplicate = LoadError::DuplicateKey(PyStr::from(token));
+        for shown in [
+            format!("{value:?}"),
+            format!("{value:#?}"),
+            format!("{holder:?}"),
+            format!("{holder:#?}"),
+            format!("{held:?}"),
+            format!("{held:#?}"),
+            format!("{duplicate:?}"),
+            format!("{duplicate:#?}"),
+        ] {
+            assert!(!shown.contains(token), "{shown}");
+        }
+        let every = vec![
+            Json::str(token),
+            Json::int(1),
+            Json::Float(1.5),
+            Json::Bool(true),
+            Json::Null,
+            Json::Array(vec![Json::str(token)]),
+            value,
+        ];
+        assert_eq!(
+            format!("{every:?}"),
+            "[Str(len 20), Int, Float, Bool, Null, Array(len 1), Object(len 2)]"
+        );
+        assert_eq!(format!("{duplicate:?}"), "DuplicateKey(PyStr(len 20))");
     }
 
     #[test]
