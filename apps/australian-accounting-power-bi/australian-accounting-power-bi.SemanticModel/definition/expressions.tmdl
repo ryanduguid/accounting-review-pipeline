@@ -350,7 +350,7 @@ expression Source_Fact_PayrollSuper = ```
 	    EstimateBasis = Table.AddColumn(Regime, "EstimateBasis", each
 	        if [PayDate] < #date(2026, 7, 1) then "Quarterly sample: no SGC assessment"
 	        else if [PayDate] <= #date(2026, 12, 31) and [StatutoryDueDate] >= #date(2026, 12, 24) then "Calendar review: part-day holidays"
-	        else if [FundReceiptDate] > #date(2026, 12, 31) then "Projected GIC: full receipt assumed"
+	        else if [FundReceiptDate] > #date(2027, 3, 31) then "Projected GIC: full receipt assumed"
 	        else "Published GIC: full receipt assumed", type text)
 	in
 	    if not Table.IsEmpty(Table.SelectRowsWithErrors(TypedTable)) then

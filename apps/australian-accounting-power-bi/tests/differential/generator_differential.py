@@ -11,7 +11,7 @@
 The end-to-end check runs the Python script from a scratch application directory and
 the Rust binary in place, then compares exit codes, stdout (with each samples
 directory normalised) and the six files byte for byte after the pinned legacy
-identifier migration. The function check sends
+rate and identifier updates. The function check sends
 generated requests to the payday oracle and compares notional earnings, business-day
 offsets, calendar refusals and GIC rate selection with the Python functions,
 including a replaced December-quarter rate as the Python suite patches it.
@@ -27,7 +27,7 @@ import tempfile
 from decimal import Decimal
 from pathlib import Path
 
-from legacy_fixture_migration import GENERATOR_SHA256, load_generator, migrate_samples, require_hash
+from legacy_fixture_migration import GENERATOR_SHA256, load_generator, require_hash
 
 APP = Path(__file__).resolve().parents[2]
 FILES = ("sample-entities.csv", "sample-chart-of-accounts.csv", "sample-general-ledger.csv", "sample-budgets.csv",
@@ -40,7 +40,10 @@ def end_to_end(script: Path, binary: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="pbi-generator-") as scratch:
         tools = Path(scratch) / "app" / "tools"
         tools.mkdir(parents=True)
-        shutil.copy2(script, tools / "generate_fixtures.py")
+        here = Path(__file__).parent
+        shutil.copy2(script, tools / "_frozen_generate_fixtures.py")
+        shutil.copy2(here / "legacy_generator_adapter.py", tools / "generate_fixtures.py")
+        shutil.copy2(here / "legacy_fixture_migration.py", tools / "legacy_fixture_migration.py")
         python = subprocess.run([sys.executable, "-B", str(tools / "generate_fixtures.py"), "ignored", "--flag"],
                                 capture_output=True)
         rust = subprocess.run([str(binary), "ignored", "--flag"], capture_output=True)
@@ -51,7 +54,6 @@ def end_to_end(script: Path, binary: Path) -> list[str]:
         rust_out = rust.stdout.replace(str(rust_samples).encode(), b"<samples>")
         if python_out != rust_out or python.stderr != rust.stderr:
             problems.append(f"output {python_out!r} {python.stderr!r} != {rust_out!r} {rust.stderr!r}")
-        migrate_samples(python_samples)
         for name in FILES:
             if (python_samples / name).read_bytes() != (rust_samples / name).read_bytes():
                 problems.append(f"{name} differs")

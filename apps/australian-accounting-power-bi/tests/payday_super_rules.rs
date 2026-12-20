@@ -192,12 +192,15 @@ fn new_holiday_boundaries_and_calendar_ceiling() {
 }
 
 #[test]
-fn published_october_gic_rate_and_future_projection() {
+fn published_gic_rates_and_future_projection() {
     let rates = GicRates::published();
     assert_eq!(*rates.annual_rate(Date::new(2026, 10, 1)), d("0.1151"));
     assert!(rates.is_published(Date::new(2026, 12, 31)));
-    assert_eq!(*rates.annual_rate(Date::new(2027, 1, 1)), d("0.1151"));
-    assert!(!rates.is_published(Date::new(2027, 1, 1)));
+    assert_eq!(*rates.annual_rate(Date::new(2027, 1, 1)), d("0.1193"));
+    assert!(rates.is_published(Date::new(2027, 1, 1)));
+    assert!(rates.is_published(Date::new(2027, 3, 31)));
+    assert!(!rates.is_published(Date::new(2027, 4, 1)));
+    assert_eq!(*rates.annual_rate(Date::new(2027, 4, 1)), d("0.1193"));
 }
 
 /// TAA 1953 s 8AAD divides the annual rate by the days in the calendar year, leap years included.

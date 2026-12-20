@@ -334,6 +334,14 @@ def prepare(scratch: Path, python_tests: Path, generator: Path) -> Path:
     shutil.copytree(REPO / CONTRACT, root / CONTRACT)
     for module in MODULES:
         shutil.copy2(python_tests / f"{module}.py", root / APP_PATH / "tests" / f"{module}.py")
+    # Adapt only the superseded rate assertions in the hash-checked scratch copy.
+    payday = root / APP_PATH / "tests" / "test_payday_super_rules.py"
+    source = payday.read_text(encoding="utf-8")
+    source = source.replace("published_october_gic_rate_and_future_projection", "published_gic_rates_and_future_projection")
+    source = source.replace('2027, 1, 1)), Decimal("0.1151")', '2027, 1, 1)), Decimal("0.1193")')
+    source = source.replace("assertFalse(gic_rate_is_published(datetime.date(2027, 1, 1)))",
+                            "assertFalse(gic_rate_is_published(datetime.date(2027, 4, 1)))")
+    payday.write_text(source, encoding="utf-8")
     tools = root / APP_PATH / "tools"
     shutil.copy2(generator, tools / "_frozen_generate_fixtures.py")
     here = Path(__file__).resolve().parent

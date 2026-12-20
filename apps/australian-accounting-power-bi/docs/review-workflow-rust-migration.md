@@ -80,9 +80,10 @@ does not establish complete equivalence to every removed Python test method.
 The retained generator and structural comparison scripts in `tests/differential/`
 use Python baseline `73f2a4383d8e9810480c45dcd7daea4eb795aed6` and remain
 separate checks. `legacy_fixture_migration.py` pins the unchanged Python generator,
-all 7 frozen suites and all 6 legacy generator outputs. Its only translations are
-the approved ABN, blank ACNs and fabricated fund identifiers/names; hashes pin the
-complete resulting files. Every other byte remains comparable. The structural
+all 7 frozen suites and all 6 generator outputs. The adapter supplies the January
+to March 2027 GIC rate and carries it forward for projections before the Python
+generator runs. Hashes pin the outputs before and after the approved ABN, blank
+ACNs and fabricated fund identifiers and names replace the legacy values. Every other byte remains comparable. The structural
 harness also runs and reports the new ABS title assertion separately from the
 paired Python/Rust assertions, including its pristine result and mutation failures. Microsoft PBIR validation
 checks report structure. Power BI Desktop refresh, screen-reader acceptance,

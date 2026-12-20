@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-"""The approved identifier-only delta from the frozen 73f2a438 Python oracle.
+"""Identifier and quarterly rate updates from the frozen 73f2a438 Python oracle.
 
 Hashes bind both sides. No expected bytes come from the application under test,
 so a damaged current fixture cannot become its own regeneration expectation.
@@ -10,6 +10,7 @@ so a damaged current fixture cannot become its own regeneration expectation.
 
 import hashlib
 import importlib.util
+from decimal import Decimal
 from pathlib import Path
 
 GENERATOR_SHA256 = "f248d725405ac65963b56965aa9d90ea0c003d13fc99b246b8a2996f966f539f"
@@ -27,12 +28,12 @@ LEGACY_SHA256 = {
     "sample-chart-of-accounts.csv": "a7dd1c84db220a8990deb4b85a9203e65c4b29ab6043b45b870ec122272634c6",
     "sample-general-ledger.csv": "1e4e6d9f72ef7602e8ee0aceb3b38ec2ca33524af59b0dc23e236a82e7b162a1",
     "sample-budgets.csv": "3c6aeba76a83014c3fefab57680682362dd7dc02730da44e8300e44d9899cf1c",
-    "sample-payroll-super.csv": "c914894cd7ce27b9df9448807950ab7df9e280b705f059f27e46aafd569d5532",
+    "sample-payroll-super.csv": "a9dcfec12f1914dd514e8fe4a5930771d0020704bf74fcb0ddff280a665122ff",
     "sample-ato-benchmarks.csv": "13c58ee6f0faed16b1af4aa631c2798b1540dfc3cf4a65d6ea565ca270333744",
 }
 CURRENT_SHA256 = LEGACY_SHA256 | {
     "sample-entities.csv": "2c38e72f7930edf6cc6cbe33a0eb491c7c754bb510483226a40cc529aa328775",
-    "sample-payroll-super.csv": "b069307b6b002d107ee313873c4bcb47f9b7b83d800169c8e3324825eaa5652d",
+    "sample-payroll-super.csv": "6228352406b8e9a84685e073a43a97cbd86403632b3a3f3ebc70204602c4758c",
 }
 REPLACEMENTS = {
     "sample-entities.csv": (
@@ -58,6 +59,9 @@ def load_generator(script: Path):
     spec = importlib.util.spec_from_file_location("_frozen_generate_fixtures", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # Supply the ATO January-March 2027 rate to the frozen arithmetic.
+    module.GIC_PUBLISHED_RATES[2027, 1] = Decimal("0.1193")
+    module.GIC_PROJECTED_RATE = module.GIC_PUBLISHED_RATES[2027, 1]
     return module
 
 
