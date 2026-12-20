@@ -1,3 +1,25 @@
+# v1.0.1
+
+Version 1.0.1 adds the missing licence notices to the native archives and corrects the documentation. Neither `export-tb` nor `xero-tb-auth` changes behaviour: apart from the version number, the source, dependencies and lock file are those of 1.0.0.
+
+## Licence notices
+
+- Each archive now also holds `Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt`, beside `LICENSE`, `NOTICE`, `README.md`, `cacert.pem`, `certifi-LICENSE` and `Python-LICENSE.txt`. `THIRD-PARTY-LICENSES.txt` gives the licence texts and copyright notices of the Rust crates built into the commands, followed by musl's `COPYRIGHT` for the Linux builds. `Rust-COPYRIGHT-library.html` is the Rust standard library's copyright notices file, unmodified. `Unicode-LICENSE.txt` covers the Unicode Character Database 17.0.0 data behind the character tables. The source archives and the crates.io package carry the same files under `data/`. Keep these files with the commands when you copy or redistribute them.
+- `NOTICE` is corrected. It names every licence file the archives carry and records the licences of the third-party crates, the Rust standard library and, in the Linux builds, musl libc 1.2.5. The character tables are now credited to the Unicode Character Database under the Unicode License v3; 1.0.0's `NOTICE` attributed that data to CPython.
+
+## Documentation
+
+- The 1.0.0 notes shipped in the 1.0.0 archives and crate say that 1.0.0 is not published to PyPI or crates.io. 1.0.0 is on crates.io; the copy of those notes below is corrected.
+- The README gives the crates.io install command, cites this release in place of the Python 0.1.15 release, and shows a crates.io badge in place of the PyPI badge.
+- `RELEASING.md` lists the archive contents, says how to regenerate and check the licence files, and records that a crates.io upload is made by hand from the signed tag after the GitHub release, once the owner approves it.
+
+## Install
+
+- Download the archive for your platform from the `xero-trial-balance-export/v1.0.1` GitHub release: `xero-trial-balance-export-1.0.1-<target>.tar.gz` for Linux (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) and macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), or `xero-trial-balance-export-1.0.1-<target>.zip` for Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`). Verify it as [RELEASING.md](RELEASING.md#verify-a-release) describes before extracting it, then replace both commands on your PATH. `export-tb --version` prints `export-tb 1.0.1`.
+- The token cache, `.env` settings and CSV and manifest formats carry over from 1.0.0 unchanged.
+- Once [crates.io](https://crates.io/crates/xero-trial-balance-export) lists 1.0.1, `cargo install --locked xero-trial-balance-export --version 1.0.1` builds and installs both commands. To build from source instead, run `cargo install --locked --path .` from `packages/xero-trial-balance-export`.
+- 1.0.1 is not uploaded to PyPI. `pip install xero-trial-balance-export` installs the retired Python 0.1.15, not these commands.
+
 # v1.0.0
 
 Version 1.0.0 replaces the Python 0.1.x exporter with native `export-tb` and `xero-tb-auth` commands. The command names, CSV columns and token cache carry over; the Python import API and the direct `.py` entrypoints are removed.

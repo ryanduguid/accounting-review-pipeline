@@ -142,7 +142,7 @@ From `monthly-close-control-plane/v1.7.0`, each release tag ships the installers
 
 `SHA256SUMS` checks download integrity against the release asset list whilst publisher provenance authentication comes from GitHub's immutable-release and build provenance attestations. Pass `--verify-attestation` (`sh packages/monthly-close-control-plane/install.sh --verify-attestation`) or `-VerifyAttestation` (`.\packages\monthly-close-control-plane\install.ps1 -VerifyAttestation`) with the GitHub CLI (`gh`) to verify GitHub provenance attestations for both `SHA256SUMS` and the archive before extraction, or run the full commit-pinned recipe in [RELEASING.md](packages/monthly-close-control-plane/RELEASING.md#verify-a-release).
 
-Install the Xero exporter's `export-tb` and `xero-tb-auth` from its `xero-trial-balance-export/v1.0.0` release or from crates.io, as [its README](packages/xero-trial-balance-export/README.md) describes. For another platform, or for the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
+Install the Xero exporter's `export-tb` and `xero-tb-auth` from a `xero-trial-balance-export/v*` GitHub release or from crates.io, as [its README](packages/xero-trial-balance-export/README.md) describes. For another platform, or for the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
 
 ## Reproduce the sample pack
 
@@ -182,7 +182,7 @@ The canonical GitHub repository is
 
 | Component | Directory | Identity | Source version | Latest release |
 |---|---|---|---|---|
-| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.0 | 1.0.0, native, GitHub release and crates.io |
+| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.1 | 1.0.0, native, GitHub release and crates.io |
 | Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.3.1 | 1.3.1, native, GitHub release |
 | Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.7.0 | 1.7.0, native, GitHub release |
 | Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | Rust binary `elizabeth-anne-alexander`; the released Python distribution imports `elizabeth_anne_alexander` | 1.0.0 (unreleased) | 0.2.6, Python, PyPI |
