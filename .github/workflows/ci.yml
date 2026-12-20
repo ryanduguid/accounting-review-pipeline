@@ -136,61 +136,74 @@ jobs:
         with:
           tool: cargo-about@0.9.3
           fallback: none
-      # The native release archives ship this file, so a Cargo.lock change
-      # that leaves it stale fails here (RELEASING.md gives the command).
-      # cargo-about only warns when a clarification's checksum no longer
-      # matches, then substitutes a standard licence text without the crate's
-      # copyright lines, so any warning or template placeholder fails too. A
-      # clean run prints nothing; the level tags are coloured, so the bare
-      # words are matched.
-      - name: Check the exporter's third-party licence notices
+      # Each package with an about.toml ships data/THIRD-PARTY-LICENSES.txt and
+      # data/Rust-COPYRIGHT-library.html in its native release archives, so a
+      # Cargo.lock or toolchain change that leaves either stale fails here
+      # (the package's RELEASING.md gives the commands). cargo-about only warns
+      # when a clarification's checksum no longer matches, then substitutes a
+      # standard licence text without the crate's copyright lines, so any
+      # warning or template placeholder fails too. A clean run prints nothing;
+      # the level tags are coloured, so the bare words are matched. The pinned
+      # toolchain compiles the standard library, and musl libc on the Linux
+      # targets, into the executables, so their notices must match what it
+      # ships. Errexit does not apply inside the function, so each command
+      # returns on failure itself; one failed package fails the job after the
+      # others are checked.
+      - name: Check the native packages' third-party licence notices
         shell: bash
         run: |
           set -euo pipefail
-          cd packages/xero-trial-balance-export
-          generated="$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
-          messages="$RUNNER_TEMP/cargo-about.log"
-          cargo fetch --locked
-          status=0
-          cargo about generate --frozen --fail -o "$generated" about.hbs 2> "$messages" || status=$?
-          cat "$messages" >&2
-          if [[ "$status" -ne 0 ]] || grep -q -e WARN -e ERROR "$messages"; then
-            echo "::error file=packages/xero-trial-balance-export/about.toml::cargo-about failed or warned; update about.toml as RELEASING.md describes"
+          config_list="$RUNNER_TEMP/notice-configs"
+          git ls-files -z -- '**/about.toml' > "$config_list"
+          if [[ ! -s "$config_list" ]]; then
+            echo "No tracked about.toml files found" >&2
             exit 1
           fi
-          if grep -qiF -e '<year>' -e '<owner>' "$generated"; then
-            echo "::error file=packages/xero-trial-balance-export/about.toml::a licence text holds a template placeholder instead of a crate's own notice"
-            exit 1
-          fi
-          if ! cmp -s "$generated" data/THIRD-PARTY-LICENSES.txt; then
-            diff -u data/THIRD-PARTY-LICENSES.txt "$generated" | head -n 200 || true
-            echo "::error file=packages/xero-trial-balance-export/data/THIRD-PARTY-LICENSES.txt::regenerate it as RELEASING.md describes"
-            exit 1
-          fi
-      # The pinned toolchain compiles the standard library, and musl libc on
-      # the Linux targets, into the executables, so a toolchain change fails
-      # here until their notices match what it ships (RELEASING.md).
-      - name: Check the exporter's standard library and musl notices
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd packages/xero-trial-balance-export
-          sysroot="$(rustc --print sysroot)"
-          if ! cmp "$sysroot/share/doc/rust/COPYRIGHT-library.html" data/Rust-COPYRIGHT-library.html; then
-            echo "::error file=packages/xero-trial-balance-export/data/Rust-COPYRIGHT-library.html::copy it from the pinned toolchain as RELEASING.md describes"
-            exit 1
-          fi
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            mkdir -p "$RUNNER_TEMP/musl-$target"
-            (cd "$RUNNER_TEMP/musl-$target" && ar x "$sysroot/lib/rustlib/$target/lib/self-contained/libc.a" version.lo)
-            version="$(readelf -p .rodata.__libc_version "$RUNNER_TEMP/musl-$target/version.lo" | sed -n 's/^ *\[ *0\] *//p')"
-            echo "$target bundles musl ${version:-of an unknown version}"
-            if [[ -z "$version" ]] || ! grep -qxF "musl libc $version" data/THIRD-PARTY-LICENSES.txt; then
-              echo "::error file=packages/xero-trial-balance-export/about.hbs::update musl's COPYRIGHT and version as RELEASING.md describes"
-              exit 1
+          check_notices() {
+            local package="$1" work="$RUNNER_TEMP/notices/$1" status=0 sysroot target version
+            mkdir -p "$work" && cd "$package" || return 1
+            cargo fetch --locked || return 1
+            cargo about generate --frozen --fail -o "$work/THIRD-PARTY-LICENSES.txt" about.hbs 2> "$work/cargo-about.log" || status=$?
+            cat "$work/cargo-about.log" >&2
+            if [[ "$status" -ne 0 ]] || grep -q -e WARN -e ERROR "$work/cargo-about.log"; then
+              echo "::error file=$package/about.toml::cargo-about failed or warned; update about.toml as RELEASING.md describes"
+              return 1
             fi
-          done
+            if grep -qiF -e '<year>' -e '<owner>' "$work/THIRD-PARTY-LICENSES.txt"; then
+              echo "::error file=$package/about.toml::a licence text holds a template placeholder instead of a crate's own notice"
+              return 1
+            fi
+            if ! cmp -s "$work/THIRD-PARTY-LICENSES.txt" data/THIRD-PARTY-LICENSES.txt; then
+              diff -u data/THIRD-PARTY-LICENSES.txt "$work/THIRD-PARTY-LICENSES.txt" | head -n 200 || true
+              echo "::error file=$package/data/THIRD-PARTY-LICENSES.txt::regenerate it as RELEASING.md describes"
+              return 1
+            fi
+            sysroot="$(rustc --print sysroot)" || return 1
+            if ! cmp "$sysroot/share/doc/rust/COPYRIGHT-library.html" data/Rust-COPYRIGHT-library.html; then
+              echo "::error file=$package/data/Rust-COPYRIGHT-library.html::copy it from the pinned toolchain as RELEASING.md describes"
+              return 1
+            fi
+            rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl || return 1
+            for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+              mkdir -p "$work/musl-$target" || return 1
+              (cd "$work/musl-$target" && ar x "$sysroot/lib/rustlib/$target/lib/self-contained/libc.a" version.lo) || return 1
+              version="$(readelf -p .rodata.__libc_version "$work/musl-$target/version.lo" | sed -n 's/^ *\[ *0\] *//p')"
+              echo "$target bundles musl ${version:-of an unknown version}"
+              if [[ -z "$version" ]] || ! grep -qxF "musl libc $version" data/THIRD-PARTY-LICENSES.txt; then
+                echo "::error file=$package/about.hbs::update musl's COPYRIGHT and version as RELEASING.md describes"
+                return 1
+              fi
+            done
+          }
+          status=0
+          while IFS= read -r -d '' config; do
+            package="$(dirname "$config")"
+            echo "Checking $package"
+            if ! (check_notices "$package") < /dev/null; then
+              status=1
+            fi
+          done < "$config_list"
+          exit "$status"
       # pipeline-gates needs this job, so the workflow and script lints block too.
       - name: Download and verify shellcheck and actionlint
         shell: bash

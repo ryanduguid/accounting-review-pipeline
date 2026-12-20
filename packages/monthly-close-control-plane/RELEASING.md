@@ -54,7 +54,7 @@ audits the embedded dependency list against RustSec, then publishes 17 assets:
 | --- | --- |
 | `monthly-close-control-plane-<version>.zip`, `.tar.gz` | deterministic source archives |
 | `monthly-close-control-plane-<version>.spdx.json` | SPDX SBOM of the source |
-| `monthly-close-control-plane-<version>-x86_64-unknown-linux-musl.tar.gz`, `aarch64-unknown-linux-musl.tar.gz` | static Linux `close-control` with `LICENSE`, `NOTICE` and `README.md` |
+| `monthly-close-control-plane-<version>-x86_64-unknown-linux-musl.tar.gz`, `aarch64-unknown-linux-musl.tar.gz` | static Linux `close-control` with `LICENSE`, `NOTICE`, `README.md` and the licence files under [Third-party licence notices](#third-party-licence-notices) |
 | `monthly-close-control-plane-<version>-x86_64-unknown-linux-musl.spdx.json`, `aarch64-unknown-linux-musl.spdx.json` | SBOMs of the Linux executables |
 | `monthly-close-control-plane-<version>-x86_64-apple-darwin.tar.gz`, `aarch64-apple-darwin.tar.gz` | macOS `close-control` with the same documents |
 | `monthly-close-control-plane-<version>-x86_64-apple-darwin.spdx.json`, `aarch64-apple-darwin.spdx.json` | SBOMs of the macOS executables |
@@ -71,6 +71,75 @@ build without either variable, record `unknown`.
 
 If any gate fails, inspect it before touching the tag or draft. An existing
 release is never replaced; cut a new version instead.
+
+## Third-party licence notices
+
+Each native archive must include `LICENSE`, `NOTICE`, `README.md`,
+`Python-LICENSE.txt`, `Rust-COPYRIGHT-library.html`,
+`THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt` beside `close-control`
+(`close-control.exe` on Windows). The caller lists `data/Python-LICENSE.txt`,
+`data/Rust-COPYRIGHT-library.html`, `data/THIRD-PARTY-LICENSES.txt` and
+`data/Unicode-LICENSE.txt` as `data-files`. The workflow ships each beside the
+executable under its file name, and refuses an archive whose copy differs
+from the tagged file. The source archives keep them under `data/`.
+`install.sh` and `install.ps1` accept these 4 files in an archive, refuse any
+other unexpected member and install only the executable. An installer from a
+release before these files were added refuses an archive that carries them:
+it stops with `Unexpected archive member rejected`. Each installer installs
+its own pinned version by default, so this happens only when an older
+installer is given a newer version with `--version` or `-Version`. The
+release notes of the first release with these archives must say to use that
+release's installer.
+
+`THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
+crates the executables are built from for the 6 release targets, followed by
+musl's `COPYRIGHT`. cargo-about generates it from `Cargo.lock` with
+`about.toml` and `about.hbs`. The `dependency-audit` CI job fails when the
+committed file differs, when cargo-about warns, or when a licence text keeps a
+template placeholder such as `<year>`. After any change to `Cargo.lock`,
+`about.toml` or `about.hbs`, regenerate it from this directory with cargo-about
+0.9.3:
+
+```bash
+cargo install cargo-about@0.9.3 --locked --features cli
+cargo fetch --locked
+messages="$(mktemp)"
+cargo about generate --frozen --fail -o data/THIRD-PARTY-LICENSES.txt about.hbs 2> "$messages"
+echo "exit $?"; cat "$messages"
+grep -e WARN -e ERROR "$messages"
+grep -iF -e '<year>' -e '<owner>' data/THIRD-PARTY-LICENSES.txt
+```
+
+Commit the file only if the generator exits 0 and neither `grep` prints
+anything. A clarification in `about.toml` whose checksum no longer matches
+draws only a `[WARN]` line, and cargo-about then substitutes a standard licence
+text without the crate's copyright lines; read the crate's new licence file
+before updating the clarification. A crate with no licence that `accepted`
+allows fails generation.
+
+`Rust-COPYRIGHT-library.html` is the unmodified
+`share/doc/rust/COPYRIGHT-library.html` that the `rustc` component of the
+toolchain pinned in `rust-toolchain.toml` installs under its sysroot. The musl
+section at the end of `about.hbs` holds the `COPYRIGHT` file of the musl
+release that the pinned toolchain bundles for its musl targets. The
+`dependency-audit` job compares the HTML file with the pinned toolchain's copy
+and reads the musl version from that toolchain's self-contained `libc.a`, so a
+toolchain change fails it until both are current. After changing
+`rust-toolchain.toml`, run from this directory:
+
+```bash
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" data/Rust-COPYRIGHT-library.html
+```
+
+If the job reports another musl version, replace the text after the musl
+heading in `about.hbs` with that release's `COPYRIGHT` from
+<https://musl.libc.org/releases/>, update the version in the heading and the
+version in `NOTICE`, then regenerate `THIRD-PARTY-LICENSES.txt`.
+`Python-LICENSE.txt` is CPython's licence, for the code that `NOTICE` names as
+ported from or adapting CPython.
+`Unicode-LICENSE.txt` covers the Unicode Character Database 17.0.0 data behind
+`src/tables.rs`; update it when the tables are regenerated from a newer Unicode
+version.
 
 ## Verify a release
 
@@ -103,7 +172,13 @@ gh release verify-asset "$tag" "$asset" -R "$repo"
 
 Verify `SHA256SUMS` before trusting a digest it lists, expect `true` from the
 immutability check, and fail closed on any mismatch. A checksum alone, or an
-attestation check without the pins, is not enough.
+attestation check without the pins, is not enough. For a release cut after
+the licence files were added, then unpack the archive and confirm that it holds
+`close-control`, `LICENSE`, `NOTICE`, `README.md`, `Python-LICENSE.txt`,
+`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
+`Unicode-LICENSE.txt`, and that each licence file equals its copy under
+`data/` at the tag. Earlier archives hold only the executable, `LICENSE`,
+`NOTICE` and `README.md`.
 
 Version 1.0.0 replaces the Python runtime and import API with the close-control
 Rust binary. Existing Python tags and artefacts remain historical records.

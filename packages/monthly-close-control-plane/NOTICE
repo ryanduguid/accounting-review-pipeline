@@ -12,5 +12,42 @@ material or in the Appropriate Legal Notices displayed by works containing
 it. The attribution may be reworded to reflect modifications. Ryan Duguid
 asks, but does not require, that it link to https://github.com/ryanduguid/accounting-review-pipeline.
 
+The native archives carry data/Python-LICENSE.txt,
+data/Rust-COPYRIGHT-library.html, data/THIRD-PARTY-LICENSES.txt and
+data/Unicode-LICENSE.txt at top level, beside the close-control executable.
+
+src/decimal.rs ports the arithmetic of CPython 3.15 Lib/_pydecimal.py,
+rewritten in Rust for the subset this command uses. Copyright (c) 2004 Python
+Software Foundation. All rights reserved.
+
+src/pycsv.rs ports the CSV reader of CPython 3.15 Modules/_csv.c, rewritten
+in Rust for the subset this command uses, and the command-line, JSON, text
+and date helpers adapt CPython behaviour. Copyright (c) 2001 Python Software
+Foundation; All Rights Reserved.
+
+See data/Python-LICENSE.txt.
+
+The character tables in src/tables.rs were generated through CPython 3.15
+from the Unicode Character Database, Version 17.0.0. Copyright 2025 Unicode,
+Inc. They are used under the Unicode License v3; see data/Unicode-LICENSE.txt.
+
+The executables statically include third-party Rust crates under the MIT
+and Apache-2.0 licences; winx is under Apache-2.0 with the LLVM exception.
+data/THIRD-PARTY-LICENSES.txt gives each licence text with the copyright
+notices of the crates the executables are built from, generated as
+RELEASING.md describes.
+
+The executables also statically include the Rust standard library, which is
+licensed under the Apache-2.0 or MIT licence with exceptions for some files.
+data/Rust-COPYRIGHT-library.html is the standard library's copyright notices
+file, unmodified, from the pinned Rust toolchain: it names the licences of the
+library's own files and gives the licence texts and notices of its third-party
+dependencies.
+
+The Linux (musl) executables also statically include musl libc 1.2.5, which
+is licensed as a whole under the MIT licence. data/THIRD-PARTY-LICENSES.txt
+ends with musl's COPYRIGHT file, unmodified, which also names the parts under
+other permissive terms.
+
 Versions released before this change keep the licences they were released with,
 including any future grants under those terms.
