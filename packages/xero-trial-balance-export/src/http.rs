@@ -158,7 +158,8 @@ impl NativeHttp {
                     .headers()
                     .get("Location")
                     .and_then(|v| v.to_str().ok())
-                    .map(crate::redact::url)
+                    .and_then(|v| response.url().join(v).ok())
+                    .map(|url| crate::redact::url(url.as_str()))
                     .map_or_else(String::new, |url| format!(" to {url}"));
                 return Err(Failure::message(format!(
                     "error: the Xero token endpoint answered HTTP {status}{target}; the redirect was not followed and nothing was sent there."
@@ -948,9 +949,25 @@ mod tests {
         };
         let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut accepted = listener.accept();
+            while accepted
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(5));
+                accepted = listener.accept();
+            }
+            let (mut socket, _) = accepted.expect("synthetic token accept");
+            // Winsock inherits the listener's nonblocking mode on accept.
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut reader = BufReader::new(socket.try_clone().unwrap());
             let (mut request, mut line, mut length) = (String::new(), String::from("start"), 0);
             while !matches!(line.as_str(), "" | "\r\n") {
@@ -1023,17 +1040,41 @@ mod tests {
                         "error: the Xero token endpoint answered HTTP 307{shown}; the redirect was not followed and nothing was sent there.\n"
                     )
                 );
-                for secret in [
-                    query,
-                    "fake-auth-code",
-                    "fake-refresh-token",
-                    "fake-client-secret",
-                    "synthetic-secret",
-                ] {
-                    assert!(!failure.stderr.contains(secret), "{}", failure.stderr);
-                }
             }
         }
+    }
+
+    #[test]
+    fn a_refused_token_redirect_hides_a_password_in_any_location_form() {
+        for location in [
+            "//synthetic-user:fake-pw-q9@redirect.invalid/",
+            "https:/synthetic-user:fake-pw-q9@redirect.invalid",
+            r"https:\\synthetic-user:fake-pw-q9@redirect.invalid",
+        ] {
+            let reply = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let failure = answer_token_post(reply, &FAKE_FORMS[1]).0.err().unwrap();
+            assert!(!failure.stderr.contains("fake-pw-q9"), "{}", failure.stderr);
+            assert!(
+                failure.stderr.contains(" to http")
+                    && failure
+                        .stderr
+                        .contains(":[REDACTED credential]@redirect.invalid/;"),
+                "{}",
+                failure.stderr
+            );
+        }
+        // A target that does not parse is left out.
+        let reply = "HTTP/1.1 302 Found\r\nLocation: http://[fake-pw-q9\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let failure = answer_token_post(reply.into(), &FAKE_FORMS[1])
+            .0
+            .err()
+            .unwrap();
+        assert_eq!(
+            failure.stderr,
+            "error: the Xero token endpoint answered HTTP 302; the redirect was not followed and nothing was sent there.\n"
+        );
     }
 
     #[test]
