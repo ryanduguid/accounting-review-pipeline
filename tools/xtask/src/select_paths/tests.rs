@@ -43,8 +43,8 @@ fn configured_ci_paths(name: &str) -> Vec<String> {
         .collect()
 }
 
-fn select(paths: &[&str], graph: &Graph) -> Vec<String> {
-    select_components(&owned(paths), graph)
+fn select(paths: &[&str], graph: &Graph, inert: &Graph) -> Vec<String> {
+    select_components(&owned(paths), graph, inert)
         .into_iter()
         .map(str::to_owned)
         .collect()
@@ -74,10 +74,18 @@ fn matrix_and_selection_name_the_same_components() {
     assert_eq!(parsed.as_array().expect("array").len(), EVERY.len() * 2);
 }
 
+/// The workflow's own CI_COMPONENTS and CI_INERT_PATHS: a stale local copy
+/// would hide a lost dependent or a path listed as inert without proof.
+fn ci_graphs() -> (Graph, Graph) {
+    let text = workflow("ci.yml");
+    let graph = parse_components(&env_block(&text, "CI_COMPONENTS")).expect("graph");
+    let inert = parse_inert(&env_block(&text, "CI_INERT_PATHS"), &graph).expect("inert paths");
+    (graph, inert)
+}
+
 #[test]
 fn changed_paths_select_components_and_dependents() {
-    // The workflow's own CI_COMPONENTS: a stale local copy would hide a lost dependent.
-    let graph = parse_components(&env_block(&workflow("ci.yml"), "CI_COMPONENTS")).expect("graph");
+    let (graph, inert) = ci_graphs();
     let cases: [(&[&str], &[&str]); 22] = [
         (&["packages/evatt/src/lib.rs"], &[EVATT]),
         (&["packages/evatt/README.md"], &[EVATT]),
@@ -116,7 +124,32 @@ fn changed_paths_select_components_and_dependents() {
         (&[], &EVERY),
     ];
     for (paths, expected) in cases {
-        assert_eq!(select(paths, &graph), owned(expected), "{paths:?}");
+        assert_eq!(select(paths, &graph, &inert), owned(expected), "{paths:?}");
+    }
+}
+
+#[test]
+fn inert_paths_select_only_the_components_that_read_them() {
+    let (graph, inert) = ci_graphs();
+    let cases: [(&[&str], &[&str]); 7] = [
+        // A listed inert path selects only tools/xtask, whose tests read the docs.
+        (&[".sonarcloud.properties"], &[XTASK]),
+        (
+            &["llms.txt", "IMPORTS.md", "docs/prompts/bas-gst-readiness.md"],
+            &[XTASK],
+        ),
+        (
+            &["docs/crates-io.md", "packages/review-ready-gate/src/engine.rs"],
+            &[EVATT, GATE, CLOSE, POWER_BI, XTASK],
+        ),
+        (&["llms.txt", "justfile"], &EVERY),
+        (&["docs-old/ai-register-entries.md"], &EVERY),
+        (&["IMPORTS.md.bak"], &EVERY),
+        // evatt's fixture screen reads any tracked file under an examples folder.
+        (&["docs/examples/x.md"], &EVERY),
+    ];
+    for (paths, expected) in cases {
+        assert_eq!(select(paths, &graph, &inert), owned(expected), "{paths:?}");
     }
 }
 
@@ -125,8 +158,36 @@ fn component_lines_parse_like_the_python_reader() {
     let graph = parse_components("a: b\n\n  b  \na: \n").expect("graph");
     assert_eq!(graph, vec![("a".to_owned(), vec![]), ("b".to_owned(), vec![])]);
     let graph = parse_components("a:\nb: a  a\n").expect("graph");
-    assert_eq!(select(&["a/x"], &graph), owned(&["a"]));
-    assert_eq!(select(&["b/x"], &graph), owned(&["a", "b"]));
+    assert_eq!(select(&["a/x"], &graph, &Graph::new()), owned(&["a"]));
+    assert_eq!(select(&["b/x"], &graph, &Graph::new()), owned(&["a", "b"]));
+}
+
+#[test]
+fn inert_lines_name_known_components_and_match_like_fnmatchcase() {
+    let graph = parse_components("a:\nb: a\n").expect("graph");
+    let inert = parse_inert("\n x.md :  b b \nd/*.md: a\n", &graph).expect("inert");
+    assert_eq!(
+        inert,
+        vec![
+            ("x.md".to_owned(), vec!["b".to_owned(), "b".to_owned()]),
+            ("d/*.md".to_owned(), vec!["a".to_owned()]),
+        ]
+    );
+    assert_eq!(select(&["x.md"], &graph, &inert), owned(&["b"]));
+    assert_eq!(select(&["d/e/f.md", "x.md"], &graph, &inert), owned(&["a", "b"]));
+    assert_eq!(select(&["d.md"], &graph, &inert), owned(&["a", "b"]));
+    for line in ["x.md", "x.md:", "x.md: c", "x.md: a c", "d/[ab].md: a"] {
+        assert_eq!(
+            parse_inert(line, &graph),
+            Err(format!(
+                "CI_INERT_PATHS line needs a pattern without '[' and known components: {line:?}"
+            ))
+        );
+    }
+    assert_eq!(
+        run_with(&[("CI_COMPONENTS", "a:\n"), ("CI_INERT_PATHS", "x.md: b\n")]),
+        Err("CI_INERT_PATHS line needs a pattern without '[' and known components: \"x.md: b\"".to_owned())
+    );
 }
 
 #[test]
