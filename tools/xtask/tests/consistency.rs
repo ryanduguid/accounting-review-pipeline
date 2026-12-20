@@ -414,16 +414,15 @@ const NATIVE: [(&str, &str); 2] = [
 fn native_callers_use_the_binary_release_family() {
     let uses = Regex::new(r"^ryanduguid/release-policy/\.github/workflows/release-binary\.yml@[0-9a-f]{40}$").unwrap();
     for (component, binary) in NATIVE {
-        // Close-control's caller also packs an MCP Bundle, and a dispatch only rehearses.
+        // Close-control's caller also packs an MCP Bundle; a dispatch only rehearses.
         let bundled = component == "monthly-close-control-plane";
         let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
         let push = json!({"tags": [format!("{component}/v*")]});
-        let on = if bundled {
-            json!({"push": push, "workflow_dispatch": null})
-        } else {
-            json!({"push": push})
-        };
-        assert_eq!(document["on"], on, "{component}");
+        assert_eq!(
+            document["on"],
+            json!({"push": push, "workflow_dispatch": null}),
+            "{component}"
+        );
         assert_eq!(document["permissions"], json!({"contents": "read"}), "{component}");
         let jobs = document["jobs"].as_object().expect("jobs");
         let mut names: Vec<&str> = jobs.keys().map(String::as_str).collect();
@@ -448,6 +447,10 @@ fn native_callers_use_the_binary_release_family() {
             "data/Python-LICENSE.txt\ndata/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n",
             "{component}"
         );
+        assert_eq!(
+            inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}",
+            "{component}"
+        );
         if bundled {
             close_control_bundle(jobs);
         }
@@ -470,7 +473,6 @@ fn close_control_bundle(jobs: &serde_json::Map<String, Value>) {
     let release = &jobs["release"];
     assert_eq!(release["needs"], "bundle");
     let inputs = &release["with"];
-    assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
     let artefact = "monthly-close-control-plane-mcpb-${{ github.run_attempt }}";
     assert_eq!(inputs["extra-assets-artifact"], artefact);
     assert_eq!(inputs["extra-assets"], "monthly-close-control-plane.mcpb\n");
