@@ -16,11 +16,16 @@ The native archives carry data/Python-LICENSE.txt,
 data/Rust-COPYRIGHT-library.html, data/THIRD-PARTY-LICENSES.txt and
 data/Unicode-LICENSE.txt at top level, beside the review-ready executable.
 
-src/pycsv.rs ports the CSV reader of CPython's _csv module, and
-src/decimal.rs ports the arithmetic of CPython's _pydecimal module, both
-rewritten in Rust for the subset this command uses; the command-line, JSON,
-text and date helpers also adapt CPython behaviour. Copyright (c) 2001 Python
-Software Foundation; All Rights Reserved. See data/Python-LICENSE.txt.
+src/decimal.rs ports the arithmetic of CPython 3.15 Lib/_pydecimal.py,
+rewritten in Rust for the subset this command uses. Copyright (c) 2004 Python
+Software Foundation. All rights reserved.
+
+src/pycsv.rs ports the CSV reader of CPython 3.15 Modules/_csv.c, rewritten
+in Rust for the subset this command uses, and the command-line, JSON, text
+and date helpers adapt CPython behaviour. Copyright (c) 2001 Python Software
+Foundation; All Rights Reserved.
+
+See data/Python-LICENSE.txt.
 
 The character tables in src/tables.rs were generated through CPython 3.15
 from the Unicode Character Database, Version 17.0.0. Copyright 2025 Unicode,
