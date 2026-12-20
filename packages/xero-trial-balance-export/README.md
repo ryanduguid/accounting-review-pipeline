@@ -17,7 +17,7 @@ Export a validated Xero trial balance to CSV for Power BI and Excel. Version 1.0
 cargo install --locked --path .
 ```
 
-The Python import API is removed. The Rust release workflow is pending approval; the earlier Python distribution remains on PyPI. See [release notes](RELEASE_NOTES.md) for migration details.
+The Python import API is removed. From 1.0.0, releases are native archives for Linux, macOS and Windows on [GitHub Releases](https://github.com/ryanduguid/accounting-review-pipeline/releases), tagged `xero-trial-balance-export/v<version>`; verify one as [RELEASING.md](RELEASING.md#verify-a-release) describes. If no 1.0.0 release is listed there yet, build from source as above. PyPI holds only the earlier Python versions, up to 0.1.15. See [release notes](RELEASE_NOTES.md) for migration details.
 
 The maintained source is under `packages/xero-trial-balance-export` in the
 Accounting Review Pipeline. The `xero-trial-balance-export` distribution,
@@ -59,7 +59,7 @@ Reproduce the offline movement and YTD gate with the fabricated fixtures in the 
 ## Setup
 
 1. Create an app at [developer.xero.com](https://developer.xero.com/app/manage) → New app → Web app. Redirect URI: `http://localhost:8400/callback`. The command intentionally accepts `localhost` only: it runs a local plain-HTTP callback and does not expose an OAuth listener to your LAN. Xero's free [Starter plan](https://developer.xero.com/pricing) lets an app connect up to 5 organisations, at 1,000 API calls a day each. Core allows up to 50 for A$35 a month excluding tax. An integration an accountant or bookkeeper builds for their own practice or a single client is [exempt from this pricing](https://developer.xero.com/faq/pricing-and-policy-updates), as Xero determines. (Both pages read on 4 November 2026.)
-2. Install Rust 1.99 stable, then run `cargo install --locked --path .` from this component directory.
+2. Install `export-tb` and `xero-tb-auth` from a verified GitHub release archive, or install Rust 1.99 stable and run `cargo install --locked --path .` from this component directory.
 3. Copy `.env.example` to `.env`, fill in the app's client ID and secret.
 4. `xero-tb-auth`: browser opens, consent, done. On Windows, `token.json` is protected immediately with current-user DPAPI. Works with Xero's free Demo Company; no paid subscription needed.
 

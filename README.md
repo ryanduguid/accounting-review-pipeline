@@ -142,7 +142,7 @@ From `monthly-close-control-plane/v1.7.0`, each release tag ships the installers
 
 `SHA256SUMS` checks download integrity against the release asset list whilst publisher provenance authentication comes from GitHub's immutable-release and build provenance attestations. Pass `--verify-attestation` (`sh packages/monthly-close-control-plane/install.sh --verify-attestation`) or `-VerifyAttestation` (`.\packages\monthly-close-control-plane\install.ps1 -VerifyAttestation`) with the GitHub CLI (`gh`) to verify GitHub provenance attestations for both `SHA256SUMS` and the archive before extraction, or run the full commit-pinned recipe in [RELEASING.md](packages/monthly-close-control-plane/RELEASING.md#verify-a-release).
 
-For another platform, or for the Xero exporter and the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
+For another platform, for the Xero exporter until its first native release, or for the other native commands, which have no release, build from a checkout with Rust. From `packages/monthly-close-control-plane`, run `cargo install --locked --path . --bin close-control`. Each component's README gives its own command.
 
 ## Reproduce the sample pack
 
@@ -221,8 +221,8 @@ namespaced tags in this repository.
 Each active release caller uses its own namespaced annotated tag, `<component>/vMAJOR.MINOR.PATCH`,
 through a root caller pinned to a Release Policy commit, v0.15.1's
 `3c9de7be918bc9a37b90a9c2a16d028c4402bacf`. `accounting-excel-toolkit/v*` calls the
-source-archive workflow. `monthly-close-control-plane/v*` and
-`review-ready-gate/v*` call the native binary workflow, which publishes the command for Linux, macOS
+source-archive workflow. `monthly-close-control-plane/v*`, `review-ready-gate/v*` and
+`xero-trial-balance-export/v*` call the native binary workflow, which publishes the component's commands for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.
 One tag publishes exactly one component; the
 identity gate refuses a tag whose prefix does not equal the component directory leaf and its
@@ -230,7 +230,8 @@ distribution name or archive stem. Each component's `RELEASING.md` describes its
 is the only difference. `IMPORTS.md` lists the callers and publisher environments.
 To check a downloaded release's checksum and SLSA provenance, follow [Verify a release](https://github.com/ryanduguid/release-policy/blob/main/docs/verify-a-release.md).
 
-The Rust Xero exporter, Xero Ledger Review Gate and evatt 1.0.0 have no release callers
+The Xero exporter's native route is approved from 1.0.0; until its first native release
+is published, build it from source. Xero Ledger Review Gate and evatt 1.0.0 have no release callers
 until their Rust release paths are approved. The PyPI releases in the component table
 (Xero exporter 0.1.15, Workpaper Review Gate 0.3.0, Monthly Close Controls 0.2.0 and the
 ledger review gate 0.2.6) are the earlier Python distributions; they predate the native

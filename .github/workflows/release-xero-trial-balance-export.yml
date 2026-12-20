@@ -1,0 +1,54 @@
+name: Release xero-trial-balance-export
+
+# One namespaced tag releases exactly one component: the export-tb and
+# xero-tb-auth executables for Linux, macOS and Windows (x86_64 and arm64),
+# with the source archives, SBOMs and signed provenance. Each archive also
+# carries the certifi CA bundle the executables embed, its MPL-2.0 licence and
+# the Python licence NOTICE names. The reusable workflow refuses the release
+# unless the directory leaf, the tag prefix and the artifact stem agree
+# (xero-trial-balance-export).
+#
+# A manual dispatch is a dry run: it rehearses the checks, builds, admission,
+# SBOMs and attestations for main's head and creates no tag or release.
+# crate-registry only matches the manifest's publish = ["crates-io"]; the
+# workflow uploads nothing to crates.io.
+on:
+  push:
+    tags:
+      - "xero-trial-balance-export/v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A job that calls a reusable workflow accepts no timeout-minutes; every
+    # job in release-binary.yml sets its own.
+    permissions:
+      actions: read # Read this repository's own runs to require the mandatory checks.
+      attestations: write # Record provenance and SBOM attestations for release assets.
+      contents: write # Create the draft release, upload assets and publish it.
+      id-token: write # Obtain the OIDC identity required to sign attestations.
+    uses: ryanduguid/release-policy/.github/workflows/release-binary.yml@3c9de7be918bc9a37b90a9c2a16d028c4402bacf
+    with:
+      artifact-stem: xero-trial-balance-export
+      binary: export-tb xero-tb-auth
+      crate-registry: crates-io
+      data-files: |
+        data/cacert.pem
+        data/certifi-LICENSE
+        data/Python-LICENSE.txt
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+      source-directory: packages/xero-trial-balance-export
+      tag-prefix: xero-trial-balance-export
+      required-checks: |
+        .github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner
+        .github/workflows/ci.yml: dependency-audit
+        .github/workflows/ci.yml: packages/xero-trial-balance-export / rust (ubuntu-latest)
+        .github/workflows/ci.yml: packages/xero-trial-balance-export / rust (windows-latest)
+        .github/workflows/joined-conformance.yml: verify

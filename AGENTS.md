@@ -34,7 +34,9 @@ These repository-wide rules apply everywhere:
   the prior Python release, which was never published to PyPI.
   The same approved binary-only exception applies to the Xero exporter in
   1.0.0: its Rust commands retain the CSV and token-cache contracts, and the
-  Python import API is removed. It has no native release caller yet.
+  Python import API is removed. Its release caller publishes the `export-tb`
+  and `xero-tb-auth` executables through `release-binary.yml`; no crates.io
+  or PyPI upload is approved.
   The same approved binary-only exception applies to Workpaper Review Gate
   1.0.0. Its Python runtime and import API are removed; its native commands
   retain the readiness and file contracts, with documented parser and diagnostic
