@@ -249,7 +249,8 @@ jobs:
         env:
           # Only a pull request filters. A push to main leaves CI_BASE empty so
           # every component runs and the release commit carries all its evidence.
-          # A changed path outside every component below selects them all.
+          # A changed path outside every component below, and not in
+          # CI_INERT_PATHS, selects them all.
           CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
           CI_HEAD: ${{ github.sha }}
           # <component>: <components whose tests or builds read it>
@@ -267,6 +268,24 @@ jobs:
             apps/grant-acquittal-workpapers: packages/evatt
             apps/australian-accounting-power-bi: packages/evatt
             tools/xtask: packages/evatt
+          # <path outside every component>: <components whose tests or builds read it>
+          # List a path only after finding that no other component's build, tests,
+          # packaging or job here reads it: include_str!, include_bytes!, manifest
+          # paths, `git ls-files` scans (evatt's fixture screen reads fixture-shaped
+          # paths anywhere, so name docs files rather than docs/**) and these steps.
+          # Each names at least tools/xtask, whose consistency tests read the docs,
+          # so the matrix and coverage upload are never empty. The root README.md
+          # is not here: Monthly Close Controls' benchmark test includes it.
+          CI_INERT_PATHS: |
+            .sonarcloud.properties: tools/xtask
+            IMPORTS.md: tools/xtask
+            llms.txt: tools/xtask
+            docs/ai-register-entries.md: tools/xtask
+            docs/crates-io.md: tools/xtask
+            docs/fabricated-firm.md: tools/xtask
+            docs/prompts/bas-gst-readiness.md: tools/xtask
+            docs/prompts/bas-reconciliation-readiness.md: tools/xtask
+            docs/workflow-reuse.md: tools/xtask
           # Each floor is the crate's lowest measured line coverage on Linux, rounded
           # down (main 532c38b, 27 November 2026; for the adapter and applications,
           # the lower of the tests alone and the full report). Raise it with the
