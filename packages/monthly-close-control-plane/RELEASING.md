@@ -244,14 +244,34 @@ still names that release, the owner may dispatch
 gh workflow run publish-mcp.yml --repo ryanduguid/accounting-review-pipeline --ref main
 ```
 
-It refuses unless `server.json` names the version in `VERSION` and has no
-`packages`, the release of that version is immutable, and its `SHA256SUMS`
-lists `monthly-close-control-plane.mcpb` at the digest GitHub records for that
-asset. It then publishes `server.json` to the Official MCP Registry as
-`io.github.ryanduguid/monthly-close-control-plane` through GitHub OIDC, with no
-stored secret, and fails unless the registry's public API returns the same
-record. A published registry version cannot be changed; correct a mistake in
-the next version.
+Its preflight refuses unless all of these hold; the publishing job checks the
+first again:
+
+- the run is on `refs/heads/main` in this repository and its commit is still
+  `main`'s head, so re-running an old run after `main` has moved fails;
+- `server.json` names `io.github.ryanduguid/monthly-close-control-plane`, the
+  version in `VERSION` and the repository URL
+  `https://github.com/ryanduguid/accounting-review-pipeline` with source
+  `github`;
+- `server.json` has exactly the keys `$schema`, `name`, `title`,
+  `description`, `websiteUrl`, `repository` and `version`, and `repository`
+  exactly `url`, `source` and `subfolder`, so it has no `packages` or
+  `remotes` (`mcp-publisher` drops keys it does not know, so a misspelt key
+  would otherwise vanish from the permanent record);
+- the release of that version is published, neither a draft nor a
+  pre-release, and immutable, carries exactly one
+  `monthly-close-control-plane.mcpb`, and its `SHA256SUMS` lists that asset
+  at the digest GitHub records for it;
+- `mcp-publisher validate` accepts `server.json`.
+
+It then publishes `server.json` to the Official MCP Registry through GitHub
+OIDC, with no stored secret, and fails unless the registry's public API
+returns the same active record. The registry accepts this name from any
+workflow run of this account that holds an identity token, so these checks
+are the workflow's own. It publishes with `--skip-existing`: a repeat dispatch
+for a version already published passes, and reaches the read-back, only if the
+stored record is active and identical to `server.json`. A published registry
+version cannot be changed; correct a mistake in the next version.
 
 ## Historical Python release procedure
 

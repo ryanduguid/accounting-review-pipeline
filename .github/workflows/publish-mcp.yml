@@ -1,12 +1,16 @@
 name: Publish to MCP Registry
 
 # Official MCP Registry publication for io.github.ryanduguid/monthly-close-control-plane.
-# Only a manual dispatch on main in this repository can publish. An unprivileged
-# preflight checks server.json against the component's VERSION, requires the
-# immutable release of that version to carry the MCP Bundle its SHA256SUMS lists
-# and validates server.json with mcp-publisher. The privileged job then publishes
-# that exact verified file through GitHub OIDC, and a last job reads the record
-# back from the registry's public API and fails unless it equals server.json.
+# The registry accepts this name from any workflow run of this account that holds
+# a GitHub OIDC identity token, so the guards here are this workflow's own: it
+# runs only on manual dispatch in this repository and refuses any commit but the
+# head of main. An unprivileged preflight checks server.json's exact keys against
+# the component's VERSION, requires the immutable release of that version to
+# carry the MCP Bundle its SHA256SUMS lists and validates server.json with
+# mcp-publisher. The privileged job then publishes it through GitHub OIDC with
+# --skip-existing, so a repeat dispatch for a published version passes only if
+# the stored record is active and identical, and a last job reads the record back
+# from the registry's public API and fails unless it equals server.json.
 
 on:
   workflow_dispatch:
@@ -31,14 +35,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    outputs:
-      server-json-sha256: ${{ steps.validate.outputs.server-json-sha256 }}
     steps:
-      - name: Refuse any ref other than main
+      - name: Refuse any commit but the head of main
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/main" \
-            || { echo "registry publication runs only from refs/heads/main, not $GITHUB_REF" >&2; exit 1; }
+            || { echo "::error::registry publication runs only from refs/heads/main, not $GITHUB_REF"; exit 1; }
+          head="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main)"
+          test "${head%%[[:space:]]*}" = "$GITHUB_SHA" \
+            || { echo "::error::$GITHUB_SHA is no longer the head of main; dispatch a new run instead of re-running this one"; exit 1; }
 
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,10 +61,13 @@ jobs:
           set -euo pipefail
           version="$(cat packages/monthly-close-control-plane/VERSION)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION is not MAJOR.MINOR.PATCH" >&2; exit 1; }
+          # mcp-publisher sends only the fields it knows, so an unknown key would be dropped silently.
           jq -e --arg name "$EXPECTED_SERVER_NAME" --arg repo "$EXPECTED_REPO_URL" --arg version "$version" \
-            '.name == $name and .version == $version and (has("packages") | not) and (has("remotes") | not)
+            '(keys == (["$schema", "name", "title", "description", "websiteUrl", "repository", "version"] | sort))
+             and (.repository | type == "object" and keys == (["url", "source", "subfolder"] | sort))
+             and .name == $name and .version == $version
              and .repository.url == $repo and .repository.source == "github"' "$SERVER_JSON" > /dev/null \
-            || { echo "$SERVER_JSON does not name $EXPECTED_SERVER_NAME $version in $EXPECTED_REPO_URL without packages" >&2; exit 1; }
+            || { echo "::error::$SERVER_JSON must name $EXPECTED_SERVER_NAME $version in $EXPECTED_REPO_URL with exactly the listed keys and no packages or remotes"; exit 1; }
           tag="monthly-close-control-plane/v$version"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json" \
             || { echo "$tag has no published release" >&2; exit 1; }
@@ -83,15 +91,10 @@ jobs:
           tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" mcp-publisher
           rm -f "$archive"
 
-      - name: Validate server.json and record its SHA-256
-        id: validate
+      - name: Validate server.json
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/mcp-publisher" validate "$SERVER_JSON"
-          digest="$(sha256sum "$SERVER_JSON")"
-          digest="${digest%% *}"
-          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-          printf 'server-json-sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
   publish:
     name: publish the verified server.json
@@ -103,19 +106,20 @@ jobs:
       contents: read
       id-token: write # Mint the GitHub OIDC token the MCP Registry verifies.
     steps:
+      - name: Refuse any commit but the head of main
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main" \
+            || { echo "::error::registry publication runs only from refs/heads/main, not $GITHUB_REF"; exit 1; }
+          head="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main)"
+          test "${head%%[[:space:]]*}" = "$GITHUB_SHA" \
+            || { echo "::error::$GITHUB_SHA is no longer the head of main; dispatch a new run instead of re-running this one"; exit 1; }
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-
-      - name: Require the server.json the preflight verified
-        env:
-          EXPECTED_SHA256: ${{ needs.preflight.outputs.server-json-sha256 }}
-        run: |
-          set -euo pipefail
-          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          printf '%s  %s\n' "$EXPECTED_SHA256" "$SERVER_JSON" | sha256sum --check --strict
 
       - name: Install mcp-publisher
         run: |
@@ -136,11 +140,12 @@ jobs:
       - name: Publish server.json
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/mcp-publisher" publish "$SERVER_JSON"
+          "$RUNNER_TEMP/mcp-publisher" publish --skip-existing "$SERVER_JSON"
 
   readback:
     name: verify the published MCP Registry entry
-    needs: [preflight, publish]
+    needs: publish
+    if: github.repository == 'ryanduguid/accounting-review-pipeline' && github.ref == 'refs/heads/main'
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
@@ -151,14 +156,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-
-      - name: Require the server.json the preflight verified
-        env:
-          EXPECTED_SHA256: ${{ needs.preflight.outputs.server-json-sha256 }}
-        run: |
-          set -euo pipefail
-          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          printf '%s  %s\n' "$EXPECTED_SHA256" "$SERVER_JSON" | sha256sum --check --strict
 
       - name: Verify the published record equals server.json
         run: |

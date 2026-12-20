@@ -111,8 +111,9 @@ and linkage checks that the archived executables did.
 Registry as `io.github.ryanduguid/monthly-close-control-plane`. A manually
 dispatched workflow,
 [publish-mcp.yml](../../../.github/workflows/publish-mcp.yml), publishes a
-version only after that version's immutable release lists the MCP Bundle in
-its `SHA256SUMS`, then reads the entry back from the registry. The entry has
+version only from `main`'s head and only after that version's immutable
+release lists the MCP Bundle in its `SHA256SUMS`, then reads the entry back
+from the registry. The entry has
 no package, because the registry accepts a bundle only from a release tag
 without a `/` and this component's tags are
 `monthly-close-control-plane/vMAJOR.MINOR.PATCH`. A client therefore cannot
