@@ -448,9 +448,6 @@ inspect_and_extract() {
 
     list_count=0
     binary_count=0
-    license_count=0
-    notice_count=0
-    readme_count=0
 
     while IFS= read -r member || [ -n "$member" ]; do
         list_count=$((list_count + 1))
@@ -461,14 +458,7 @@ inspect_and_extract() {
             "$BINARY_NAME")
                 binary_count=$((binary_count + 1))
                 ;;
-            LICENSE)
-                license_count=$((license_count + 1))
-                ;;
-            NOTICE)
-                notice_count=$((notice_count + 1))
-                ;;
-            README.md)
-                readme_count=$((readme_count + 1))
+            LICENSE|NOTICE|README.md|Rust-COPYRIGHT-library.html|THIRD-PARTY-LICENSES.txt|Unicode-LICENSE.txt)
                 ;;
             *)
                 die "Unexpected archive member rejected: ${member}"
@@ -482,7 +472,7 @@ inspect_and_extract() {
     if [ "$binary_count" -ne 1 ]; then
         die "Archive must contain exactly 1 '${BINARY_NAME}' entry (found ${binary_count})."
     fi
-    if [ "$license_count" -gt 1 ] || [ "$notice_count" -gt 1 ] || [ "$readme_count" -gt 1 ]; then
+    if [ -n "$(sort "$list_file" | uniq -d)" ]; then
         die "Archive contains duplicate entries."
     fi
 

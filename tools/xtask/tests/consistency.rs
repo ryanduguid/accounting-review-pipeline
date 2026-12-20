@@ -432,6 +432,11 @@ fn native_callers_use_the_binary_release_family() {
         assert_eq!(inputs["tag-prefix"], component);
         assert_eq!(inputs["source-directory"], format!("packages/{component}"));
         assert_eq!(inputs["binary"], binary);
+        assert_eq!(
+            inputs["data-files"],
+            "data/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n",
+            "{component}"
+        );
     }
 }
 

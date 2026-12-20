@@ -254,6 +254,14 @@ function Write-ZipFixture {
                 "dir-entry" { [void]$zip.CreateEntry("subdir/") }
                 "extra" { Add-ZipTextEntry -Archive $zip -EntryName "unexpected.txt" -Text "surprise" }
                 "valid" { }
+                { $_ -in @("licence-files", "dup-licence-file") } {
+                    foreach ($name in @("Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt")) {
+                        Add-ZipTextEntry -Archive $zip -EntryName $name -Text "licence`n"
+                    }
+                    if ($Mode -eq "dup-licence-file") {
+                        Add-ZipTextEntry -Archive $zip -EntryName "THIRD-PARTY-LICENSES.txt" -Text "duplicate`n"
+                    }
+                }
                 "missing-bin" { }
                 default { throw "Unknown fixture mode: $Mode" }
             }
@@ -401,7 +409,7 @@ try {
     $tmpDir = Join-Path $caseDir "tmp"
     [void][System.IO.Directory]::CreateDirectory($relDir)
     $zipPath = Join-Path $relDir $ArchiveName
-    Write-ZipFixture -ZipPath $zipPath -StubExePath $StubValidExe -Mode "valid"
+    Write-ZipFixture -ZipPath $zipPath -StubExePath $StubValidExe -Mode "licence-files"
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
     Write-Sha256Manifest -SumsPath (Join-Path $relDir "SHA256SUMS") -ArchiveName $ArchiveName -Digest $digest -Style "crlf"
 
@@ -502,8 +510,8 @@ try {
     Assert-TempDirClean -TempDir $tmpDir -Context "corrupt-zip"
     Write-Pass "corrupt ZIP archive rejected"
 
-    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, dup-member, dir-entry, extra, missing-bin)
-    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "dup-member", "dir-entry", "extra", "missing-bin")) {
+    # 10. Malicious ZIP entries (traversal, backslash, absolute, drive, symlink, reparse, dup-member, dup-licence-file, dir-entry, extra, missing-bin)
+    foreach ($mode in @("traversal-slash", "traversal-backslash", "absolute", "drive", "symlink", "reparse", "dup-member", "dup-licence-file", "dir-entry", "extra", "missing-bin")) {
         $caseDir = Join-Path $WorkRoot "malicious-$mode"
         $relDir = Join-Path $caseDir "release"
         $destDir = Join-Path $caseDir "bin"

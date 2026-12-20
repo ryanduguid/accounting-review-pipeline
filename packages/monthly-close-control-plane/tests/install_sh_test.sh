@@ -135,6 +135,11 @@ with tarfile.open(archive_path, "w:gz") as tf:
         tf.addfile(info)
     elif mode == "extra":
         add_bytes(tf, "unexpected.txt", b"surprise\n")
+    if mode in ("licence-files", "dup-licence-file"):
+        for name in ("Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt"):
+            add_bytes(tf, name, b"licence\n")
+    if mode == "dup-licence-file":
+        add_bytes(tf, "THIRD-PARTY-LICENSES.txt", b"duplicate\n")
 PY
 }
 
@@ -192,7 +197,7 @@ test_valid_install_linux_x86_64() {
     make_fake_uname_dir "$shim_dir" "Linux" "x86_64"
 
     archive="monthly-close-control-plane-${PINNED_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-    build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "valid"
+    build_tar_fixture "${rel_dir}/${archive}" "close-control ${PINNED_VERSION}" "licence-files"
     digest="$(file_sha256 "${rel_dir}/${archive}")"
     write_sums "${rel_dir}/SHA256SUMS" "$archive" "$digest" "lf"
 
@@ -206,7 +211,7 @@ test_valid_install_linux_x86_64() {
     ver="$("${dest_dir}/close-control" --version)"
     [ "$ver" = "close-control ${PINNED_VERSION}" ] || fail "valid-linux-x64: unexpected version '${ver}'"
     assert_tmpdir_clean "$tmp_dir" "valid-linux-x64"
-    pass "valid install on Linux x86_64"
+    pass "valid install on Linux x86_64 from an archive with the licence files"
 }
 
 # 3. Spaces in install dir, CRLF + '*' SHA256SUMS, Darwin arm64, and shasum -a 256 fallback
@@ -452,7 +457,7 @@ test_sha256sums_edge_cases() {
 
 # 11. Malicious archive entries (traversal, absolute, drive, symlink, hardlink, hardlink-bin, dup-member, dir-entry, unexpected, missing-bin)
 test_malicious_archives() {
-    for mode in traversal absolute drive symlink hardlink hardlink-bin dup-member dir-entry extra missing-bin; do
+    for mode in traversal absolute drive symlink hardlink hardlink-bin dup-member dup-licence-file dir-entry extra missing-bin; do
         case_dir="${WORK_ROOT}/malicious-${mode}"
         rel_dir="${case_dir}/release"
         shim_dir="${case_dir}/shims"
@@ -477,7 +482,7 @@ test_malicious_archives() {
         [ ! -e "${tmp_dir}/escape.txt" ] || fail "malicious-${mode} escaped temp dir"
         assert_tmpdir_clean "$tmp_dir" "malicious-${mode}"
     done
-    pass "rejects path traversal, absolute path, drive path, symlink, hardlink, extra entry and missing binary"
+    pass "rejects path traversal, absolute path, drive path, symlink, hardlink, duplicate, extra entry and missing binary"
 }
 
 # 12. Preserves existing working binary if staged --version verification fails
