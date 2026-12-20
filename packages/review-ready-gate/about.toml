@@ -1,7 +1,8 @@
 # cargo-about configuration for data/THIRD-PARTY-LICENSES.txt: the licence
-# texts and copyright notices of the crates in Cargo.lock for the 6 native
-# release targets, followed by musl's COPYRIGHT from about.hbs. RELEASING.md
-# gives the command; CI fails when the committed file differs from its output.
+# texts and copyright notices of the crates the executables are built from
+# for the 6 native release targets, followed by musl's COPYRIGHT from
+# about.hbs. RELEASING.md gives the command; CI fails when the committed file
+# differs from its output.
 targets = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
