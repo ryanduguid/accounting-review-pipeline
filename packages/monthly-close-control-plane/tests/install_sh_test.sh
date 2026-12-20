@@ -136,7 +136,7 @@ with tarfile.open(archive_path, "w:gz") as tf:
     elif mode == "extra":
         add_bytes(tf, "unexpected.txt", b"surprise\n")
     if mode in ("licence-files", "dup-licence-file"):
-        for name in ("Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt"):
+        for name in ("Python-LICENSE.txt", "Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt"):
             add_bytes(tf, name, b"licence\n")
     if mode == "dup-licence-file":
         add_bytes(tf, "THIRD-PARTY-LICENSES.txt", b"duplicate\n")

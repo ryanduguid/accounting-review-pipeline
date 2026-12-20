@@ -12,9 +12,15 @@ material or in the Appropriate Legal Notices displayed by works containing
 it. The attribution may be reworded to reflect modifications. Ryan Duguid
 asks, but does not require, that it link to https://github.com/ryanduguid/accounting-review-pipeline.
 
-The native archives carry data/Rust-COPYRIGHT-library.html,
-data/THIRD-PARTY-LICENSES.txt and data/Unicode-LICENSE.txt at top level, beside
-the review-ready executable.
+The native archives carry data/Python-LICENSE.txt,
+data/Rust-COPYRIGHT-library.html, data/THIRD-PARTY-LICENSES.txt and
+data/Unicode-LICENSE.txt at top level, beside the review-ready executable.
+
+src/pycsv.rs ports the CSV reader of CPython's _csv module, and
+src/decimal.rs ports the arithmetic of CPython's _pydecimal module, both
+rewritten in Rust for the subset this command uses; the command-line, JSON,
+text and date helpers also adapt CPython behaviour. Copyright (c) 2001 Python
+Software Foundation; All Rights Reserved. See data/Python-LICENSE.txt.
 
 The character tables in src/tables.rs were generated through CPython 3.15
 from the Unicode Character Database, Version 17.0.0. Copyright 2025 Unicode,

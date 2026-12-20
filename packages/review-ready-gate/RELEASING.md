@@ -74,13 +74,13 @@ release is never replaced; cut a new version instead.
 ## Third-party licence notices
 
 Each native archive must include `LICENSE`, `NOTICE`, `README.md`,
-`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
-`Unicode-LICENSE.txt` beside `review-ready` (`review-ready.exe` on Windows). The
-caller lists `data/Rust-COPYRIGHT-library.html`,
-`data/THIRD-PARTY-LICENSES.txt` and `data/Unicode-LICENSE.txt` as
-`data-files`. The workflow ships each beside the executable under its file
-name, and refuses an archive whose copy differs from the tagged file. The
-source archives keep them under `data/`.
+`Python-LICENSE.txt`, `Rust-COPYRIGHT-library.html`,
+`THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt` beside `review-ready`
+(`review-ready.exe` on Windows). The caller lists `data/Python-LICENSE.txt`,
+`data/Rust-COPYRIGHT-library.html`, `data/THIRD-PARTY-LICENSES.txt` and
+`data/Unicode-LICENSE.txt` as `data-files`. The workflow ships each beside the
+executable under its file name, and refuses an archive whose copy differs
+from the tagged file. The source archives keep them under `data/`.
 
 `THIRD-PARTY-LICENSES.txt` holds the licence texts and copyright notices of the
 crates in `Cargo.lock` for the 6 release targets, followed by musl's
@@ -125,6 +125,8 @@ If the job reports another musl version, replace the text after the musl
 heading in `about.hbs` with that release's `COPYRIGHT` from
 <https://musl.libc.org/releases/>, update the version in the heading and the
 version in `NOTICE`, then regenerate `THIRD-PARTY-LICENSES.txt`.
+`Python-LICENSE.txt` is CPython's licence, for the code that `NOTICE` names as
+ported from or adapting CPython.
 `Unicode-LICENSE.txt` covers the Unicode Character Database 17.0.0 data behind
 `src/tables.rs`; update it when the tables are regenerated from a newer Unicode
 version.
@@ -162,10 +164,11 @@ Verify `SHA256SUMS` before trusting a digest it lists, expect `true` from the
 immutability check, and fail closed on any mismatch. A checksum alone, or an
 attestation check without the pins, is not enough. For a release cut after
 the licence files were added, then unpack the archive and confirm that it holds
-`review-ready`, `LICENSE`, `NOTICE`, `README.md`, `Rust-COPYRIGHT-library.html`,
-`THIRD-PARTY-LICENSES.txt` and `Unicode-LICENSE.txt`, and that each licence
-file equals its copy under `data/` at the tag. Earlier archives hold only the
-executable, `LICENSE`, `NOTICE` and `README.md`.
+`review-ready`, `LICENSE`, `NOTICE`, `README.md`, `Python-LICENSE.txt`,
+`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
+`Unicode-LICENSE.txt`, and that each licence file equals its copy under
+`data/` at the tag. Earlier archives hold only the executable, `LICENSE`,
+`NOTICE` and `README.md`.
 
 A `READY` pack is a review aid. It does not approve a client file or authorise a
 software release.

@@ -458,7 +458,7 @@ inspect_and_extract() {
             "$BINARY_NAME")
                 binary_count=$((binary_count + 1))
                 ;;
-            LICENSE|NOTICE|README.md|Rust-COPYRIGHT-library.html|THIRD-PARTY-LICENSES.txt|Unicode-LICENSE.txt)
+            LICENSE|NOTICE|README.md|Python-LICENSE.txt|Rust-COPYRIGHT-library.html|THIRD-PARTY-LICENSES.txt|Unicode-LICENSE.txt)
                 ;;
             *)
                 die "Unexpected archive member rejected: ${member}"

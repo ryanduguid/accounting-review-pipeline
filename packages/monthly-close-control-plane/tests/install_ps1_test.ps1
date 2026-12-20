@@ -255,7 +255,7 @@ function Write-ZipFixture {
                 "extra" { Add-ZipTextEntry -Archive $zip -EntryName "unexpected.txt" -Text "surprise" }
                 "valid" { }
                 { $_ -in @("licence-files", "dup-licence-file") } {
-                    foreach ($name in @("Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt")) {
+                    foreach ($name in @("Python-LICENSE.txt", "Rust-COPYRIGHT-library.html", "THIRD-PARTY-LICENSES.txt", "Unicode-LICENSE.txt")) {
                         Add-ZipTextEntry -Archive $zip -EntryName $name -Text "licence`n"
                     }
                     if ($Mode -eq "dup-licence-file") {
