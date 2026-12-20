@@ -182,7 +182,7 @@ The canonical GitHub repository is
 
 | Component | Directory | Identity | Source version | Latest release |
 |---|---|---|---|---|
-| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.1 | 1.0.0, native, GitHub release and crates.io |
+| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.1 | 1.0.1, native, GitHub release and crates.io |
 | Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.3.1 | 1.3.1, native, GitHub release |
 | Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.7.0 | 1.7.0, native, GitHub release |
 | Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | Rust binary `elizabeth-anne-alexander`; the released Python distribution imports `elizabeth_anne_alexander` | 1.0.0 (unreleased) | 0.2.6, Python, PyPI |
@@ -230,8 +230,8 @@ distribution name or archive stem. Each component's `RELEASING.md` describes its
 is the only difference. `IMPORTS.md` lists the callers and publisher environments.
 To check a downloaded release's checksum and SLSA provenance, follow [Verify a release](https://github.com/ryanduguid/release-policy/blob/main/docs/verify-a-release.md).
 
-The Xero exporter's first native release is `xero-trial-balance-export/v1.0.0`, also
-published to crates.io by hand from its signed tag; the release workflow uploads nothing to
+The Xero exporter's first native release is `xero-trial-balance-export/v1.0.0`; it and
+1.0.1 are also published to crates.io by hand from their signed tags; the release workflow uploads nothing to
 crates.io or PyPI. Xero Ledger Review Gate and evatt 1.0.0 have no release callers
 until their Rust release paths are approved. The PyPI releases
 (Xero exporter 0.1.15, Workpaper Review Gate 0.3.0, Monthly Close Controls 0.2.0 and the
