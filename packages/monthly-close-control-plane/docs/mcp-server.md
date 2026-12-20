@@ -77,7 +77,30 @@ A client that starts local servers takes the executable and the directories:
 ```
 
 [`mcpb/manifest.json`](../mcpb/manifest.json) describes the same server as an
-MCP Bundle (`.mcpb`), which asks for the folder when it is installed. A bundle
-holds the manifest and the release executable at `server/close-control`
-(`server/close-control.exe` on Windows) and is packed with
-`npx @anthropic-ai/mcpb pack`. Bundles are not yet attached to releases.
+MCP Bundle (`.mcpb`), which asks for the folder when it is installed.
+
+## Install the MCP Bundle
+
+Each release after 1.7.0 carries `monthly-close-control-plane.mcpb`. It holds
+the manifest, `close-control` for x86_64 Linux (`server/close-control`) and
+x86_64 Windows (`server/close-control.exe`), and the licence files each release
+archive carries: `LICENSE`, `NOTICE`, `Python-LICENSE.txt`,
+`Rust-COPYRIGHT-library.html`, `THIRD-PARTY-LICENSES.txt` and
+`Unicode-LICENSE.txt`. Download it from an explicit release tag, never
+`latest`, check it against that release's `SHA256SUMS` and verify its
+provenance as [RELEASING.md](../RELEASING.md#verify-a-release) describes. Then
+open it in a client that installs MCP Bundles. On macOS or arm64, configure the
+release executable for your platform as shown above.
+
+The release workflow builds the bundle's executables from the tagged commit in
+jobs of its own, in the same run as the release archives, and packs them with
+`zip` in a fixed order with fixed times, so the same 9 files give the same
+bundle with the same `zip`. `SHA256SUMS` lists the bundle and the release's
+provenance attestation covers it, but that attestation shows only that the
+release workflow received the bundle from that run, not that the bundle's
+executables equal the archived ones. The maintainer checks before tagging
+that the Linux `server/close-control` is byte-identical to the archived x86_64
+Linux executable from the same commit. The Windows `server/close-control.exe`
+differs from the archived one at least in its PE timestamp and is not
+compared. The bundle has no SBOM, and its executables did not pass the audit
+and linkage checks that the archived executables did.

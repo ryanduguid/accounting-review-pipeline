@@ -116,8 +116,8 @@ client's jet, duplicates, coding, fixed-assets and schedule results by
 category, with a score of the results at `PASS` as a percentage of those
 supplied.
 [Assistant access over MCP](docs/mcp-server.md) (`close-control mcp`) serves the
-read-only commands to an assistant for the folder you name, with an MCP Bundle
-manifest.
+read-only commands to an assistant for the folder you name; each release after
+1.7.0 also carries it as an MCP Bundle.
 [Payroll reperformance](docs/payroll-reperformance.md) (`close-control payroll`)
 reperforms PAYG withholding by the ATO's Schedule 1 formulas and the super
 guarantee on a register's 2026-27 pay lines, and lists differences, shortfalls

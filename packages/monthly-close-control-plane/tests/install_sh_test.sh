@@ -164,7 +164,8 @@ elif style == "missing":
 elif style == "malformed":
     content = f"not-a-valid-hash  {archive_name}\n"
 else:
-    content = f"{other}  monthly-close-control-plane-1.6.1.tar.gz\n{digest}  {archive_name}\n"
+    # A release also lists its MCP Bundle, which the installer must pass over.
+    content = f"{other}  monthly-close-control-plane-1.6.1.tar.gz\n{digest}  {archive_name}\n{other}  monthly-close-control-plane.mcpb\n"
 Path(sums_path).write_bytes(content.encode("utf-8"))
 PY
 }
