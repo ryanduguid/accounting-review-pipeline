@@ -285,7 +285,8 @@ function Write-Sha256Manifest {
     $other = "0" * 64
     switch ($Style) {
         "crlf" {
-            $text = "$other  monthly-close-control-plane-1.6.1.zip`r`n$Digest  $ArchiveName`r`n"
+            # A release also lists its MCP Bundle, which the installer must pass over.
+            $text = "$other  monthly-close-control-plane-1.6.1.zip`r`n$Digest  $ArchiveName`r`n$other  monthly-close-control-plane.mcpb`r`n"
         }
         "lf-star" {
             $text = "$other *monthly-close-control-plane-1.6.1.zip`n$Digest *$ArchiveName`n"
