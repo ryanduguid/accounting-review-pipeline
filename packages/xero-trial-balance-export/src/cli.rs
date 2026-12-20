@@ -575,17 +575,6 @@ mod tests {
             );
         }
         assert!(!parse_args("--quiet", false).unwrap().unwrap().version);
-        // CPython 3.15 names the whole argument: "ambiguous option: --=x could match ...".
-        let failure = parse(&["--=x".into()], "xero-tb-auth", true).err().unwrap();
-        assert_eq!(failure.code, 2);
-        assert!(failure.stdout.is_empty());
-        assert!(
-            failure.stderr.ends_with(
-                "xero-tb-auth: error: ambiguous option: -- could match --help, --version\n"
-            ),
-            "{}",
-            failure.stderr
-        );
     }
 
     #[test]
@@ -645,6 +634,17 @@ mod tests {
         let failure = parse(&["--t".into()], "xero-auth", true).err().unwrap();
         assert_eq!(failure.code, 2);
         assert!(failure.stderr.ends_with("unrecognized arguments: --t\n"));
+        // CPython 3.15 names the whole argument: "ambiguous option: --=x could match ...".
+        let failure = parse(&["--=x".into()], "xero-tb-auth", true).err().unwrap();
+        assert_eq!(failure.code, 2);
+        assert!(failure.stdout.is_empty());
+        assert!(
+            failure.stderr.ends_with(
+                "xero-tb-auth: error: ambiguous option: -- could match --help, --version\n"
+            ),
+            "{}",
+            failure.stderr
+        );
         assert!(
             parse(&["--he".into()], "xero-auth", true)
                 .unwrap()
