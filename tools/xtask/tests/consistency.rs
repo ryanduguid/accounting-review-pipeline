@@ -489,7 +489,7 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     assert_eq!(inputs["crate-registry"], "crates-io");
     assert_eq!(
         inputs["data-files"],
-        "data/cacert.pem\ndata/certifi-LICENSE\ndata/Python-LICENSE.txt\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n"
+        "data/cacert.pem\ndata/certifi-LICENSE\ndata/Python-LICENSE.txt\ndata/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n"
     );
     assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
 
