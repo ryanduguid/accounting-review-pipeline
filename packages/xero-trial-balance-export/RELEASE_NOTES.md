@@ -14,7 +14,7 @@ Version 1.0.0 replaces the Python 0.1.x exporter with native `export-tb` and `xe
 - Each archive holds both commands with `LICENSE`, `NOTICE` and `README.md`. It also holds `cacert.pem` (the unmodified certifi 2026.11.20 CA bundle the commands embed, under MPL-2.0) with its licence `certifi-LICENSE`, and `Python-LICENSE.txt`, which covers the CPython code and data the commands adapt. Keep these files with the commands when you copy or redistribute them.
 - Version 0.1.15 installed Python commands with the same 2 names through pip. Remove them with `pip uninstall xero-trial-balance-export`, or put the folder holding the native commands first on your PATH, then check that `export-tb --version` prints `export-tb 1.0.0`, which the Python commands never print.
 - To build from source instead, run `cargo install --locked --path .` from `packages/xero-trial-balance-export`.
-- 1.0.0 is not published to PyPI or crates.io. `pip install xero-trial-balance-export` still installs the Python 0.1.15.
+- 1.0.0 is published to crates.io but not to PyPI. `cargo install --locked xero-trial-balance-export --version 1.0.0` builds and installs both commands; `pip install xero-trial-balance-export` still installs the retired Python 0.1.15.
 
 ## Changes from 0.1.15
 

@@ -7,9 +7,11 @@ calls Release Policy's `release-binary.yml`, which signs the release provenance,
 pinned commit on an annotated `xero-trial-balance-export/vMAJOR.MINOR.PATCH` tag.
 The caller is not named `release-xero-trial-balance-export.yml`: that file name
 was the Python release's publishing identity and must not be reused.
-No crates.io upload is approved. The manifest keeps `publish = ["crates-io"]`, so the
-caller declares `crate-registry: crates-io`, but the workflow only checks that
-declaration and uploads nothing to crates.io or PyPI. Each native release needs
+The manifest keeps `publish = ["crates-io"]`, so the caller declares
+`crate-registry: crates-io`, but the workflow only checks that declaration and
+uploads nothing to crates.io or PyPI. 1.0.0 was uploaded to crates.io by hand
+from its signed tag with the owner's approval; a later version is uploaded the
+same way, only after the owner approves it. Each native release needs
 the owner's approval of its route, version and commit. Never build, upload or
 replace release assets by hand. The Python procedure under
 [Historical Python releases](#historical-python-releases) records the 0.1.x releases.
@@ -80,8 +82,9 @@ the commands. This source availability requirement follows
 [MPL-2.0 sections 3.1 to 3.4](https://www.mozilla.org/en-US/MPL/2.0/).
 
 Apply steps 1 to 3 of the [crates.io release checks](../../docs/crates-io.md),
-which concern the source package's contents. Skip step 4 and any `cargo publish`:
-no upload is approved.
+which concern the source package's contents. Run `cargo publish` only from the
+signed tag after the GitHub release, once the owner approves the upload, then
+apply step 4.
 
 ## Before tagging
 
