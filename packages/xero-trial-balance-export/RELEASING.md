@@ -2,9 +2,11 @@
 
 The owner approved the native route for 1.0.0: from 1.0.0 the `export-tb` and
 `xero-tb-auth` executables ship only on an immutable GitHub Release. The root caller
-[release-xero-trial-balance-export.yml](../../.github/workflows/release-xero-trial-balance-export.yml)
+[release-xero-trial-balance-export-native.yml](../../.github/workflows/release-xero-trial-balance-export-native.yml)
 calls Release Policy's `release-binary.yml`, which signs the release provenance, at a
 pinned commit on an annotated `xero-trial-balance-export/vMAJOR.MINOR.PATCH` tag.
+The caller is not named `release-xero-trial-balance-export.yml`: that file name
+was the Python release's publishing identity and must not be reused.
 No crates.io upload is approved. The manifest keeps `publish = ["crates-io"]`, so the
 caller declares `crate-registry: crates-io`, but the workflow only checks that
 declaration and uploads nothing to crates.io or PyPI. Each native release needs
@@ -14,8 +16,8 @@ replace release assets by hand. The Python procedure under
 
 ## Archive contents
 
-Each candidate archive must include `NOTICE`, `data/cacert.pem` and
-`data/certifi-LICENSE` alongside both commands. The caller lists `data/cacert.pem`,
+Each candidate archive must include `NOTICE`, `cacert.pem` and
+`certifi-LICENSE` alongside both commands. The caller lists `data/cacert.pem`,
 `data/certifi-LICENSE` and `data/Python-LICENSE.txt` as `data-files`. The workflow
 ships each beside the executables under its file name (`cacert.pem`,
 `certifi-LICENSE` and `Python-LICENSE.txt`) with `LICENSE`, `NOTICE` and
@@ -48,7 +50,7 @@ no upload is approved.
 4. Rehearse the release from `main` with a dry run:
 
     ```bash
-    gh workflow run release-xero-trial-balance-export.yml --repo ryanduguid/accounting-review-pipeline --ref main
+    gh workflow run release-xero-trial-balance-export-native.yml --repo ryanduguid/accounting-review-pipeline --ref main
     ```
 
     A manual dispatch runs the same checks, 6 target builds, admission, SBOMs
@@ -103,7 +105,7 @@ asset="xero-trial-balance-export-${version}-x86_64-unknown-linux-musl.tar.gz"  #
 release_commit="$(git ls-remote "https://github.com/$repo.git" "refs/tags/$tag^{}" | cut -f1)"
 test -n "$release_commit"
 policy_sha="$(gh api -H "Accept: application/vnd.github.raw+json" \
-  "repos/$repo/contents/.github/workflows/release-xero-trial-balance-export.yml?ref=$release_commit" \
+  "repos/$repo/contents/.github/workflows/release-xero-trial-balance-export-native.yml?ref=$release_commit" \
   | sed -n 's#.*release-policy/\.github/workflows/release-binary\.yml@\([0-9a-f]\{40\}\).*#\1#p')"
 test -n "$policy_sha"
 pins=(--repo "$repo" --source-ref "refs/tags/$tag" --source-digest "$release_commit"

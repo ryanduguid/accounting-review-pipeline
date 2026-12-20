@@ -187,7 +187,10 @@ fn readme_names_the_pins_the_callers_run() {
         .collect();
     assert_eq!(named, pin_set());
     for (workflow, _) in caller_pins() {
-        let component = workflow.trim_start_matches("release-").trim_end_matches(".yml");
+        let component = workflow
+            .trim_start_matches("release-")
+            .trim_end_matches(".yml")
+            .trim_end_matches("-native");
         assert!(section.contains(&format!("`{component}/v*`")), "{component}");
     }
 }
@@ -240,7 +243,10 @@ fn releasing_recipes_name_the_current_version() {
     for recipe in recipes() {
         let directory = recipe.parent().expect("parent");
         let component = directory.file_name().expect("name").to_string_lossy();
-        if !workflows().join(format!("release-{component}.yml")).exists() {
+        if !["", "-native"]
+            .iter()
+            .any(|suffix| workflows().join(format!("release-{component}{suffix}.yml")).exists())
+        {
             continue;
         }
         let text = read(&recipe);
@@ -303,12 +309,13 @@ const REQUIRED: [(&str, &[&str]); 4] = [
         ],
     ),
     (
-        "release-xero-trial-balance-export.yml",
+        "release-xero-trial-balance-export-native.yml",
         &[
             ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
             ".github/workflows/ci.yml: dependency-audit",
             ".github/workflows/ci.yml: packages/xero-trial-balance-export / rust (ubuntu-latest)",
             ".github/workflows/ci.yml: packages/xero-trial-balance-export / rust (windows-latest)",
+            ".github/workflows/ci.yml: tools/xtask / rust (ubuntu-latest)",
             ".github/workflows/joined-conformance.yml: verify",
             ".github/workflows/codeql.yml: Analyze Rust",
             ".github/workflows/codeql.yml: codeql-gates",
@@ -459,7 +466,8 @@ fn native_crates_provide_what_the_binary_release_requires() {
 #[test]
 fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     let component = "xero-trial-balance-export";
-    let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
+    // Not release-{component}.yml: that name was the Python release's PyPI publishing identity.
+    let document = yaml_file(&workflows().join(format!("release-{component}-native.yml")));
     assert_eq!(
         document["on"],
         json!({"push": {"tags": [format!("{component}/v*")]}, "workflow_dispatch": null})

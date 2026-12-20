@@ -63,7 +63,8 @@ These repository-wide rules apply everywhere:
   use their own `Cargo.lock`. Update the owning lock after dependency changes.
 - Only workflows under the root `.github/workflows/` are active. Components carry no
   `.github/` directory; the subtree merge commits recorded in IMPORTS.md hold the imported ones.
-- Release only through the root callers `.github/workflows/release-<component>.yml` on a
+- Release only through the root callers `.github/workflows/release-<component>.yml`
+  (`release-xero-trial-balance-export-native.yml` for the exporter) on a
   namespaced annotated tag `<component>/vMAJOR.MINOR.PATCH`, never through a nested
   `release.yml`. One tag publishes exactly one component.
 - Never commit client data, workpapers, credentials, tokens, generated review packs,
