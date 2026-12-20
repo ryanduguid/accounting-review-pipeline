@@ -33,7 +33,8 @@ with open(sys.argv[2], 'r+b') as lock:
         print(json.dumps(result), flush=True)
 "#;
 
-const CLI_MIGRATION: &str = r#"
+const CLI_MIGRATION: &str = concat!(
+    r#"
 import argparse, sys
 original_add_argument=argparse.ArgumentParser.add_argument
 def add_argument(self,*args,**kwargs):
@@ -41,10 +42,16 @@ def add_argument(self,*args,**kwargs):
         kwargs['help']=kwargs['help'].replace('module-adjacent','executable-adjacent')
     if '--no-manifest' in args:
         kwargs['help']="Do not write the <out>.manifest.json that records the tenant, basis, SHA-256 of the export and the organisation's base currency, GST basis and country code, and skip the Xero Organisation request that reads them"
-    return original_add_argument(self,*args,**kwargs)
+    action=original_add_argument(self,*args,**kwargs)
+    if '--help' in args:
+        original_add_argument(self,'--version',action='version',version='%(prog)s "#,
+    env!("CARGO_PKG_VERSION"),
+    r#"')
+    return action
 argparse.ArgumentParser.add_argument=add_argument
 sys.path.insert(0,sys.argv.pop(1))
-"#;
+"#
+);
 
 const ORACLE: &str = r#"
 import base64, contextlib, datetime, decimal, io, json, os, pathlib, sys, tempfile

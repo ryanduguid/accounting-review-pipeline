@@ -310,6 +310,8 @@ const REQUIRED: [(&str, &[&str]); 4] = [
             ".github/workflows/ci.yml: packages/xero-trial-balance-export / rust (ubuntu-latest)",
             ".github/workflows/ci.yml: packages/xero-trial-balance-export / rust (windows-latest)",
             ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/codeql.yml: Analyze Rust",
+            ".github/workflows/codeql.yml: codeql-gates",
         ],
     ),
 ];

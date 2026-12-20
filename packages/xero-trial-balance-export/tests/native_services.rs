@@ -725,6 +725,54 @@ fn explicit_short_help_value_is_refused_before_configuration_or_file_access() {
 }
 
 #[test]
+fn version_answers_before_configuration_token_cache_or_network() {
+    let scratch = Scratch::new();
+    let dotenv = scratch.0.join(".env");
+    fs::write(&dotenv, b"\xff fabricated invalid UTF-8\n").unwrap();
+    let cache = scratch.0.join("token.json");
+    let hostile = |program: &str, args: &[&str]| {
+        let mut cmd = command(program, &scratch.0);
+        cmd.args(args)
+            .env_remove("XERO_CLIENT_ID")
+            .env("XERO_TOKEN_FILE", &cache)
+            .env("HTTPS_PROXY", "http://127.0.0.1:9");
+        run(cmd)
+    };
+    let programs = [
+        (env!("CARGO_BIN_EXE_export-tb"), "export-tb"),
+        (env!("CARGO_BIN_EXE_xero-tb-auth"), "xero-tb-auth"),
+    ];
+    for (program, name) in programs {
+        for args in [
+            &["--version"][..],
+            &["--unknown", "--version", "--help"][..],
+        ] {
+            let output = hostile(program, args);
+            assert_eq!(output.status.code(), Some(0), "{name} {args:?}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!(
+                    "{name} {}{}",
+                    env!("CARGO_PKG_VERSION"),
+                    if cfg!(windows) { "\r\n" } else { "\n" }
+                )
+            );
+            assert!(output.stderr.is_empty(), "{name} {args:?}");
+        }
+    }
+    assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 1);
+    // Without --version the same setup fails on its configuration.
+    for (program, name) in programs {
+        assert_ne!(hostile(program, &[]).status.code(), Some(0), "{name}");
+    }
+    assert_eq!(
+        fs::read(&dotenv).unwrap(),
+        b"\xff fabricated invalid UTF-8\n"
+    );
+    assert!(!cache.exists());
+}
+
+#[test]
 fn native_authorisation_rejects_an_invalid_redirect_without_creating_a_cache() {
     let scratch = Scratch::new();
     let cache = scratch.0.join("token.json");

@@ -40,8 +40,8 @@ no upload is approved.
 2. From this directory, run the component checks that the root `AGENTS.md` lists
    and the crates.io checks above. The workflow's smoke test requires
    `export-tb --version` and `xero-tb-auth --version` to exit 0 with a first line
-   ending in the version. As of 1.0.0 neither command accepts `--version`, so
-   that must change in its own reviewed pull request before the first tag.
+   ending in the version. Both commands print `<command> <version>`, taking the
+   version from `Cargo.toml`.
 3. Merge, then wait until every check the caller's `required-checks` names has
    succeeded in the push run of `main`'s head. The release refuses a tag on any
    other commit, or one whose checks are missing, skipped or failed.

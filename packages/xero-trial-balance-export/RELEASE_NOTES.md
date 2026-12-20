@@ -25,6 +25,7 @@ Version 1.0.0 replaces the Python 0.1.x exporter with native `export-tb` and `xe
 - Report unexpected HTTP statuses and UTF-8 encoding refusals on one line. OS diagnostics use Rust's platform messages. JSON documents deeper than 1,000 containers are refused; the command runs with a bounded 32 MiB parser stack. Custom TLS CA overrides accept PEM bundle files; OpenSSL CA directories are unsupported.
 - Request `accounting.settings.read` as well as `accounting.reports.trialbalance.read`, and read Xero's Organisation endpoint once per export to record `organisation.base_currency`, `gst_basis` and `country_code` in the manifest; no other organisation detail is kept. Re-run `xero-tb-auth` once to grant the scope; the README's [Scope and disclaimer](README.md#scope-and-disclaimer) says what it reaches. Until then an export with a manifest stops with a message naming it, and `--no-manifest` runs as before. An Organisation reply missing one of those fields, or with an undocumented `SalesTaxBasis`, stops the export.
 - Releases are native archives with signed provenance on GitHub Releases, built by the root `release-xero-trial-balance-export.yml` caller. The Python release caller and PyPI publication are retired.
+- Add `--version` to both commands: `export-tb --version` prints `export-tb 1.0.0` and `xero-tb-auth --version` prints `xero-tb-auth 1.0.0`, then exit 0 without reading `.env`, the environment, the token cache or the network.
 
 # v0.1.15
 

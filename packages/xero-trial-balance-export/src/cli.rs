@@ -25,10 +25,12 @@ pub struct Options {
     pub cash: bool,
     pub quiet: bool,
     pub no_manifest: bool,
+    pub version: bool,
 }
 
-const OPTIONS: [(&str, Option<&str>, &str); 8] = [
+const OPTIONS: [(&str, Option<&str>, &str); 9] = [
     ("--help", None, "show this help message and exit"),
+    ("--version", None, "show program's version number and exit"),
     ("--date", Some("DATE"), "Report date YYYY-MM-DD"),
     (
         "--tenant",
@@ -63,18 +65,15 @@ fn width() -> usize {
 }
 
 fn usage(prog: &str, auth: bool, width: usize) -> String {
-    let parts: Vec<_> = if auth {
-        vec!["[-h]".to_string()]
-    } else {
-        OPTIONS
-            .iter()
-            .map(|(flag, value, _)| match (flag, value) {
-                (&"--help", _) => "[-h]".into(),
-                (_, Some(value)) => format!("[{flag} {value}]"),
-                _ => format!("[{flag}]"),
-            })
-            .collect()
-    };
+    let options = if auth { &OPTIONS[..2] } else { &OPTIONS[..] };
+    let parts: Vec<_> = options
+        .iter()
+        .map(|(flag, value, _)| match (flag, value) {
+            (&"--help", _) => "[-h]".into(),
+            (_, Some(value)) => format!("[{flag} {value}]"),
+            _ => format!("[{flag}]"),
+        })
+        .collect();
     let full = format!("usage: {prog} {}", parts.join(" "));
     if pytext::py_len(&full) <= width {
         return format!("{full}\n");
@@ -125,7 +124,7 @@ pub fn help(prog: &str, auth: bool) -> String {
         usage(prog, auth, width),
         crate::textwrap::wrap(description, width.max(11)).join("\n")
     );
-    let options = if auth { &OPTIONS[..1] } else { &OPTIONS[..] };
+    let options = if auth { &OPTIONS[..2] } else { &OPTIONS[..] };
     let position = if auth { 14 } else { 24 }.min(width.saturating_sub(20).max(4));
     for (flag, argument, text) in options {
         let header = if *flag == "--help" {
@@ -185,14 +184,16 @@ fn option_operand(value: &str) -> bool {
     reason = "parses every command-line option in one loop"
 )]
 pub fn parse(args: &[OsString], prog: &str, auth: bool) -> Result<Option<Options>> {
+    // The default date is set after the loop, so `--version` reads no clock or time zone.
     let mut options = Options {
-        date: jiff::ZonedDateTime::now().date().to_string(),
+        date: String::new(),
         tenant: None,
         out: None,
         token: None,
         cash: false,
         quiet: false,
         no_manifest: false,
+        version: false,
     };
     let values: Vec<_> = args.iter().map(|v| pypath::decode_os(v)).collect();
     let mut unknown = Vec::new();
@@ -229,7 +230,7 @@ pub fn parse(args: &[OsString], prog: &str, auth: bool) -> Result<Option<Options
             .split_once('=')
             .map(|(a, b)| (a, Some(b)))
             .unwrap_or((value, None));
-        let available = if auth { &OPTIONS[..1] } else { &OPTIONS[..] };
+        let available = if auth { &OPTIONS[..2] } else { &OPTIONS[..] };
         let mut found = available.iter().filter(|(name, _, _)| {
             *name == flag || (flag.starts_with("--") && name.starts_with(flag))
         });
@@ -273,6 +274,11 @@ pub fn parse(args: &[OsString], prog: &str, auth: bool) -> Result<Option<Options
                     ),
                 ));
             }
+            // Like `--help`, `--version` ends parsing where it appears.
+            if *name == "--version" {
+                options.version = true;
+                return Ok(Some(options));
+            }
             options.cash |= *name == "--payments-only";
             options.quiet |= *name == "--quiet";
             options.no_manifest |= *name == "--no-manifest";
@@ -304,6 +310,9 @@ pub fn parse(args: &[OsString], prog: &str, auth: bool) -> Result<Option<Options
             auth,
             format!("unrecognized arguments: {}", unknown.join(" ")),
         ));
+    }
+    if options.date.is_empty() {
+        options.date = jiff::ZonedDateTime::now().date().to_string();
     }
     Ok(Some(options))
 }
@@ -379,6 +388,10 @@ pub fn run(args: &[OsString], auth: bool) -> Result<()> {
         crate::out!("{}", help(prog, auth));
         return Ok(());
     };
+    if options.version {
+        crate::outln!("{prog} {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let cwd = std::env::current_dir().map_err(|e| Failure::message(e.to_string()))?;
     if !auth {
         let preflight = if options.out.is_some() {
@@ -516,6 +529,64 @@ mod tests {
             joined.stderr,
             "error: the Xero command failed unexpectedly.\n"
         );
+    }
+
+    #[test]
+    fn version_stops_parsing_where_it_appears_as_help_does() {
+        let parse_args = |args: &str, auth: bool| {
+            let args: Vec<OsString> = args.split(' ').map(OsString::from).collect();
+            parse(&args, "export-tb", auth)
+        };
+        for (args, auth) in [
+            ("--version", false),
+            ("--ver", false),
+            ("--v", true),
+            ("--version --help", false),
+            ("--version -h", true),
+            ("--unknown --version", false),
+            ("--version --unknown", true),
+            ("--version --date bad", false),
+            ("--quiet --version --tenant", false),
+        ] {
+            let options = parse_args(args, auth).unwrap().unwrap();
+            assert!(options.version, "{args}");
+            // No clock or time zone is read for the default date.
+            assert!(options.date.is_empty(), "{args}");
+        }
+        for (args, auth) in [("--help --version", false), ("-h --version", true)] {
+            assert!(parse_args(args, auth).unwrap().is_none(), "{args}");
+        }
+        for (args, message) in [
+            (
+                "--version=1",
+                "argument --version: ignored explicit argument '1'",
+            ),
+            ("--date --version", "argument --date: expected one argument"),
+            ("--date bad --version", "argument --date: \"bad\" is not"),
+            ("-- --version", "unrecognized arguments: -- --version"),
+        ] {
+            let failure = parse_args(args, false).err().unwrap();
+            assert_eq!(failure.code, 2, "{args}");
+            assert!(failure.stdout.is_empty(), "{args}");
+            assert!(
+                failure.stderr.contains(message),
+                "{args}: {}",
+                failure.stderr
+            );
+        }
+        assert!(!parse_args("--quiet", false).unwrap().unwrap().version);
+    }
+
+    #[test]
+    fn version_prints_one_line_to_stdout_and_help_lists_it() {
+        for (auth, prog) in [(false, "export-tb"), (true, "xero-tb-auth")] {
+            let (result, stdout, stderr) =
+                crate::stdio::capture(|| run(&["--version".into()], auth));
+            assert!(result.is_ok());
+            assert_eq!(stdout, format!("{prog} {}\n", env!("CARGO_PKG_VERSION")));
+            assert!(stderr.is_empty());
+            assert!(help(prog, auth).contains("[--version]"));
+        }
     }
 
     #[test]
