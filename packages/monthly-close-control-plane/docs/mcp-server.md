@@ -81,7 +81,7 @@ MCP Bundle (`.mcpb`), which asks for the folder when it is installed.
 
 ## Install the MCP Bundle
 
-Each release after 1.7.0 carries `monthly-close-control-plane.mcpb`. It holds
+Each release from 1.7.1 carries `monthly-close-control-plane.mcpb`. It holds
 the manifest, `close-control` for x86_64 Linux (`server/close-control`) and
 x86_64 Windows (`server/close-control.exe`), and the licence files each release
 archive carries: `LICENSE`, `NOTICE`, `Python-LICENSE.txt`,

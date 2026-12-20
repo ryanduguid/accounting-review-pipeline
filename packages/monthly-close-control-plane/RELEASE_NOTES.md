@@ -1,3 +1,52 @@
+# v1.7.1
+
+## Added
+
+- Third-party licence notices in each release archive, beside
+  `close-control`: `THIRD-PARTY-LICENSES.txt` (the licence texts and
+  copyright notices of the Rust crates the executables are built from,
+  followed by musl's `COPYRIGHT`), `Rust-COPYRIGHT-library.html` (the Rust
+  standard library's copyright notices), `Unicode-LICENSE.txt` (for the
+  Unicode Character Database 17.0.0 data behind the character tables) and
+  `Python-LICENSE.txt` (CPython's licence, for the code ported from or
+  adapting CPython). Each archive holds 8 files instead of 4. The source
+  archives keep these files under `data/` (#894).
+- `monthly-close-control-plane.mcpb`, the first MCP Bundle release asset: the
+  read-only `close-control mcp` server with its manifest, `close-control` for
+  x86_64 Linux and x86_64 Windows, `LICENSE`, `NOTICE` and the 4 licence files
+  above. Download it from the `monthly-close-control-plane/v1.7.1` tag, never
+  `latest`, check it against `SHA256SUMS`, verify its provenance as
+  `RELEASING.md` describes and open it in a client that installs MCP Bundles,
+  which asks for the folder the tools may read. On macOS or arm64, configure
+  the release executable instead ([Install the MCP Bundle](docs/mcp-server.md#install-the-mcp-bundle)).
+  `SHA256SUMS` lists the bundle and the release's provenance attestation
+  covers it, but its executables are built by separate jobs of the release
+  workflow from the tagged commit, not by the audited build that makes the
+  release archives, and it has no SBOM (#896).
+
+## Fixed
+
+- `NOTICE` now names the code ported from or adapting CPython 3.15, the
+  Unicode data behind the character tables, and the third-party crates, Rust
+  standard library and musl libc 1.2.5 that the executables include, with the
+  licence file that covers each (#894).
+
+## Changed
+
+- `install.sh` and `install.ps1` install 1.7.1 by default and accept the 4
+  licence files in an archive. They still install only `close-control` and
+  refuse any other unexpected member (#894). An installer from 1.7.0 refuses
+  the 1.7.1 archives: given `--version 1.7.1` or `-Version 1.7.1`, it stops
+  with `Unexpected archive member rejected`. Use the installer from the
+  `monthly-close-control-plane/v1.7.1` tag.
+- The release caller pins `ryanduguid/release-policy` at `1345c166`, which
+  verifies the `v0.17.0` downloads that attaching the MCP Bundle needs. A
+  manual dispatch of the caller is a dry run that creates no tag or release
+  (#896).
+
+The Rust source, `Cargo.toml` and `Cargo.lock` are unchanged from 1.7.0 apart
+from the version, so no command changes behaviour.
+
 # v1.7.0
 
 ## Added
