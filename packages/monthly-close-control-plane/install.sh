@@ -448,6 +448,8 @@ inspect_and_extract() {
 
     list_count=0
     binary_count=0
+    seen=""
+    duplicate=0
 
     while IFS= read -r member || [ -n "$member" ]; do
         list_count=$((list_count + 1))
@@ -464,6 +466,12 @@ inspect_and_extract() {
                 die "Unexpected archive member rejected: ${member}"
                 ;;
         esac
+        case " $seen " in
+            *" $member "*)
+                duplicate=1
+                ;;
+        esac
+        seen="$seen $member"
     done < "$list_file"
 
     if [ "$list_count" -eq 0 ]; then
@@ -472,7 +480,7 @@ inspect_and_extract() {
     if [ "$binary_count" -ne 1 ]; then
         die "Archive must contain exactly 1 '${BINARY_NAME}' entry (found ${binary_count})."
     fi
-    if [ -n "$(sort "$list_file" | uniq -d)" ]; then
+    if [ "$duplicate" -ne 0 ]; then
         die "Archive contains duplicate entries."
     fi
 

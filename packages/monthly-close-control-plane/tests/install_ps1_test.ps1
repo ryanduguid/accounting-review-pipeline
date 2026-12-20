@@ -528,7 +528,7 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $tmpDir "escape.txt"))) "malicious-$mode escaped temp dir"
         Assert-TempDirClean -TempDir $tmpDir -Context "malicious-$mode"
     }
-    Write-Pass "rejects ZIP path traversal, drive/UNC paths, symlinks, reparse points, extra entries and missing binary"
+    Write-Pass "rejects ZIP path traversal, absolute and drive paths, symlinks, reparse points, duplicate members, directory entries, extra entries and missing binary"
 
     # 11. Staged version mismatch preserves existing binary
     $caseDir = Join-Path $WorkRoot "staged-version-mismatch"
