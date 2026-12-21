@@ -1,3 +1,13 @@
+# v1.4.1
+
+## Fixed
+
+- Child path resolution failure in `review-ready` now returns an error instead
+  of panicking (#915).
+- `report::md_cell` now escapes Markdown link delimiters (`[`, `]`, `(`, `)`)
+  and `&`, and `evidence_markdown` escapes link labels and URLs separately
+  (#916).
+
 # v1.4.0
 
 ## Added
