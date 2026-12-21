@@ -917,6 +917,7 @@ its existing treatment; that flag alone does not block it.
 | Check | Status |
 | --- | --- |
 | The file is unreadable, or its `calculation_sha256` does not match its own calculation block | `BLOCKED` |
+| The calculation block's `schema` is missing or differs from the record's `schema` | `BLOCKED` |
 | The producer recorded a validation finding, or a computed figure carries no manifest, advisory or figure | `BLOCKED` |
 | A `--require-calculation` label has no evidence file | `REVIEW` |
 | The evidence records a refusal, an outage or a contract failure rather than a figure | `REVIEW` |
