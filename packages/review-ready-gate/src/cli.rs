@@ -302,6 +302,9 @@ fn parse_tolerance(value: &str) -> std::result::Result<Decimal, String> {
     }
     Ok(result)
 }
+fn resolve_input_child(path: &Path) -> std::result::Result<PathBuf, String> {
+    pypath::resolve(path, false).map_err(|_| "cannot resolve input child".to_owned())
+}
 fn source_safe(
     flag: &str,
     source: &Path,
@@ -326,8 +329,7 @@ fn source_safe(
             .and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
             .map_err(|e| format!("review-ready: input error: cannot inspect {flag}: {e}"))?;
         for child in children {
-            // A listed entry's path is non-empty and cannot hold a NUL, the only ways `resolve` fails.
-            let path = pypath::resolve(&child.path(), false).expect("a listed entry resolves");
+            let path = resolve_input_child(&child.path())?;
             if pypath::same_path(&path, &control)
                 || destinations.iter().any(|p| pypath::same_path(p, &path))
             {
@@ -1017,6 +1019,10 @@ mod tests {
         let error =
             source_safe("--input", &temp.join("src"), Path::new("out\0put"), &[]).unwrap_err();
         assert_eq!(error, "cannot resolve publication control");
+        assert_eq!(
+            resolve_input_child(Path::new("bad\0child")).unwrap_err(),
+            "cannot resolve input child"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
