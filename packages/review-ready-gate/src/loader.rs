@@ -739,6 +739,7 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
     const OPTIONAL: [&str; 2] = ["items", "schedules"];
     // An ias pack has no bank reconciliation slot, so it may not declare bank accounts.
     const BANK: [&str; 2] = ["bank_accounts", "bank_evidence_searched"];
+    const BAS_METADATA: [&str; 2] = ["reporting_method", "submission_stage"];
     let Some(pairs) = value.as_object() else {
         return false;
     };
@@ -750,7 +751,26 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
                 || OPTIONAL.contains(&k.as_str())
                 || (BANK.contains(&k.as_str()) && profile != "ias")
                 || (k == "period_start" && matches!(profile, "bas" | "ias"))
+                || (BAS_METADATA.contains(&k.as_str()) && profile == "bas")
         })
+}
+
+fn parse_bas_enum(value: &Json, key: &str, allowed: &[&str], path: &str) -> Result<Option<String>> {
+    let Some(raw) = value.get(key) else {
+        return Ok(None);
+    };
+    let text = raw
+        .as_pystr()
+        .map(|s| s.os_text())
+        .ok_or_else(|| format!("{path}: {key} must be a string."))?;
+    if !allowed.contains(&text.as_str()) {
+        return Err(format!(
+            "{path}: {key} must be one of {}; got {}.",
+            allowed.join(", "),
+            pytext::repr(&text)
+        ));
+    }
+    Ok(Some(text))
 }
 
 /// What the gate reads from xero-trial-balance-export's manifest: the SHA-256 of the
@@ -873,6 +893,8 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
     }
     let bank_accounts = parse_string_list(&value, "bank_accounts", &path)?;
     let bank_evidence_searched = parse_string_list(&value, "bank_evidence_searched", &path)?;
+    let reporting_method = parse_bas_enum(&value, "reporting_method", &["simpler", "full"], &path)?;
+    let submission_stage = parse_bas_enum(&value, "submission_stage", &["draft", "lodged"], &path)?;
     Ok(SelfReview {
         preparer_initials: initials,
         prepared_on,
@@ -884,6 +906,8 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
         schedules,
         bank_accounts,
         bank_evidence_searched,
+        reporting_method,
+        submission_stage,
     })
 }
 

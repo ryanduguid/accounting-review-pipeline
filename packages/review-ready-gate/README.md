@@ -195,6 +195,16 @@ without it a file from an earlier quarter passes the date check. The pack does
 not record whether it was declared: check the self-review file that the pack's
 `self_review` sha256 identifies.
 
+A supplied activity statement alone does not establish whether the entity uses
+Simpler BAS or Full BAS, or whether the file is a pre-lodgement draft or a
+lodged copy. A `bas` self-review therefore declares `reporting_method`
+(`simpler` or `full`) and `submission_stage` (`draft` or `lodged`); non-`bas`
+profiles refuse both keys. Missing declarations emit `BAS_METADATA_MISSING`
+(`NOT_READY`) separately from conflicts: a `simpler` declaration with Full-BAS-only
+labels (`G2`, `G3`, `G10`, `G11`) or a `full` declaration missing `G1`, `G10` or
+`G11` emits `BAS_REPORTING_METHOD_CONFLICT`, and a `lodged` copy emits
+`BAS_SUBMISSION_STAGE_CONFLICT`.
+
 A `READY` status means no configured control tripped, and only the controls that
 ran can trip. Every optional slot with no usable input is therefore listed under
 'Controls not run' in the pack JSON and the summary, and counted in the summary's

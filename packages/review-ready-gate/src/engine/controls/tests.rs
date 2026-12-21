@@ -893,3 +893,134 @@ fn a_cited_pdf_is_checked_without_an_unreferenced_finding_and_folders_are_skippe
     assert!(!cites("UNREFERENCED_EVIDENCE", "cited.pdf"));
     assert!(!pack.findings.iter().any(|f| f.reason.contains("folder")));
 }
+
+fn codes_of(pack: &ReadinessPack) -> Vec<&str> {
+    pack.findings.iter().map(|f| f.code.as_str()).collect()
+}
+
+#[test]
+fn bas_metadata_missing_is_reported_separately_for_method_and_stage() {
+    let tmp = TempDir::new();
+    let both = copy_pack(&tmp, "bas-ready", "missing-both");
+    replace_in_review(&both, "\"reporting_method\": \"simpler\",\n", "");
+    replace_in_review(&both, "\"submission_stage\": \"draft\",\n", "");
+    let pack = engine::review_pack("bas", &both, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "NOT_READY");
+    assert_eq!(
+        codes_of(&pack),
+        ["BAS_METADATA_MISSING", "BAS_METADATA_MISSING"]
+    );
+    assert_eq!(pack.findings[0].evidence[0].locator, "key:reporting_method");
+    assert_eq!(pack.findings[1].evidence[0].locator, "key:submission_stage");
+
+    let one = copy_pack(&tmp, "bas-ready", "missing-stage");
+    replace_in_review(&one, "\"submission_stage\": \"draft\",\n", "");
+    let pack = engine::review_pack("bas", &one, None, tolerance(), &[]).unwrap();
+    assert_eq!(codes_of(&pack), ["BAS_METADATA_MISSING"]);
+    assert_eq!(pack.findings[0].evidence[0].locator, "key:submission_stage");
+}
+
+#[test]
+fn bas_reporting_method_and_stage_conflicts_are_checked_separately() {
+    let tmp = TempDir::new();
+    // Simpler declared with Full-BAS-only labels (G2, G10, G11) -> conflict, not missing.
+    let simpler_bad = copy_pack(&tmp, "bas-ready", "simpler-conflict");
+    fs::write(
+        simpler_bad.join("activity_statement.csv"),
+        "Label,Amount\nG1,110000.00\nG2,5000.00\nG10,1100.00\n1A,10000.00\n1B,2500.00\n",
+    )
+    .unwrap();
+    let pack = engine::review_pack("bas", &simpler_bad, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "NOT_READY");
+    assert_eq!(codes_of(&pack), ["BAS_REPORTING_METHOD_CONFLICT"]);
+    assert!(pack.findings[0].reason.contains("G2, G10"));
+    assert_eq!(pack.findings[0].evidence[1].locator, "label:G2");
+
+    // Full declared on Simpler-only labels -> conflict; supplying G1, G10, G11 clears it.
+    let full_pack = copy_pack(&tmp, "bas-ready", "full-method");
+    replace_in_review(
+        &full_pack,
+        "\"reporting_method\": \"simpler\"",
+        "\"reporting_method\": \"full\"",
+    );
+    let conflict = engine::review_pack("bas", &full_pack, None, tolerance(), &[]).unwrap();
+    assert_eq!(codes_of(&conflict), ["BAS_REPORTING_METHOD_CONFLICT"]);
+    assert!(conflict.findings[0].reason.contains("G1, G10, G11"));
+    assert_eq!(conflict.findings[0].evidence[1].locator, "file");
+
+    fs::write(
+        full_pack.join("activity_statement.csv"),
+        "Label,Amount\nG1,110000.00\nG10,5500.00\nG11,22000.00\n1A,10000.00\n1B,2500.00\n",
+    )
+    .unwrap();
+    let ready = engine::review_pack("bas", &full_pack, None, tolerance(), &[]).unwrap();
+    assert_eq!(ready.status, "READY");
+    assert!(ready.findings.is_empty());
+
+    // Lodged stage conflicts with pre-lodgement review gating, independent of method.
+    let lodged = copy_pack(&tmp, "bas-ready", "lodged-copy");
+    replace_in_review(
+        &lodged,
+        "\"submission_stage\": \"draft\"",
+        "\"submission_stage\": \"lodged\"",
+    );
+    let pack = engine::review_pack("bas", &lodged, None, tolerance(), &[]).unwrap();
+    assert_eq!(pack.status, "NOT_READY");
+    assert_eq!(codes_of(&pack), ["BAS_SUBMISSION_STAGE_CONFLICT"]);
+    assert_eq!(pack.findings[0].evidence[0].locator, "key:submission_stage");
+
+    // Missing method + lodged stage emits both codes separately.
+    replace_in_review(&lodged, "\"reporting_method\": \"simpler\",\n", "");
+    let both = engine::review_pack("bas", &lodged, None, tolerance(), &[]).unwrap();
+    assert_eq!(
+        codes_of(&both),
+        ["BAS_METADATA_MISSING", "BAS_SUBMISSION_STAGE_CONFLICT"]
+    );
+}
+
+#[test]
+fn bas_metadata_loader_rejects_bad_values_and_non_bas_profiles() {
+    let tmp = TempDir::new();
+    let path = tmp.join("self_review.json");
+    let base =
+        fs::read_to_string(test_support::examples().join("bas-ready/self_review.json")).unwrap();
+    for (from, to, expected) in [
+        ("\"simpler\"", "123", "reporting_method must be a string."),
+        (
+            "\"simpler\"",
+            "\"quarterly\"",
+            "reporting_method must be one of simpler, full; got 'quarterly'.",
+        ),
+        ("\"draft\"", "true", "submission_stage must be a string."),
+        (
+            "\"draft\"",
+            "\"amended\"",
+            "submission_stage must be one of draft, lodged; got 'amended'.",
+        ),
+    ] {
+        fs::write(&path, base.replace(from, to)).unwrap();
+        let snap = SourceSnapshot::capture(&path, "self_review").unwrap();
+        let err = crate::loader::load_self_review(&snap, "bas").unwrap_err();
+        assert!(err.contains(expected), "{err}");
+    }
+    for (profile, example) in [
+        ("ias", "ias-ready"),
+        ("month_end", "month-end-ready"),
+        ("year_end", "year-end-ready"),
+    ] {
+        let src = fs::read_to_string(
+            test_support::examples().join(format!("{example}/self_review.json")),
+        )
+        .unwrap();
+        for key in [
+            "\"reporting_method\": \"simpler\"",
+            "\"submission_stage\": \"draft\"",
+        ] {
+            let edited = src.replace("\"assertions\":", &format!("{key},\n  \"assertions\":"));
+            fs::write(&path, edited).unwrap();
+            let snap = SourceSnapshot::capture(&path, "self_review").unwrap();
+            let err = crate::loader::load_self_review(&snap, profile).unwrap_err();
+            assert!(err.contains("self-review must contain exactly"), "{err}");
+        }
+    }
+}

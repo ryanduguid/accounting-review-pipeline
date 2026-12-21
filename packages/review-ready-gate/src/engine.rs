@@ -330,6 +330,7 @@ pub fn review_requiring(
     manifest::apply(&loaded, &evidence, &mut findings);
     apply_open_items(&loaded, &mut findings);
     apply_bas(&loaded, &mut findings, &tolerance)?;
+    controls::apply_bas_metadata(profile, &loaded, &evidence, &mut findings);
     apply_gst_roll_forward(&loaded, &mut findings, &tolerance)?;
     apply_gst_period(&loaded, &mut findings);
     withholding::apply(&loaded, &mut findings, &tolerance)?;

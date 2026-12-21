@@ -51,6 +51,10 @@ pub struct SelfReview {
     /// Trial-balance `AccountID`s that each need a verified period-end bank reconciliation.
     pub bank_accounts: Vec<String>,
     pub bank_evidence_searched: Vec<String>,
+    /// BAS GST reporting method (`simpler` or `full`), when a `bas` self-review declares one.
+    pub reporting_method: Option<String>,
+    /// BAS submission stage (`draft` or `lodged`), when a `bas` self-review declares one.
+    pub submission_stage: Option<String>,
 }
 
 #[derive(Clone, Debug)]

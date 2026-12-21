@@ -71,7 +71,10 @@ fn the_bas_profile_still_needs_gst_and_reads_an_optional_paygw_file() {
     let bas_review =
         fs::read_to_string(test_support::examples().join("ias-ready/self_review.json"))
             .unwrap()
-            .replace("\"ias\"", "\"bas\", \"bank_accounts\": [\"100\"]");
+            .replace(
+                "\"ias\"",
+                "\"bas\", \"reporting_method\": \"simpler\", \"submission_stage\": \"draft\", \"bank_accounts\": [\"100\"]",
+            );
     let bank_rec = "AccountID,StatementBalance,GLBalance,AsAtDate,Status\n100,31200.00,31200.00,2026-01-31,RECONCILED\n";
     let pack = review(
         "bas",
@@ -323,7 +326,10 @@ PAYGW_OPENING,100.00
 ";
     let review = fs::read_to_string(test_support::examples().join("ias-ready/self_review.json"))
         .unwrap()
-        .replace("\"ias\"", "\"bas\", \"bank_accounts\": [\"100\"]");
+        .replace(
+                "\"ias\"",
+                "\"bas\", \"reporting_method\": \"simpler\", \"submission_stage\": \"draft\", \"bank_accounts\": [\"100\"]",
+            );
     let bank_rec = "AccountID,StatementBalance,GLBalance,AsAtDate,Status\n100,49650.00,49650.00,2026-01-31,RECONCILED\n";
     let tmp = TempDir::new();
     let dir = pack(

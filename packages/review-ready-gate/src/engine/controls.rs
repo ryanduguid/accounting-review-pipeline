@@ -197,6 +197,146 @@ fn no_declared_bank_accounts(status: &str, evidence: &[SourceEvidence]) -> Findi
     finding
 }
 
+fn self_review_link(evidence: &[SourceEvidence], locator: &str) -> Option<EvidenceLink> {
+    evidence_digest(evidence, "self_review.json").map(|sha| EvidenceLink {
+        file: "self_review.json".into(),
+        sha256: sha,
+        locator: locator.into(),
+    })
+}
+
+fn bas_method_conflict(
+    reason: String,
+    action: &str,
+    evidence: &[SourceEvidence],
+    act_locator: String,
+) -> Finding {
+    let mut finding = Finding::new(
+        "BAS_REPORTING_METHOD_CONFLICT",
+        "NOT_READY",
+        "activity_statement",
+        reason,
+        action,
+    );
+    finding
+        .evidence
+        .extend(self_review_link(evidence, "key:reporting_method"));
+    if let Some(sha) = evidence_digest(evidence, "activity_statement.csv") {
+        finding = finding.with_evidence(EvidenceLink {
+            file: "activity_statement.csv".into(),
+            sha256: sha,
+            locator: act_locator,
+        });
+    }
+    finding
+}
+
+fn check_bas_method_conflict(
+    method: &str,
+    activity: &[ActivityLabel],
+    evidence: &[SourceEvidence],
+    findings: &mut Vec<Finding>,
+) {
+    const FULL_ONLY: [&str; 4] = ["G2", "G3", "G10", "G11"];
+    const FULL_REQUIRED: [&str; 3] = ["G1", "G10", "G11"];
+    let present: BTreeSet<&str> = activity.iter().map(|row| row.label.as_str()).collect();
+    if method == "simpler" {
+        let extra: Vec<&str> = FULL_ONLY
+            .into_iter()
+            .filter(|label| present.contains(label))
+            .collect();
+        if !extra.is_empty() {
+            findings.push(bas_method_conflict(
+                format!(
+                    "Self-review declares reporting_method 'simpler', but activity_statement.csv contains Full-BAS-only label(s): {}.",
+                    extra.join(", ")
+                ),
+                "Return the pack. Reconcile reporting_method against the supplied activity statement labels before review.",
+                evidence,
+                format!("label:{}", extra[0]),
+            ));
+        }
+    } else if method == "full" {
+        let missing: Vec<&str> = FULL_REQUIRED
+            .into_iter()
+            .filter(|label| !present.contains(label))
+            .collect();
+        if !missing.is_empty() {
+            findings.push(bas_method_conflict(
+                format!(
+                    "Self-review declares reporting_method 'full', but activity_statement.csv is missing Full BAS label(s): {}.",
+                    missing.join(", ")
+                ),
+                "Return the pack. Supply the Full BAS labels or confirm reporting_method before review.",
+                evidence,
+                "file".into(),
+            ));
+        }
+    }
+}
+
+fn bas_metadata_finding(
+    code: &str,
+    reason: &str,
+    action: &str,
+    locator: &str,
+    evidence: &[SourceEvidence],
+) -> Finding {
+    let mut finding = Finding::new(code, "NOT_READY", "self_review", reason, action);
+    finding.evidence.extend(self_review_link(evidence, locator));
+    finding
+}
+
+/// BAS packs cannot infer reporting method (Simpler vs Full) or submission stage
+/// (draft vs lodged) from the supplied statement alone, so missing declarations
+/// and conflicting values are reported separately.
+pub(super) fn apply_bas_metadata(
+    profile: &str,
+    loaded: &Loaded,
+    evidence: &[SourceEvidence],
+    findings: &mut Vec<Finding>,
+) {
+    let Some(review) = &loaded.self_review else {
+        return;
+    };
+    if profile != "bas" {
+        return;
+    }
+    if review.reporting_method.is_none() {
+        findings.push(bas_metadata_finding(
+            "BAS_METADATA_MISSING",
+            "The self-review declares no reporting_method, so the gate cannot infer whether the supplied statement uses Simpler BAS or Full BAS.",
+            "Return the pack. Declare reporting_method ('simpler' or 'full') in self_review.json before review.",
+            "key:reporting_method",
+            evidence,
+        ));
+    }
+    if review.submission_stage.is_none() {
+        findings.push(bas_metadata_finding(
+            "BAS_METADATA_MISSING",
+            "The self-review declares no submission_stage, so the gate cannot infer whether the supplied statement is a pre-lodgement draft or a lodged copy.",
+            "Return the pack. Declare submission_stage ('draft' or 'lodged') in self_review.json before review.",
+            "key:submission_stage",
+            evidence,
+        ));
+    }
+    if let (Some(method), Some(activity)) = (
+        review.reporting_method.as_deref(),
+        loaded.activity_statement.as_deref(),
+    ) {
+        check_bas_method_conflict(method, activity, evidence, findings);
+    }
+    if review.submission_stage.as_deref() == Some("lodged") {
+        findings.push(bas_metadata_finding(
+            "BAS_SUBMISSION_STAGE_CONFLICT",
+            "Self-review declares submission_stage 'lodged', which conflicts with pre-lodgement review gating: a lodged BAS copy cannot pass as a pre-lodgement review pack.",
+            "Return the pack. Supply the pre-lodgement draft BAS (submission_stage 'draft') for review-ready gating; post-lodgement amendments are outside pre-lodgement readiness.",
+            "key:submission_stage",
+            evidence,
+        ));
+    }
+}
+
 /// Each bank account the self-review declares, and each account `bank_rec.csv`
 /// lists, needs a verified reconciliation at period end: `BLOCKED` in
 /// `year_end`, `NOT_READY` otherwise. Every profile but `ias` needs the
