@@ -1200,6 +1200,17 @@ fn a_labelled_number_beside_a_placeholder_masks() {
     );
 }
 
+#[test]
+fn adjacent_placeholders_preserve_digit_boundaries_and_span_order() {
+    let text = "１[2][3]4[5]６";
+    let held = [(3, 6), (6, 9), (10, 13)];
+    let spans = vec![(4, 12, "inner"), (0, text.len(), "outer"), (3, 9, "held")];
+    assert_eq!(
+        outside(text, spans, &held),
+        [(9, 10, "inner"), (0, 3, "outer"), (9, 10, "outer"), (13, 16, "outer")]
+    );
+}
+
 /// A span in an identifier's printed form is keyed on its digits; any other on
 /// its exact text, so a spelling holding a field delimiter restores as itself.
 #[test]

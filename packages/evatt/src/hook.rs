@@ -407,21 +407,21 @@ fn outside<'k>(
 ) -> Vec<(usize, usize, &'k str)> {
     let mut kept = Vec::new();
     for (start, end, kind) in spans {
-        // `held` is sorted and never overlaps, so its ends are sorted too: a binary
-        // search finds the first placeholder the span meets, keeping a call linear.
-        let mut from = start;
+        // The sorted placeholders never overlap, so their ends are sorted too.
         let first = held.partition_point(|&(_, e)| e <= start);
-        let mut pieces: Vec<(usize, usize)> = held[first..]
+        let mut from = start;
+        // The final empty cut emits the tail even when there are no placeholders.
+        for (b, next) in held[first..]
             .iter()
-            .take_while(|&&(s, _)| s < end)
-            .map(|&(s, e)| {
-                let piece = (from, s);
-                from = from.max(e);
-                piece
-            })
-            .collect();
-        pieces.push((from, end));
-        for (a, b) in pieces.into_iter().filter(|(a, b)| a < b) {
+            .copied()
+            .take_while(|&(s, _)| s < end)
+            .chain(std::iter::once((end, end)))
+        {
+            let a = from;
+            from = from.max(next);
+            if a >= b {
+                continue;
+            }
             let digit = |(_, c): &(usize, char)| pytext::is_digit(*c as u32);
             let piece = &text[a..b];
             if let (Some((first, _)), Some((last, c))) =
