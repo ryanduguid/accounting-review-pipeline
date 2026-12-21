@@ -1,3 +1,22 @@
+# v1.0.2
+
+Version 1.0.2 hardens the native HTTP client transport boundary in `export-tb` and `xero-tb-auth`.
+
+## Security
+
+- `NativeHttp` clients now set `https_only(true)` in `reqwest::ClientBuilder`, enforcing HTTPS-only transport at the client layer in addition to URL scheme validation (#906).
+
+## Release checks
+
+- Added the pre-tag binary release manifest preflight check (`#905`).
+
+## Install
+
+- Download the archive for your platform from the `xero-trial-balance-export/v1.0.2` GitHub release: `xero-trial-balance-export-1.0.2-<target>.tar.gz` for Linux (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) and macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), or `xero-trial-balance-export-1.0.2-<target>.zip` for Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`). Verify it as [RELEASING.md](RELEASING.md#verify-a-release) describes before extracting it, then replace both commands on your PATH. `export-tb --version` prints `export-tb 1.0.2`.
+- The token cache, `.env` settings and CSV and manifest formats carry over from 1.0.1 unchanged.
+- Once [crates.io](https://crates.io/crates/xero-trial-balance-export) lists 1.0.2, `cargo install --locked xero-trial-balance-export --version 1.0.2` builds and installs both commands. To build from source instead, run `cargo install --locked --path .` from `packages/xero-trial-balance-export`.
+- 1.0.2 is not uploaded to PyPI. `pip install xero-trial-balance-export` installs the retired Python 0.1.15, not these commands.
+
 # v1.0.1
 
 Version 1.0.1 adds the missing licence notices to the native archives and corrects the documentation. Neither `export-tb` nor `xero-tb-auth` changes behaviour: apart from the version number, the Rust source, dependencies and lock file are those of 1.0.0.
