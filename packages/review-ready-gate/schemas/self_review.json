@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ryanduguid/workpaper-review-gate/blob/main/schemas/self_review.json",
+  "$id": "https://github.com/ryanduguid/accounting-review-pipeline/blob/main/packages/review-ready-gate/schemas/self_review.json",
   "title": "Self-review declaration",
-  "description": "Shape of self_review.json. The CLI also requires prepared_on not earlier than period_end, period_start not later than period_end, engagement_type matching --profile, JSON booleans only, and no control or formatting characters. Only a bas or ias self-review may declare period_start, and an ias self-review may not declare bank_accounts or bank_evidence_searched. A bas, month_end or year_end review that lists no bank_accounts fails BANK_REC_UNVERIFIED (BLOCKED in year_end, NOT_READY in bas and month_end), as the trial balance does not mark bank accounts. Any assertion that is not true is NOT_READY; the assertions are necessary, not sufficient.",
+  "description": "Shape of self_review.json. The CLI also requires prepared_on not earlier than period_end, period_start not later than period_end, engagement_type matching --profile, JSON booleans only, and no control or formatting characters. Only a bas or ias self-review may declare period_start, only a bas self-review may declare reporting_method or submission_stage, and an ias self-review may not declare bank_accounts or bank_evidence_searched. A bas self-review without reporting_method or submission_stage fails BAS_METADATA_MISSING, because neither can be inferred from the supplied statement alone; conflicting statement labels fail BAS_REPORTING_METHOD_CONFLICT and submission_stage 'lodged' fails BAS_SUBMISSION_STAGE_CONFLICT. A bas, month_end or year_end review that lists no bank_accounts fails BANK_REC_UNVERIFIED (BLOCKED in year_end, NOT_READY in bas and month_end), as the trial balance does not mark bank accounts. Any assertion that is not true is NOT_READY; the assertions are necessary, not sufficient.",
   "type": "object",
   "additionalProperties": false,
   "allOf": [
@@ -20,6 +20,14 @@
       },
       "then": {
         "properties": { "bank_accounts": false, "bank_evidence_searched": false }
+      }
+    },
+    {
+      "if": {
+        "properties": { "engagement_type": { "const": "bas" } }
+      },
+      "else": {
+        "properties": { "reporting_method": false, "submission_stage": false }
       }
     }
   ],
@@ -51,6 +59,14 @@
     "period_start": {
       "type": "string",
       "format": "date"
+    },
+    "reporting_method": {
+      "type": "string",
+      "enum": ["simpler", "full"]
+    },
+    "submission_stage": {
+      "type": "string",
+      "enum": ["draft", "lodged"]
     },
     "items": {
       "type": "array",

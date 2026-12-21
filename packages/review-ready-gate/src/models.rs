@@ -37,6 +37,20 @@ pub struct SelfReviewItem {
     pub requires_artefact: Option<String>,
 }
 
+/// BAS GST reporting method declared in a `bas` self-review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasReportingMethod {
+    Simpler,
+    Full,
+}
+
+/// BAS submission stage declared in a `bas` self-review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasSubmissionStage {
+    Draft,
+    Lodged,
+}
+
 #[derive(Clone, Debug)]
 pub struct SelfReview {
     pub preparer_initials: String,
@@ -51,6 +65,10 @@ pub struct SelfReview {
     /// Trial-balance `AccountID`s that each need a verified period-end bank reconciliation.
     pub bank_accounts: Vec<String>,
     pub bank_evidence_searched: Vec<String>,
+    /// BAS GST reporting method (`simpler` or `full`), when a `bas` self-review declares one.
+    pub reporting_method: Option<BasReportingMethod>,
+    /// BAS submission stage (`draft` or `lodged`), when a `bas` self-review declares one.
+    pub submission_stage: Option<BasSubmissionStage>,
 }
 
 #[derive(Clone, Debug)]

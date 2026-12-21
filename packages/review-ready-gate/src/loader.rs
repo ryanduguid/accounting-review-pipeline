@@ -739,6 +739,7 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
     const OPTIONAL: [&str; 2] = ["items", "schedules"];
     // An ias pack has no bank reconciliation slot, so it may not declare bank accounts.
     const BANK: [&str; 2] = ["bank_accounts", "bank_evidence_searched"];
+    const BAS_METADATA: [&str; 2] = ["reporting_method", "submission_stage"];
     let Some(pairs) = value.as_object() else {
         return false;
     };
@@ -750,6 +751,34 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
                 || OPTIONAL.contains(&k.as_str())
                 || (BANK.contains(&k.as_str()) && profile != "ias")
                 || (k == "period_start" && matches!(profile, "bas" | "ias"))
+                || (BAS_METADATA.contains(&k.as_str()) && profile == "bas")
+        })
+}
+
+fn parse_bas_enum<T: Copy>(
+    value: &Json,
+    key: &str,
+    allowed: &[(&str, T)],
+    path: &str,
+) -> Result<Option<T>> {
+    let Some(raw) = value.get(key) else {
+        return Ok(None);
+    };
+    let text = raw
+        .as_pystr()
+        .map(|s| s.os_text())
+        .ok_or_else(|| format!("{path}: {key} must be a string."))?;
+    allowed
+        .iter()
+        .find_map(|&(name, variant)| (name == text.as_str()).then_some(variant))
+        .map(Some)
+        .ok_or_else(|| {
+            let names: Vec<_> = allowed.iter().map(|&(name, _)| name).collect();
+            format!(
+                "{path}: {key} must be one of {}; got {}.",
+                names.join(", "),
+                redact::credentials(&pytext::repr(&text))
+            )
         })
 }
 
@@ -873,6 +902,24 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
     }
     let bank_accounts = parse_string_list(&value, "bank_accounts", &path)?;
     let bank_evidence_searched = parse_string_list(&value, "bank_evidence_searched", &path)?;
+    let reporting_method = parse_bas_enum(
+        &value,
+        "reporting_method",
+        &[
+            ("simpler", BasReportingMethod::Simpler),
+            ("full", BasReportingMethod::Full),
+        ],
+        &path,
+    )?;
+    let submission_stage = parse_bas_enum(
+        &value,
+        "submission_stage",
+        &[
+            ("draft", BasSubmissionStage::Draft),
+            ("lodged", BasSubmissionStage::Lodged),
+        ],
+        &path,
+    )?;
     Ok(SelfReview {
         preparer_initials: initials,
         prepared_on,
@@ -884,6 +931,8 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
         schedules,
         bank_accounts,
         bank_evidence_searched,
+        reporting_method,
+        submission_stage,
     })
 }
 

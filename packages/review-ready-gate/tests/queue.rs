@@ -236,3 +236,68 @@ fn a_repeated_pack_is_listed_once_and_a_bad_status_is_a_usage_error() {
             .contains("the following arguments are required: --pack-dir")
     );
 }
+
+fn make_bas_pack(temp: &TempDir, name: &str, edit: impl FnOnce(&std::path::Path)) -> PathBuf {
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/bas-ready");
+    let input = temp.join(format!("in-{name}"));
+    fs::create_dir_all(&input).unwrap();
+    for entry in fs::read_dir(&example).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), input.join(entry.file_name())).unwrap();
+    }
+    edit(&input);
+    let out = temp.join(name);
+    let run = child_profile::command(BIN)
+        .args(["gate", "--profile", "bas", "--pack"])
+        .arg(&input)
+        .arg("--output")
+        .arg(&out)
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    assert!(matches!(run.status.code(), Some(0 | 2)), "{run:?}");
+    out
+}
+
+#[test]
+fn bas_queue_distinguishes_missing_and_conflicting_method_and_stage() {
+    let temp = TempDir::new();
+    let explicit = make_bas_pack(&temp, "bas-explicit-simpler-draft", |_| {});
+    let missing = make_bas_pack(&temp, "bas-missing-metadata", |dir| {
+        let p = dir.join("self_review.json");
+        let text = fs::read_to_string(&p)
+            .unwrap()
+            .replace("\"reporting_method\": \"simpler\",\n", "")
+            .replace("\"submission_stage\": \"draft\",\n", "");
+        fs::write(&p, text).unwrap();
+    });
+    let method_conflict = make_bas_pack(&temp, "bas-method-conflict", |dir| {
+        fs::write(
+            dir.join("activity_statement.csv"),
+            "Label,Amount\nG1,110000.00\nG10,5500.00\n1A,10000.00\n1B,2500.00\n",
+        )
+        .unwrap();
+    });
+    let lodged = make_bas_pack(&temp, "bas-lodged-stage", |dir| {
+        let p = dir.join("self_review.json");
+        let text = fs::read_to_string(&p).unwrap().replace(
+            "\"submission_stage\": \"draft\"",
+            "\"submission_stage\": \"lodged\"",
+        );
+        fs::write(&p, text).unwrap();
+    });
+    let result = queue(
+        &[explicit, missing, method_conflict, lodged],
+        &["--summary"],
+    );
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    let text = listing(&result);
+    for expected in [
+        "| bas-explicit-simpler-draft | bas | 2026-03-31 | READY | 0 | none |",
+        "| bas-missing-metadata | bas | 2026-03-31 | NOT_READY | 2 | BAS_METADATA_MISSING |",
+        "| bas-method-conflict | bas | 2026-03-31 | NOT_READY | 1 | BAS_REPORTING_METHOD_CONFLICT |",
+        "| bas-lodged-stage | bas | 2026-03-31 | NOT_READY | 1 | BAS_SUBMISSION_STAGE_CONFLICT |",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+}
