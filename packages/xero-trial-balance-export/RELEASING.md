@@ -126,8 +126,8 @@ apply step 4.
 
     ```bash
     git fetch origin main
-    git tag -s xero-trial-balance-export/v1.0.1 -m "xero-trial-balance-export/v1.0.1" origin/main
-    git push origin xero-trial-balance-export/v1.0.1
+    git tag -s xero-trial-balance-export/v1.0.2 -m "xero-trial-balance-export/v1.0.2" origin/main
+    git push origin xero-trial-balance-export/v1.0.2
     ```
 
 The workflow runs `cargo test --locked` and builds both commands with
@@ -156,7 +156,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=xero-trial-balance-export/v1.0.1
+tag=xero-trial-balance-export/v1.0.2
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#xero-trial-balance-export/v}"
 asset="xero-trial-balance-export-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
