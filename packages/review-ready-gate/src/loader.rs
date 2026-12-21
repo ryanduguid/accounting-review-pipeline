@@ -755,7 +755,12 @@ fn self_review_keys_valid(value: &Json, profile: &str) -> bool {
         })
 }
 
-fn parse_bas_enum(value: &Json, key: &str, allowed: &[&str], path: &str) -> Result<Option<String>> {
+fn parse_bas_enum<T: Copy>(
+    value: &Json,
+    key: &str,
+    allowed: &[(&str, T)],
+    path: &str,
+) -> Result<Option<T>> {
     let Some(raw) = value.get(key) else {
         return Ok(None);
     };
@@ -763,14 +768,18 @@ fn parse_bas_enum(value: &Json, key: &str, allowed: &[&str], path: &str) -> Resu
         .as_pystr()
         .map(|s| s.os_text())
         .ok_or_else(|| format!("{path}: {key} must be a string."))?;
-    if !allowed.contains(&text.as_str()) {
-        return Err(format!(
-            "{path}: {key} must be one of {}; got {}.",
-            allowed.join(", "),
-            pytext::repr(&text)
-        ));
-    }
-    Ok(Some(text))
+    allowed
+        .iter()
+        .find_map(|&(name, variant)| (name == text.as_str()).then_some(variant))
+        .map(Some)
+        .ok_or_else(|| {
+            let names: Vec<_> = allowed.iter().map(|&(name, _)| name).collect();
+            format!(
+                "{path}: {key} must be one of {}; got {}.",
+                names.join(", "),
+                redact::credentials(&pytext::repr(&text))
+            )
+        })
 }
 
 /// What the gate reads from xero-trial-balance-export's manifest: the SHA-256 of the
@@ -893,8 +902,24 @@ pub fn load_self_review(snapshot: &SourceSnapshot, profile: &str) -> Result<Self
     }
     let bank_accounts = parse_string_list(&value, "bank_accounts", &path)?;
     let bank_evidence_searched = parse_string_list(&value, "bank_evidence_searched", &path)?;
-    let reporting_method = parse_bas_enum(&value, "reporting_method", &["simpler", "full"], &path)?;
-    let submission_stage = parse_bas_enum(&value, "submission_stage", &["draft", "lodged"], &path)?;
+    let reporting_method = parse_bas_enum(
+        &value,
+        "reporting_method",
+        &[
+            ("simpler", BasReportingMethod::Simpler),
+            ("full", BasReportingMethod::Full),
+        ],
+        &path,
+    )?;
+    let submission_stage = parse_bas_enum(
+        &value,
+        "submission_stage",
+        &[
+            ("draft", BasSubmissionStage::Draft),
+            ("lodged", BasSubmissionStage::Lodged),
+        ],
+        &path,
+    )?;
     Ok(SelfReview {
         preparer_initials: initials,
         prepared_on,

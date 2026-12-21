@@ -247,11 +247,12 @@ fn make_bas_pack(temp: &TempDir, name: &str, edit: impl FnOnce(&std::path::Path)
     }
     edit(&input);
     let out = temp.join(name);
-    let run = std::process::Command::new(env!("CARGO_BIN_EXE_review-ready"))
+    let run = child_profile::command(BIN)
         .args(["gate", "--profile", "bas", "--pack"])
         .arg(&input)
         .arg("--output")
         .arg(&out)
+        .env_remove("GIT_WORK_TREE")
         .output()
         .unwrap();
     assert!(matches!(run.status.code(), Some(0 | 2)), "{run:?}");

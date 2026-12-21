@@ -188,12 +188,9 @@ fn no_declared_bank_accounts(status: &str, evidence: &[SourceEvidence]) -> Findi
         "The self-review declares no bank_accounts, so no bank account can be confirmed reconciled at period end.",
         "Return the pack. List every bank account's AccountID under bank_accounts; an entity without a bank account is outside the year_end, month_end and bas profiles.",
     );
-    let link = evidence_digest(evidence, "self_review.json").map(|sha| EvidenceLink {
-        file: "self_review.json".into(),
-        sha256: sha,
-        locator: "key:bank_accounts".into(),
-    });
-    finding.evidence.extend(link);
+    finding
+        .evidence
+        .extend(self_review_link(evidence, "key:bank_accounts"));
     finding
 }
 
@@ -209,7 +206,7 @@ fn bas_method_conflict(
     reason: String,
     action: &str,
     evidence: &[SourceEvidence],
-    act_locator: String,
+    statement_locator: String,
 ) -> Finding {
     let mut finding = Finding::new(
         "BAS_REPORTING_METHOD_CONFLICT",
@@ -221,18 +218,18 @@ fn bas_method_conflict(
     finding
         .evidence
         .extend(self_review_link(evidence, "key:reporting_method"));
-    if let Some(sha) = evidence_digest(evidence, "activity_statement.csv") {
-        finding = finding.with_evidence(EvidenceLink {
+    finding.evidence.extend(
+        evidence_digest(evidence, "activity_statement.csv").map(|sha| EvidenceLink {
             file: "activity_statement.csv".into(),
             sha256: sha,
-            locator: act_locator,
-        });
-    }
+            locator: statement_locator,
+        }),
+    );
     finding
 }
 
 fn check_bas_method_conflict(
-    method: &str,
+    method: BasReportingMethod,
     activity: &[ActivityLabel],
     evidence: &[SourceEvidence],
     findings: &mut Vec<Finding>,
@@ -240,37 +237,40 @@ fn check_bas_method_conflict(
     const FULL_ONLY: [&str; 4] = ["G2", "G3", "G10", "G11"];
     const FULL_REQUIRED: [&str; 3] = ["G1", "G10", "G11"];
     let present: BTreeSet<&str> = activity.iter().map(|row| row.label.as_str()).collect();
-    if method == "simpler" {
-        let extra: Vec<&str> = FULL_ONLY
-            .into_iter()
-            .filter(|label| present.contains(label))
-            .collect();
-        if !extra.is_empty() {
-            findings.push(bas_method_conflict(
-                format!(
-                    "Self-review declares reporting_method 'simpler', but activity_statement.csv contains Full-BAS-only label(s): {}.",
-                    extra.join(", ")
-                ),
-                "Return the pack. Reconcile reporting_method against the supplied activity statement labels before review.",
-                evidence,
-                format!("label:{}", extra[0]),
-            ));
+    match method {
+        BasReportingMethod::Simpler => {
+            let extra: Vec<&str> = FULL_ONLY
+                .into_iter()
+                .filter(|label| present.contains(label))
+                .collect();
+            if let Some(&first) = extra.first() {
+                findings.push(bas_method_conflict(
+                    format!(
+                        "Self-review declares reporting_method 'simpler', but activity_statement.csv contains Full-BAS-only label(s): {}.",
+                        extra.join(", ")
+                    ),
+                    "Return the pack. Reconcile reporting_method against the supplied activity statement labels before review.",
+                    evidence,
+                    format!("label:{first}"),
+                ));
+            }
         }
-    } else if method == "full" {
-        let missing: Vec<&str> = FULL_REQUIRED
-            .into_iter()
-            .filter(|label| !present.contains(label))
-            .collect();
-        if !missing.is_empty() {
-            findings.push(bas_method_conflict(
-                format!(
-                    "Self-review declares reporting_method 'full', but activity_statement.csv is missing Full BAS label(s): {}.",
-                    missing.join(", ")
-                ),
-                "Return the pack. Supply the Full BAS labels or confirm reporting_method before review.",
-                evidence,
-                "file".into(),
-            ));
+        BasReportingMethod::Full => {
+            let missing: Vec<&str> = FULL_REQUIRED
+                .into_iter()
+                .filter(|label| !present.contains(label))
+                .collect();
+            if !missing.is_empty() {
+                findings.push(bas_method_conflict(
+                    format!(
+                        "Self-review declares reporting_method 'full', but activity_statement.csv is missing Full BAS label(s): {}.",
+                        missing.join(", ")
+                    ),
+                    "Return the pack. Supply the Full BAS labels or confirm reporting_method before review.",
+                    evidence,
+                    "file".into(),
+                ));
+            }
         }
     }
 }
@@ -321,12 +321,12 @@ pub(super) fn apply_bas_metadata(
         ));
     }
     if let (Some(method), Some(activity)) = (
-        review.reporting_method.as_deref(),
+        review.reporting_method,
         loaded.activity_statement.as_deref(),
     ) {
         check_bas_method_conflict(method, activity, evidence, findings);
     }
-    if review.submission_stage.as_deref() == Some("lodged") {
+    if review.submission_stage == Some(BasSubmissionStage::Lodged) {
         findings.push(bas_metadata_finding(
             "BAS_SUBMISSION_STAGE_CONFLICT",
             "Self-review declares submission_stage 'lodged', which conflicts with pre-lodgement review gating: a lodged BAS copy cannot pass as a pre-lodgement review pack.",

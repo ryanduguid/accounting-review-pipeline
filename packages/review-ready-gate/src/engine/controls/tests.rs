@@ -979,6 +979,16 @@ fn bas_reporting_method_and_stage_conflicts_are_checked_separately() {
 }
 
 #[test]
+fn bas_method_conflict_skips_when_activity_statement_is_missing() {
+    let tmp = TempDir::new();
+    let no_stmt = copy_pack(&tmp, "bas-ready", "missing-activity");
+    fs::remove_file(no_stmt.join("activity_statement.csv")).unwrap();
+    let missing_stmt = engine::review_pack("bas", &no_stmt, None, tolerance(), &[]).unwrap();
+    assert!(!codes_of(&missing_stmt).contains(&"BAS_REPORTING_METHOD_CONFLICT"));
+    assert!(codes_of(&missing_stmt).contains(&"MISSING_ARTEFACT"));
+}
+
+#[test]
 fn bas_metadata_loader_rejects_bad_values_and_non_bas_profiles() {
     let tmp = TempDir::new();
     let path = tmp.join("self_review.json");
