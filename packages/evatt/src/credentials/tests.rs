@@ -281,3 +281,40 @@ fn a_quoted_value_inside_a_digit_free_value_is_read() {
     let replaced = credentials(concat!("pass: a pass: \"b x=Hun", "ter22\""));
     assert!(!replaced.contains("ter22"), "{replaced}");
 }
+
+/// A later redactor pass skips markers issued by an earlier pass instead of
+/// cutting `[REDACTED credential N]` in half at its internal space, whilst
+/// still redacting percent-encoded text that imitates a marker.
+#[test]
+fn a_later_pass_never_cuts_an_earlier_marker() {
+    let url = concat!("https://", "u1", ":", "fake-pw", "@example.invalid");
+    check(&format!("token /{url}"), "token {2}:{1}@example.invalid");
+    check("token 1a%5BREDACTED credential 1]", "token {1} credential 1]");
+    check("token 1a%5BREDACTED credential x]", "token {1} credential x]");
+
+    let pem = concat!("token -----BEGIN ", "PRIVATE KEY-----\nfake-key-body\n-----END");
+    let alt = concat!("/1a://", "u", ":", "fake-pw", "@example.invalid");
+    for sample in [
+        format!("token /{url}"),
+        format!("pass {alt}"),
+        format!("secret is 1234/{url}"),
+        format!("token={url}"),
+        pem.to_owned(),
+    ] {
+        let (out, _) = redacted(&sample);
+        assert!(
+            !out.contains("fake-pw") && !out.contains("fake-key-body"),
+            "{sample} => {out}"
+        );
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(MARKER) {
+            let tail = &rest[at + MARKER.len()..];
+            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+            assert!(
+                digits > 0 && tail.as_bytes().get(digits) == Some(&b']'),
+                "truncated marker in {sample} => {out}"
+            );
+            rest = &tail[digits + 1..];
+        }
+    }
+}
