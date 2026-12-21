@@ -517,6 +517,46 @@ fn the_current_and_previous_schema_ids_are_read_and_recorded_as_stated() {
     }
 }
 
+/// Rehashes the record so the only fault left is the nested schema.
+fn schema_findings(value: Json) -> Vec<String> {
+    let evidence = loaded(&bytes(value, true)).unwrap();
+    assert_eq!(evidence.status, "COMPUTED");
+    evidence.findings
+}
+
+#[test]
+fn a_calculation_block_naming_another_schema_is_a_finding() {
+    let mut value = record();
+    put(
+        &mut value,
+        &["calculation", "schema"],
+        Json::str("lodgeit-calculation-evidence/1"),
+    );
+    assert_eq!(
+        schema_findings(value),
+        [
+            "the calculation block names a different schema from the record, so the digest does not cover the schema the file declares"
+        ]
+    );
+}
+
+#[test]
+fn a_calculation_block_naming_no_schema_is_a_finding() {
+    let mut value = record();
+    remove(&mut value, &["calculation", "schema"]);
+    assert_eq!(
+        schema_findings(value),
+        [
+            "the calculation block names a different schema from the record, so the digest does not cover the schema the file declares"
+        ]
+    );
+}
+
+#[test]
+fn a_calculation_block_naming_the_record_schema_adds_no_finding() {
+    assert!(schema_findings(record()).is_empty());
+}
+
 #[test]
 #[expect(
     clippy::too_many_lines,

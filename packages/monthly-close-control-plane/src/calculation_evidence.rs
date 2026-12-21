@@ -213,6 +213,13 @@ pub fn load(snapshot: &SourceSnapshot) -> Result<CalculationEvidence> {
     if actual_digest != recorded_digest {
         findings.push(format!("calculation_sha256 {recorded_digest} does not match the calculation block. The file has been changed since it was produced."));
     }
+    if !calculation
+        .get("schema")
+        .and_then(Json::as_pystr)
+        .is_some_and(|inner| inner.is(&schema))
+    {
+        findings.push("the calculation block names a different schema from the record, so the digest does not cover the schema the file declares".into());
+    }
     let call = block(calculation, "call");
     let provider = block(calculation, "provider");
     let upstream = block(calculation, "upstream");
