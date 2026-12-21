@@ -123,10 +123,12 @@ pub fn evidence_markdown(links: &[EvidenceLink]) -> String {
     links
         .iter()
         .map(|link| {
-            md_cell(&format!(
+            format!(
                 "{} ({}, sha256 {})",
-                link.file, link.locator, link.sha256
-            ))
+                md_cell(&link.file),
+                md_cell(&link.locator),
+                md_cell(&link.sha256)
+            )
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -167,6 +169,11 @@ pub fn md_cell(value: &str) -> String {
         .replace('|', "\\|")
         .replace('*', "\\*")
         .replace('`', "\\`")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+        .replace('&', "\\&")
 }
 fn note_lines(comment: &str) -> Vec<String> {
     if !comment.contains(['\r', '\n']) {
@@ -751,6 +758,26 @@ mod rendering_contract_tests {
         )
         .unwrap_err();
         assert_eq!(error.to_string(), "cannot resolve GIT_WORK_TREE");
+    }
+
+    #[test]
+    fn md_cell_escapes_markdown_link_and_entity_delimiters() {
+        assert_eq!(
+            md_cell("[click](https://example.test) & <tag>"),
+            "\\[click\\]\\(https://example.test\\) \\& <tag>"
+        );
+        let links = [EvidenceLink {
+            file: "note [1](https://example.test)&.txt".into(),
+            sha256: "a".repeat(64),
+            locator: "file".into(),
+        }];
+        assert_eq!(
+            evidence_markdown(&links),
+            format!(
+                "note \\[1\\]\\(https://example.test\\)\\&.txt (file, sha256 {})",
+                "a".repeat(64)
+            )
+        );
     }
 
     #[test]

@@ -757,7 +757,7 @@ fn a_pack_file_with_spaces_and_parentheses_round_trips_through_view_queue_and_co
     let output = tmp.join("rendered");
     report::write_review_pack(&pack, &output).unwrap();
     let verified = viewer::verify_pack(&output).unwrap();
-    assert!(verified.summary.contains(name));
+    assert!(verified.summary.contains(&report::md_cell(name)));
     let options = crate::queue::Options {
         status: None,
         summary: false,
