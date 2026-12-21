@@ -25,9 +25,22 @@ authority; `just` runs them from one place, it does not replace them.
 
 `just check` runs Ruff, mypy, Cargo fmt/clippy/tests and retained unittest suites.
 CI also checks frozen Python differentials, native release builds and smokes,
-dependency advisories, workflow policy, Power BI structural validation and
-contract digests. CodeQL covers Python, Rust and Actions here. Follow the
-`AGENTS.md` routing table for each component's complete checks.
+dependency advisories, workflow policy, Power BI structural validation,
+contract digests, secret scanning and coverage floors. CodeQL covers Python,
+Rust and Actions here. Follow the `AGENTS.md` routing table for each
+component's complete checks.
+
+Local commands for the required secret scan and coverage checks that `just check`
+does not run:
+
+- Secret and client-identifier scan (`secrets`, from the repository root):
+  `betterleaks git . --config .gitleaks.toml --ignore-file .gitleaksignore`
+- Per-crate Rust line-coverage floor (`pipeline-gates`, from any native
+  component directory with `cargo-llvm-cov` installed, substituting the crate's
+  floor from `CI_COVERAGE_FLOORS` in `.github/workflows/ci.yml`):
+  `cargo llvm-cov --locked --all-features --summary-only --fail-under-lines <floor>`
+- Retained Python test coverage (from the repository root):
+  `uv run --locked --group dev coverage run -m pytest`
 
 The root `dev` group pins Python development tools; regenerate root `uv.lock`
 after changing it. Native crates use their own `Cargo.lock`. Changes to root
@@ -74,9 +87,10 @@ For a potential security vulnerability follow `SECURITY.md`.
 
 ## Required CI results
 
-Branch protection requires one aggregate per workflow: `pipeline-gates`,
-`conformance-gates`, `standard-library-gates`, `public-fixtures-gates` and
-`codeql-gates`, plus the `CodeQL` results check and `Attribution policy`.
+Branch protection requires up-to-date branches (`strict`) and one aggregate
+per workflow: `pipeline-gates`, `conformance-gates`, `standard-library-gates`,
+`public-fixtures-gates` and `codeql-gates`, plus `CodeQL`, `Attribution policy`,
+`secrets`, `codecov/project` and `codecov/patch`.
 `pipeline-gates` needs every `<component directory> / gates` result, so those
 are not listed separately. Each aggregate fails if an expected job fails, is
 cancelled or does not run, and fails when a job in its workflow is missing from
