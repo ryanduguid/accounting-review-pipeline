@@ -1,3 +1,16 @@
+# v1.7.2
+
+## Fixed
+
+- Payday Super estimates now apply the published ATO January to March 2027
+  general interest charge rate of 11.93% under TAA 1953 s 8AAD and label later
+  estimates as projections (#900).
+- Calculation-block validation now compares the calculation block's schema
+  against the record consistently (#903).
+- Credential redaction no longer splits an earlier `[REDACTED credential N]`
+  marker at its internal space during the keyed pass whilst preserving
+  redaction of percent-encoded text imitating a marker (#909).
+
 # v1.7.1
 
 ## Added

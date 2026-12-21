@@ -1,3 +1,19 @@
+# v1.4.0
+
+## Added
+
+- BAS `reporting_method` (`simpler` or `full`) and `submission_stage` (`draft`
+  or `lodged`) self-review metadata validation for `bas` packs, emitting
+  `BAS_METADATA_MISSING`, `BAS_REPORTING_METHOD_CONFLICT` and
+  `BAS_SUBMISSION_STAGE_CONFLICT` (`NOT_READY`) findings alongside updated
+  schema, examples and tests (#904).
+
+## Fixed
+
+- Credential redaction no longer splits an earlier `[REDACTED credential N]`
+  marker at its internal space during the keyed pass whilst preserving
+  redaction of percent-encoded text imitating a marker (#909).
+
 # v1.3.2
 
 ## Added
