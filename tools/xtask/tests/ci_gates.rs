@@ -22,8 +22,7 @@ use serde_json::Value;
 use serde_json::json;
 
 const OLD_GATE: &str = "pipeline-gates";
-const NEEDS: &str =
-    "    needs: [dependency-audit, changes, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage]\n";
+const NEEDS: &str = "    needs: [dependency-audit, release-preflight, changes, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage]\n";
 const DESTINATION: &str = "devcontainer.yml";
 
 static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
@@ -215,7 +214,7 @@ fn declared_source_removals_are_accepted() {
     let output = run_fixture(
         &binary,
         concat!(
-            "dependency-audit, rust, macos-mccp, python-coverage, ",
+            "dependency-audit, release-preflight, rust, macos-mccp, python-coverage, ",
             "windows-workspace, upload-coverage, pipeline-gates",
         ),
     );
@@ -236,7 +235,7 @@ fn undeclared_source_removal_still_fails() {
     let output = run_fixture(
         &binary,
         concat!(
-            "dependency-audit, rust, macos-mccp, python-coverage, ",
+            "dependency-audit, release-preflight, rust, macos-mccp, python-coverage, ",
             "upload-coverage, pipeline-gates",
         ),
     );

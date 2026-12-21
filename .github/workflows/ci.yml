@@ -224,6 +224,35 @@ jobs:
         run: |
           "$RUNNER_TEMP/actionlint" -shellcheck "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
 
+  # The manifest check release-binary.yml runs on a tag, for each component it
+  # releases, so a Cargo.toml publish setting, version or binary its release
+  # caller would refuse fails here, before anyone tags. Each entry repeats its
+  # release caller's inputs; tools/xtask/tests/consistency.rs holds them equal.
+  release-preflight:
+    name: release preflight ${{ matrix.artifact-stem }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact-stem: monthly-close-control-plane
+            binary: close-control
+            crate-registry: none
+          - artifact-stem: review-ready-gate
+            binary: review-ready
+            crate-registry: none
+          - artifact-stem: xero-trial-balance-export
+            binary: export-tb xero-tb-auth
+            crate-registry: crates-io
+    permissions:
+      contents: read
+    uses: ryanduguid/release-policy/.github/workflows/release-binary-preflight.yml@ea7b505c54d8572cd995f0afe61ab00fb402182b
+    with:
+      artifact-stem: ${{ matrix.artifact-stem }}
+      binary: ${{ matrix.binary }}
+      crate-registry: ${{ matrix.crate-registry }}
+      source-directory: packages/${{ matrix.artifact-stem }}
+      tag-prefix: ${{ matrix.artifact-stem }}
+
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -993,7 +1022,7 @@ jobs:
         run: cargo test --locked
 
   pipeline-gates:
-    needs: [dependency-audit, changes, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage]
+    needs: [dependency-audit, release-preflight, changes, rust, macos-mccp, python-coverage, windows-workspace, upload-coverage]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
