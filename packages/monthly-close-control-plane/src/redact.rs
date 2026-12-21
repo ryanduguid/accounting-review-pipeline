@@ -349,10 +349,28 @@ fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
 
 /// The value at `start` up to the next white space, quote, backslash, `,`,
 /// `;`, `&`, `<` or `>`, without a closing bracket or punctuation.
-fn word_end(bytes: &[u8], start: usize) -> (usize, usize) {
+/// Byte length of an unencoded `[REDACTED credential N]` marker issued by an
+/// earlier pass starting at `at` in `bytes`, or `0`.
+fn written_marker(bytes: &[u8], starts: &[usize], at: usize) -> usize {
+    let Some(tail) = bytes[at..].strip_prefix(MARKER.as_bytes()) else {
+        return 0;
+    };
+    let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
+    let len = MARKER.len() + digits + 1;
+    if digits > 0 && tail.get(digits) == Some(&b']') && starts[at + len] - starts[at] == len {
+        len
+    } else {
+        0
+    }
+}
+
+fn word_end(bytes: &[u8], starts: &[usize], start: usize) -> (usize, usize) {
     let mut end = start;
     while bytes.get(end).is_some_and(|b| {
-        !b.is_ascii_whitespace() && !b"\"'\\,;&<>".contains(b) && wide_space(&bytes[end..]) == 0
+        written_marker(bytes, starts, end) == 0
+            && !b.is_ascii_whitespace()
+            && !b"\"'\\,;&<>".contains(b)
+            && wide_space(&bytes[end..]) == 0
     }) {
         end += 1;
     }
@@ -589,6 +607,7 @@ fn header_scan(bytes: &[u8], value: usize) -> (usize, usize) {
 /// on a line such as `pass: a pass: a …`.
 fn secret_value(
     bytes: &[u8],
+    starts: &[usize],
     at: usize,
     name: &str,
     digit_free: &mut std::ops::Range<usize>,
@@ -614,7 +633,7 @@ fn secret_value(
         let value = loose_separator(bytes, at).filter(|&value| !pair_at(bytes, value, true))?;
         let (from, to) = match bytes[value] {
             b'"' | b'\'' => value_end(bytes, value, value),
-            _ => word_end(bytes, value),
+            _ => word_end(bytes, starts, value),
         };
         (from, to, true)
     };
@@ -638,11 +657,13 @@ fn keyed(text: &str) -> String {
     let mut digit_free = 0..0;
     while at < bytes.len() {
         // A marker's words are not a key name.
-        if let Some(marker) = [MARKER, QUOTED]
-            .iter()
-            .find(|marker| bytes[at..].starts_with(marker.as_bytes()))
-        {
-            at += marker.len();
+        let skip = written_marker(&bytes, &starts, at);
+        if skip > 0 {
+            at += skip;
+            continue;
+        }
+        if bytes[at..].starts_with(QUOTED.as_bytes()) {
+            at += QUOTED.len();
             continue;
         }
         if !is_key(bytes[at]) {
@@ -658,7 +679,7 @@ fn keyed(text: &str) -> String {
         if !secret_key(&name) && !ends_secret(&phrase) {
             continue;
         }
-        let Some((from, to)) = secret_value(&bytes, at, &name, &mut digit_free) else {
+        let Some((from, to)) = secret_value(&bytes, &starts, at, &name, &mut digit_free) else {
             continue;
         };
         let (from_text, to_text) = (starts[from], starts[to]);
