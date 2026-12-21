@@ -347,8 +347,6 @@ fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
         .then_some(value)
 }
 
-/// The value at `start` up to the next white space, quote, backslash, `,`,
-/// `;`, `&`, `<` or `>`, without a closing bracket or punctuation.
 /// Byte length of an unencoded `[REDACTED credential N]` marker issued by an
 /// earlier pass starting at `at` in `bytes`, or `0`.
 fn written_marker(bytes: &[u8], starts: &[usize], at: usize) -> usize {
@@ -364,6 +362,8 @@ fn written_marker(bytes: &[u8], starts: &[usize], at: usize) -> usize {
     }
 }
 
+/// The value at `start` up to the next white space, quote, backslash, `,`,
+/// `;`, `&`, `<` or `>`, without a closing bracket or punctuation.
 fn word_end(bytes: &[u8], starts: &[usize], start: usize) -> (usize, usize) {
     let mut end = start;
     while bytes.get(end).is_some_and(|b| {
