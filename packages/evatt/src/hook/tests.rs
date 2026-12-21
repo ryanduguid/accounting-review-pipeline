@@ -1416,8 +1416,8 @@ fn post_tool_asks_git_before_making_the_map_folder() {
     }
 }
 
-/// Round 5 S2: cutting placeholders out of spans takes time linear in both, so
-/// 200,000 of each take well under the bound (the old filter took seconds).
+/// Round 5 S2: check every span in both builds. CI also runs the release build
+/// to catch the old quadratic filter without timing unoptimised coverage code.
 #[test]
 fn cutting_placeholders_out_of_spans_is_linear() {
     let line = "TFN: 123456782 HOOK_0000000A_TFN_01\n";
@@ -1428,11 +1428,16 @@ fn cutting_placeholders_out_of_spans_is_linear() {
     let spans = (0..200_000)
         .map(|k| (k * line.len() + 5, k * line.len() + 35, "number"))
         .collect();
+    #[cfg(not(debug_assertions))]
     let started = std::time::Instant::now();
     let kept = outside(&text, spans, &held);
+    #[cfg(not(debug_assertions))]
     assert!(started.elapsed().as_secs_f64() < 2.0, "{:?}", started.elapsed());
     assert_eq!(kept.len(), 200_000);
-    assert_eq!(&text[kept[7].0..kept[7].1], "123456782");
+    for (k, span) in kept.into_iter().enumerate() {
+        let start = k * line.len() + 5;
+        assert_eq!(span, (start, start + 9, "number"));
+    }
 }
 
 /// Round 5 S2: on the release build, time grows linearly with a result of the
