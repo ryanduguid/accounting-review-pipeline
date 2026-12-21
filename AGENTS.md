@@ -93,7 +93,13 @@ comes from `uv tool install rust-just`; its recipes are `setup`, `lint`, `typech
 commands in the table below, which remain the authority. `just check` is not a CI
 equivalent: it does not verify component lockfiles, run the exporter's pinned Python
 comparison or native binary smoke checks, run actionlint, the Power BI CLI
-or CodeQL, or check the contract digests.
+or CodeQL, check the contract digests, run the required `secrets` scan or
+enforce the `pipeline-gates` coverage floors. Run the secret scan from the
+repository root with
+`betterleaks git . --config .gitleaks.toml --ignore-file .gitleaksignore`, and
+check a native crate's line-coverage floor from its component directory with
+`cargo llvm-cov --locked --all-features --summary-only --fail-under-lines <floor>`
+using the crate's floor in `CI_COVERAGE_FLOORS` in `.github/workflows/ci.yml`.
 
 ## Command routing
 
