@@ -604,6 +604,51 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     crate_documents(component, &krate, version);
 }
 
+/// ci.yml's release-preflight runs the policy's tag-time manifest check on each
+/// pull request, so each matrix row must carry its binary release caller's inputs.
+#[test]
+fn release_preflight_repeats_each_binary_release_callers_inputs() {
+    let ci = yaml_file(&workflows().join("ci.yml"));
+    let job = &ci["jobs"]["release-preflight"];
+    let uses = Regex::new(r"^ryanduguid/release-policy/\.github/workflows/release-binary-preflight\.yml@[0-9a-f]{40}$")
+        .unwrap();
+    assert_eq!(job["permissions"], json!({"contents": "read"}));
+    assert!(uses.is_match(job["uses"].as_str().expect("uses")));
+    assert_eq!(
+        job["with"],
+        json!({
+            "artifact-stem": "${{ matrix.artifact-stem }}",
+            "binary": "${{ matrix.binary }}",
+            "crate-registry": "${{ matrix.crate-registry }}",
+            "source-directory": "packages/${{ matrix.artifact-stem }}",
+            "tag-prefix": "${{ matrix.artifact-stem }}",
+        })
+    );
+    let mut expected = Vec::new();
+    for name in names(&workflows(), "release-", ".yml") {
+        let document = yaml_file(&workflows().join(&name));
+        let release = &document["jobs"]["release"];
+        if !release["uses"]
+            .as_str()
+            .is_some_and(|u| u.contains("/.github/workflows/release-binary.yml@"))
+        {
+            continue;
+        }
+        let inputs = &release["with"];
+        let stem = inputs["artifact-stem"].as_str().expect("artifact-stem");
+        assert_eq!(inputs["source-directory"], format!("packages/{stem}"), "{name}");
+        assert_eq!(inputs["tag-prefix"], stem, "{name}");
+        let binary = inputs["binary"].as_str().unwrap_or("");
+        let registry = inputs["crate-registry"].as_str().unwrap_or("none");
+        expected.push(json!({
+            "artifact-stem": stem,
+            "binary": binary,
+            "crate-registry": registry,
+        }));
+    }
+    assert_eq!(job["strategy"]["matrix"]["include"], Value::Array(expected));
+}
+
 /// Release notes, citation and licence documents, with a tracked lock file and about.toml.
 fn crate_documents(component: &str, krate: &Path, version: &str) {
     let notes = read(&krate.join("RELEASE_NOTES.md"));
