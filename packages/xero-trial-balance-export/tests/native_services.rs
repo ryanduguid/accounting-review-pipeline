@@ -1311,3 +1311,39 @@ fn native_token_cache_refusals_preserve_all_owned_files() {
         }
     }
 }
+
+#[test]
+fn api_redirect_to_plain_http_is_refused_without_contacting_target() {
+    let scratch = Scratch::new();
+    let cache = scratch.0.join("token.json");
+    let before = seed_cache(&cache, "fabricated-access");
+    let plain = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    plain.set_nonblocking(true).unwrap();
+    let target = format!(
+        "http://{}/collect?date=2026-06-30",
+        plain.local_addr().unwrap()
+    );
+    let reply = format!(
+        "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let proxy = Proxy::raw(1, move |_| reply.clone());
+    let path = scratch.0.join("tb.csv");
+    let output = run(export_command(&scratch.0, &cache, &path, &proxy, false));
+    proxy.finish();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr)
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(
+        stderr.starts_with("error: could not reach Xero ("),
+        "{stderr}"
+    );
+    assert_eq!(
+        plain.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock,
+        "downgraded redirect target must not be contacted"
+    );
+    assert!(!path.exists());
+    assert_eq!(fs::read(&cache).unwrap(), before);
+}

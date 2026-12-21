@@ -93,6 +93,15 @@ fn client_with_roots(
 
 impl NativeHttp {
     pub fn new(environment: &crate::config::Environment) -> Result<Self> {
+        Self::build(environment, true)
+    }
+
+    #[cfg(test)]
+    fn allowing_http(environment: &crate::config::Environment) -> Result<Self> {
+        Self::build(environment, false)
+    }
+
+    fn build(environment: &crate::config::Environment, https_only: bool) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
@@ -115,6 +124,7 @@ impl NativeHttp {
                     .read_timeout(Duration::from_secs(30))
                     .retry(reqwest::retry::never())
                     .redirect(redirect)
+                    .https_only(https_only)
                     .http1_only()
                     .user_agent("python-requests/2.34.2");
                 #[cfg(test)]
@@ -854,8 +864,12 @@ mod tests {
             let address = target.local_addr().unwrap();
             let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
             std::fs::write(&settings, format!("{key}={proxy_url}\n")).unwrap();
-            let http =
-                NativeHttp::new(&crate::config::Environment::load(&settings).unwrap()).unwrap();
+            let env = crate::config::Environment::load(&settings).unwrap();
+            let http = if scheme == "http" {
+                NativeHttp::allowing_http(&env).unwrap()
+            } else {
+                NativeHttp::new(&env).unwrap()
+            };
             // The target accepts and drops the connection, so the request fails fast.
             let reached = std::thread::spawn(move || {
                 let deadline = Instant::now() + Duration::from_secs(5);
@@ -891,7 +905,7 @@ mod tests {
             io::{BufRead, BufReader, Write},
             net::TcpListener,
         };
-        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let http = NativeHttp::allowing_http(&crate::config::Environment::isolated()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let next = format!("http://{address}/next?code=ab&access_token=fake-access");
@@ -947,7 +961,7 @@ mod tests {
             io::{BufRead, BufReader, Read, Write},
             net::TcpListener,
         };
-        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let http = NativeHttp::allowing_http(&crate::config::Environment::isolated()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -1083,7 +1097,7 @@ mod tests {
             io::{BufRead, BufReader, Write},
             net::TcpListener,
         };
-        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let http = NativeHttp::allowing_http(&crate::config::Environment::isolated()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -1119,7 +1133,7 @@ mod tests {
             net::TcpListener,
         };
         let environment = crate::config::Environment::isolated();
-        let http = NativeHttp::new(&environment).unwrap();
+        let http = NativeHttp::allowing_http(&environment).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -1195,6 +1209,40 @@ mod tests {
             requests[1]
                 .to_ascii_lowercase()
                 .contains("content-type: application/x-www-form-urlencoded\r\n")
+        );
+    }
+
+    #[test]
+    fn native_clients_refuse_plain_http_urls() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!(
+            "http://{}/trial?date=2026-06-30",
+            listener.local_addr().unwrap()
+        );
+        let http = NativeHttp::new(&crate::config::Environment::isolated()).unwrap();
+        let get_err = http
+            .get(&url, "fake-access", Some("fake-tenant"), &[])
+            .err()
+            .unwrap();
+        assert!(
+            get_err.stderr.contains("error: could not reach Xero ("),
+            "{}",
+            get_err.stderr
+        );
+        let post_err = http
+            .post(&url, &credentials(), &FAKE_FORMS[0])
+            .err()
+            .unwrap();
+        assert!(
+            post_err.stderr.contains("error: could not reach Xero ("),
+            "{}",
+            post_err.stderr
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "neither client may contact a plain http endpoint"
         );
     }
 }

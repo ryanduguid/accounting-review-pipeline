@@ -38,6 +38,7 @@ pub struct Proxy {
 enum ResponseFraming {
     Complete,
     Incomplete,
+    Raw,
 }
 
 impl Proxy {
@@ -50,6 +51,10 @@ impl Proxy {
         reply: impl FnMut(Request) -> String + Send + 'static,
     ) -> Self {
         Self::framed(expected, ResponseFraming::Incomplete, reply)
+    }
+
+    pub fn raw(expected: usize, reply: impl FnMut(Request) -> String + Send + 'static) -> Self {
+        Self::framed(expected, ResponseFraming::Raw, reply)
     }
 
     fn framed(
@@ -196,11 +201,14 @@ fn exchange(
     let mut request = read_request(&mut tls)?;
     request.authority = connect.target;
     let body = reply(request);
-    write!(
-        tls,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len() + usize::from(matches!(framing, ResponseFraming::Incomplete))
-    )?;
+    match framing {
+        ResponseFraming::Raw => tls.write_all(body.as_bytes())?,
+        ResponseFraming::Complete | ResponseFraming::Incomplete => write!(
+            tls,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len() + usize::from(matches!(framing, ResponseFraming::Incomplete))
+        )?,
+    }
     tls.flush()?;
     tls.conn.send_close_notify();
     tls.flush()
