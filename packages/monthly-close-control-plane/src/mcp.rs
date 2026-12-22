@@ -25,14 +25,19 @@ const HANDSHAKE_VERSION: &str = "2025-11-25";
 const INSTRUCTIONS: &str = "Read-only close review tools over local files. Paths are relative to the directory the user allowed, with names separated by /. Results are review evidence for a person; they approve nothing.";
 const VIEW_NOTE: &str = "close-control view: display is a review aid; it does not approve a close or change any computed status.";
 
-fn string_property(description: &str) -> Json {
+pub(crate) fn string_property(description: &str) -> Json {
     Json::object([
         ("type", Json::str("string")),
         ("description", Json::str(description)),
     ])
 }
 
-fn tool(name: &str, description: &str, properties: Vec<(&str, Json)>, required: &[&str]) -> Json {
+pub(crate) fn tool(
+    name: &str,
+    description: &str,
+    properties: Vec<(&str, Json)>,
+    required: &[&str],
+) -> Json {
     Json::object([
         ("name", Json::str(name)),
         ("description", Json::str(description)),
@@ -72,7 +77,7 @@ fn tools() -> Json {
     let currency = || string_property("three-letter currency, e.g. AUD");
     let period_start = || string_property("first day of the period, YYYY-MM-DD");
     let period_end = || string_property("last day of the period, YYYY-MM-DD");
-    Json::Array(vec![
+    let base = vec![
         tool(
             "view",
             "Verify a saved close review pack's 4 files agree and display it.",
@@ -378,17 +383,23 @@ fn tools() -> Json {
             vec![],
             &[],
         ),
-    ])
+    ];
+    let mut all = base;
+    all.extend(crate::mcp_extra::extra_tools());
+    Json::Array(all)
 }
 
 /// Arguments of one tool call, with every path beneath the root.
-struct Arguments<'a> {
+pub(crate) struct Arguments<'a> {
     values: &'a Json,
     root: &'a Root,
 }
 
 impl Arguments<'_> {
-    fn optional_text(&self, key: &str) -> Result<Option<String>> {
+    pub(crate) fn raw(&self, key: &str) -> Option<&Json> {
+        self.values.get(key)
+    }
+    pub(crate) fn optional_text(&self, key: &str) -> Result<Option<String>> {
         match self.values.get(key) {
             None => Ok(None),
             Some(value) => value
@@ -398,14 +409,14 @@ impl Arguments<'_> {
                 .ok_or_else(|| format!("{key} must be text.")),
         }
     }
-    fn text(&self, key: &str) -> Result<String> {
+    pub(crate) fn text(&self, key: &str) -> Result<String> {
         self.optional_text(key)?
             .ok_or_else(|| format!("{key} is required."))
     }
-    fn path(&self, key: &str) -> Result<PathBuf> {
+    pub(crate) fn path(&self, key: &str) -> Result<PathBuf> {
         file(&self.text(key)?, self.root)
     }
-    fn optional_path(&self, key: &str) -> Result<Option<PathBuf>> {
+    pub(crate) fn optional_path(&self, key: &str) -> Result<Option<PathBuf>> {
         self.optional_text(key)?
             .map(|raw| file(&raw, self.root))
             .transpose()
@@ -438,7 +449,7 @@ impl Arguments<'_> {
     fn paths(&self, key: &str) -> Result<Vec<PathBuf>> {
         self.paths_with(key, pack)
     }
-    fn files(&self, key: &str) -> Result<Vec<PathBuf>> {
+    pub(crate) fn files(&self, key: &str) -> Result<Vec<PathBuf>> {
         self.paths_with(key, file)
     }
 }
@@ -586,7 +597,7 @@ fn run_tool(name: &str, args: &Arguments) -> Option<Result<String>> {
             )
         })()),
         "rules" => Ok(rules::render()),
-        _ => return None,
+        _ => return crate::mcp_extra::run_extra_tool(name, args),
     })
 }
 
@@ -926,6 +937,14 @@ mod tests {
                 "prepost",
                 "overdue",
                 "rules",
+                "health-check",
+                "schedule-tieout",
+                "bank-prep",
+                "clearing-tieout",
+                "inter-entity-tieout",
+                "entity-register",
+                "payment-check",
+                "query-digest",
             ]
         );
     }

@@ -940,6 +940,11 @@ fn reject_symlink(path: &Path, label: &str) -> Result<()> {
 
 pub(crate) fn read_input_no_follow(path: &Path) -> Result<String> {
     let io_err = |e: std::io::Error| format!("cannot read clearing-tieout input: {e}");
+    if let Some(result) = crate::beneath::read_if_active(path) {
+        let bytes = result.map_err(io_err)?;
+        return String::from_utf8(bytes)
+            .map_err(|e| format!("cannot read clearing-tieout input: {e}"));
+    }
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]

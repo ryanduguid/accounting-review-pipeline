@@ -26,13 +26,22 @@ nothing. It runs until the assistant closes its input, then exits `0`; it exits
 | `prepost` | `close-control prepost` | `drafts`, `posted`, `currency`, `period_start`, `period_end` |
 | `overdue` | `close-control overdue` | `invoices`, `currency`, `as_at` |
 | `rules` | `close-control rules list` | none |
+| `health-check` | `close-control health-check` | optional `contacts`, `transactions`, `trial_balance`, `account_classes`, `bank_summary`, `as_of`, `period_start`, `period_end`, `stale_days`, `duplicate_window_days`, `concentration_pct` |
+| `schedule-tieout` | `close-control schedule-tieout` | `schedule`, `trial_balance` |
+| `bank-prep` | `close-control bank-prep` | `statement`, `ledger`, `opening_statement`, `closing_statement`, `opening_ledger`, `closing_ledger` |
+| `clearing-tieout` | `close-control clearing-tieout` | `input` |
+| `inter-entity-tieout` | `close-control inter-entity-tieout` | `input` |
+| `entity-register` | `close-control entity-register` | `input` |
+| `payment-check` | `close-control payment-check` | `aba`, `baseline`, optional `callbacks`, `as_of`, `verify_artifact` |
+| `query-digest` | `close-control query-digest` | `inputs` |
 
 Each tool returns the text its command prints: the review sheet, the queue or
 the JSON result. A tool that cannot run, such as one given a file that does not
 exist, returns its error text with `isError` set. A `REVIEW` result is not an
-error. `review`, `workbench`, `reconcile`, `drivers`, `render` and `demo` write
-files, so they are not tools: run them yourself, then let the assistant read
-the result.
+error. `review`, `workbench`, `reconcile`, `drivers`, `render`, `demo`,
+`exceptions` and `signoff` write files or maintain state and signing journals,
+so they are not tools: run them yourself, then let the assistant read the
+result.
 
 ## Which files a tool may read
 

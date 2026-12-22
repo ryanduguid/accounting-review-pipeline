@@ -16,7 +16,6 @@ use crate::{
 use num_bigint::BigInt;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::Path,
 };
 
@@ -100,7 +99,8 @@ pub struct CsvTable {
 
 impl CsvTable {
     pub fn load(path: &Path, required: &[&str], label: &str) -> Result<Self> {
-        let raw = fs::read_to_string(path).map_err(|e| format!("cannot read {label}: {e}"))?;
+        let bytes = crate::beneath::read(path).map_err(|e| format!("cannot read {label}: {e}"))?;
+        let raw = String::from_utf8(bytes).map_err(|e| format!("cannot read {label}: {e}"))?;
         let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
         let mut records = pycsv::Reader::strict(text);
         let header = records
@@ -964,6 +964,7 @@ mod tests {
     use super::*;
     use crate::pyjson;
     use crate::test_support::TempDir;
+    use std::fs;
 
     fn synth_abn(a: &str, b: &str, c: &str, d: &str) -> String {
         format!("{a} {b} {c} {d}")
