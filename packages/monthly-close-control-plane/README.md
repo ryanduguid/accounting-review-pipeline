@@ -45,6 +45,8 @@ A small, **review-first** monthly-close control pack for a validated trial-balan
 
 The pack raises each finding as an explicit exception; [Controls](#controls) says what each control detects and what it cannot see. Output has only `PASS`, `REVIEW` and `BLOCKED` states. A reviewer, not the tool, decides whether a close is acceptable.
 
+**Known limit in 1.8.0 (23 December 2026):** a `PASS` from `review` does not show that the month is complete. `period_variance` compares year-to-date balances only. An account with nothing posted this month shows no change, and late in the year a part-posted month can stay under the thresholds. In an invented June file at the default thresholds, sales of $15,000 instead of $60,000, wages of $400 instead of $40,000 and no rent gave `PASS` with 0 exceptions. `review` also does not detect a posting backdated into a closed month. Until a monthly movement check ships, compare each account's `Debit` less `Credit` with the prior month's by hand, and check that the prior year-to-date balance plus this month's movement equals the current one. [Why the check misses these](docs/architecture.md#what-a-pass-does-not-cover).
+
 It is intentionally narrow:
 
 ```text

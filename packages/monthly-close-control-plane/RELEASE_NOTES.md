@@ -157,10 +157,12 @@ changes ship in `v1.5.1`.
   freshness (`--as-of` and expiry) and non-revocation (downgrading verified
   holds to `CALLBACK_VERIFIED`, `REVIEW`, exit `2`), checks supplier identity
   (`SUPPLIER_IDENTITY_MISMATCH` holds and mutable-title warnings) and flags
-  duplicate payments (`DUPLICATE_PAYMENT`, `DUPLICATE_SUPPLIER_AMOUNT`). Redacts
+  duplicate payments (`DUPLICATE_PAYMENT`, `DUPLICATE_SUPPLIER_AMOUNT`). Masks
   raw BSB and account numbers across JSON, Markdown, stdout and stderr; adds
   `--verify-artifact` live re-evaluation against current inputs and callback
-  freshness.
+  freshness. Correction, 23 December 2026: masking does not hide the account
+  number. The output's bank-detail digests are unsalted, so anyone who knows
+  the BSB can recover it. Treat the output as bank details and do not share it.
 - `close-control query-digest`: draft-only, entity-grouped practitioner query
   digest aggregating open queries and exceptions across one or more monthly-close
   workpaper JSONs or a structured query-bundle JSON (#824). Enforces root-level

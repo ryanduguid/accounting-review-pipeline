@@ -1,5 +1,39 @@
 # Close-input contract roadmap
 
+This page holds the plan for 1 trial balance format across the close commands,
+then the contracts and evidence gates for the toolkit's report parsers.
+
+## One trial balance format
+
+State at 23 December 2026, Monthly Close Controls 1.8.0 and Workpaper Review
+Gate 1.4.1. The shared format is
+[`xero-tb-csv.v1`](../../../contracts/xero-trial-balance-v1/README.md).
+
+| Command | Reads `xero-tb-csv.v1` | Trial balance columns it requires |
+| --- | --- | --- |
+| `close-control review` | Yes | The contract's 10 columns |
+| `review-ready gate` | Yes | The contract's 10 columns |
+| `close-control health-check` | No, exits `1` | `AccountCode`, `AccountName`, `OpeningBalance`, `Debit`, `Credit`, `ClosingBalance` |
+| `close-control schedule-tieout` | No, exits `1` | `AccountCode`, `ClosingBalance` |
+
+Next steps, for `health-check` and `schedule-tieout`:
+
+1. Accept `xero-tb-csv.v1` as a second header set. Closing is
+   `YTDDebit - YTDCredit`; opening is closing less `Debit - Credit`.
+2. Refuse a blank or duplicate `AccountCode` in that format. Both commands
+   match accounts by code, but the contract's key is `Tenant` plus `AccountID`,
+   and it allows a blank code.
+3. Keep the older headers working, for trial balances that do not come from
+   Xero.
+
+Acceptance: both commands accept the contract's `passing.csv` and refuse
+`failing_movement.csv` and `failing_ytd.csv`; a blank or duplicate code is
+refused with its row; and files with the older headers give the same results as
+before. The joined conformance tests run all 3 contract files through both
+commands.
+
+## Payday Super report
+
 `PaydaySuper.Report` is intentionally limited to the documented 18-column
 producer contract emitted by `payday-super-checker`. Its checked-in sample is
 fabricated. It is not a Xero or MYOB export parser, and it does not make an
@@ -30,14 +64,14 @@ and missing-header cases, and tests section preservation in payables. Other
 ageing periods, currencies and grouping options remain unverified. The
 requirement below applies to any additional supported layout.
 
-Before adding a Xero aged receivables or aged payables parser, collect a fresh,
+Before supporting another Xero aged summary layout, collect a fresh,
 non-client interactive export outside this repository and record only the
 minimum non-sensitive shape evidence needed for a fabricated fixture. Establish
 the exact header names, title rows, ageing-bucket labels, sign convention,
 currency treatment, contact/reference fields, totals and report-date semantics.
 
 Do not infer a schema from a trial balance export, the Xero API, screenshots,
-help articles or a differently configured report. A future parser must name
+help articles or a differently configured report. The parser must name
 the observed export mode and date, accept headers by name, preserve source
 values, reject a changed shape clearly, and add fabricated static plus native
 Excel acceptance cases before it is documented as supported.

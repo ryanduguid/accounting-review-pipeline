@@ -69,6 +69,16 @@ Money is parsed into `Decimal`, not `float`. The integrity controls compare debi
 
 Account movement is raised only when a YTD variance clears both the absolute and the percentage threshold. The one carve-out is a nil prior YTD balance, which leaves no percentage change to compute: the absolute threshold decides alone, `percentage_change` carries the sentinel `n/a (prior period zero)`, and the exception reason names the absolute threshold only. The sentinel is used instead of a blank cell because a blank reads as 'no change', while no consumer can read `n/a (prior period zero)` as a zero percentage. Because `percentage_change` is unsigned, a variance whose prior and current YTD balances are both non-zero with opposite signs carries a reason that says the balance changed sign.
 
+### What a PASS does not cover
+
+This section describes 1.8.0, as at 23 December 2026. `period_variance` subtracts the prior `YTDDebit - YTDCredit` from the current one. It does not compare this month's `Debit` and `Credit` with last month's, so 3 errors can pass:
+
+- **Nothing posted.** The year-to-date balance does not move, so the difference is nil in any month. A `--balance-policy` row with `ExpectMovement` set to `yes` flags the account; without one, nothing does.
+- **Part of the month posted.** The percentage is measured against the year so far, so the test weakens as the year goes on. After 11 even months, a normal June adds about 9% to an account, under the default 10%, and a part-posted June adds less.
+- **A posting backdated into a closed month.** It changes the current year-to-date balance but not the prior file or this month's movement. `review` does not check that the prior balance plus the movement equals the current balance, so it raises an exception only if the total change clears both thresholds.
+
+The planned fix is 1 control that compares each revenue and expense account's monthly movement with the prior file, and 1 that checks the prior balance plus the movement against the current balance within a financial year. Neither is in 1.8.0. Until they ship, make both comparisons by hand.
+
 ## Deterministic evidence
 
 The output has no wall-clock generated timestamp. It records source filenames only by role and SHA-256 digest, report dates, thresholds, ordered exceptions, and an optional review acknowledgement. Given identical inputs and options, the content is identical.
