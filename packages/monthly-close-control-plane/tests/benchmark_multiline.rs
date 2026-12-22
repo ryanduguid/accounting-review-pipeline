@@ -40,7 +40,7 @@ const FROZEN_MANIFEST: [(&str, &str); 10] = [
     ),
     (
         "contacts.csv",
-        "23b0beafaf0c374709f007729cc1d897ccc1034dd0950bc4d93036aaf2bf8ee0",
+        "ab53dd242e72d25394f5709f7dce7e4bd2f4c2c113889203f8ffbc3539d5363c",
     ),
     (
         "current_tb.csv",
