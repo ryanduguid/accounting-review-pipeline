@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Verify](https://img.shields.io/github/actions/workflow/status/ryanduguid/accounting-review-pipeline/standard-library-components.yml?label=Standard-library%20components&style=flat&labelColor=000000)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/standard-library-components.yml) [![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-66023C?labelColor=000000&style=flat)](LICENSE)
+[Verify](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/standard-library-components.yml) · [License: AGPL-3.0-or-later](LICENSE)
 
 </div>
 
@@ -45,7 +45,7 @@ erDiagram
     Review_Exception ||--o{ Review_Evidence : "ExceptionKey"
     classDef dimension fill:#000000,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     class Dim_Account,Dim_Date,Dim_Employee,Dim_Entity dimension
-    classDef external fill:#23297A,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
+    classDef external fill:#005EB8,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     class Dim_ANZSIC,Fact_ATOBenchmark external
     classDef review fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     class Review_Evidence review
