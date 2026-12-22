@@ -1,0 +1,33 @@
+AccountID,ReviewGroup
+100,Cash and cash equivalents
+105,Cash and cash equivalents
+110,Receivables
+120,Other current assets
+130,Inventory
+150,"Property, plant and equipment"
+155,"Property, plant and equipment"
+160,"Property, plant and equipment"
+200,Payables
+210,Tax liabilities
+215,Tax liabilities
+220,Payroll liabilities
+225,Payroll liabilities
+230,Accruals
+240,Borrowings
+300,Equity
+310,Equity
+400,Operating revenue
+410,Operating revenue
+420,Other income
+500,Cost of sales
+510,Cost of sales
+600,Employee expenses
+605,Employee expenses
+610,Operating expenses
+620,Operating expenses
+630,Operating expenses
+640,Operating expenses
+650,Occupancy expenses
+660,Finance costs
+670,Depreciation
+680,Operating expenses
