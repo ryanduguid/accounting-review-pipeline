@@ -1712,7 +1712,7 @@ DEALINGS IN THE SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-  smallvec 1.16.6 https://github.com/smallvec/smallvec
+  smallvec 1.16.7 https://github.com/smallvec/smallvec
 --------------------------------------------------------------------------------
 
 Copyright (c) 2018 The Servo Project Developers
@@ -1802,7 +1802,7 @@ THE SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-  block-buffer 0.12.2 https://github.com/RustCrypto/utils
+  block-buffer 0.12.3 https://github.com/RustCrypto/utils
 --------------------------------------------------------------------------------
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -2265,7 +2265,7 @@ DEALINGS IN THE SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-  libc 0.2.191 https://github.com/rust-lang/libc
+  libc 0.2.192 https://github.com/rust-lang/libc
 --------------------------------------------------------------------------------
 
 Copyright (c) The Rust Project Developers
@@ -2426,7 +2426,7 @@ SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-  tokio 1.54.2 https://github.com/tokio-rs/tokio
+  tokio 1.55.0 https://github.com/tokio-rs/tokio
 --------------------------------------------------------------------------------
 
 MIT License
