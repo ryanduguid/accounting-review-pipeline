@@ -725,6 +725,62 @@ other exceptions. These tests in `tests/benchmark.rs` are separate from the
 single-condition detection benchmark above and are not included in its reported
 counts.
 
+## Multi-line normal-activity benchmark
+
+`tests/benchmark_multiline.rs` runs the stock close controls and ASA 240 / Benford
+journal-entry checks against a pre-registered, frozen 32-account, 64-journal
+(172-line) fabricated Australian SME month-end close (`2026-06-30` against
+`2026-05-31`, under `tests/fixtures/benchmark-multiline/`, SHA-256 locked) without
+tuning any threshold or tolerance. Every current-period trial-balance row ties to
+the prior trial balance plus the frozen general-ledger journals, all subledgers
+reconcile, sided GST settlements are declared and all contact ABNs pass check-digit
+validation. Every alert raised on this clean operating month counts as a false alarm:
+
+| Close control (stock thresholds) | Normal-activity false alarms |
+| --- | ---: |
+| `trial_balance_integrity` | 0 |
+| `financial_year_reset` | 0 |
+| `period_comparison` | 0 |
+| `period_variance` | 6 |
+| `account_metadata` | 0 |
+| `account_mapping` | 0 |
+| `mapping_compatibility` | 0 |
+| `balance_policy` | 0 |
+| `subledger_reconciliation` | 0 |
+| `gst_reasonableness` | 1 |
+| `reconciliation_coverage` | 0 |
+| `contact_register` | 0 |
+| Total | 7 |
+
+| Journal-entry check (64 journals, 172 lines) | Normal-activity flags |
+| --- | ---: |
+| `unbalanced_journal` | 0 |
+| `post_closing` | 0 |
+| `period_end` | 3 |
+| `no_description` | 0 |
+| `weekend` | 1 |
+| `round_amount` | 1 |
+| `seldom_used_account` | 11 |
+| Total ASA 240 flags | 16 |
+| `benford` first-digit MAD | 0.052396 (nonconformity) |
+
+The normal-activity alerts show where stock defaults generate review work on routine
+Australian SME ledgers: 6 `period_variance` exceptions come from normal working-capital
+and June trading movements above both `$1,000` and `10%`, and the single
+`gst_reasonableness` exception comes from a legitimate uninvoiced month-end electricity
+accrual (`$512.80` ex GST) posted to a `creditable_purchases` account before a tax
+invoice is held. On the journal listing, the 16 ASA 240 flags reflect 3 standard 30 June
+adjusting entries, 1 Saturday emergency call-out invoice, 1 round `$4,000.00` monthly
+lease and 11 once-a-month accounts, whilst repeated payroll and GST figures push
+single-month Benford MAD above `0.015`. A companion test in the same suite plants a
+`$325.00` creditors subledger gap, a `$180.00` GST settlement misstatement and an
+unbalanced journal onto a copy of the frozen close and verifies each raises above this
+baseline without changing any threshold. Reproduce and print both tables with:
+
+```bash
+cargo test --locked --manifest-path packages/monthly-close-control-plane/Cargo.toml --test benchmark_multiline -- --nocapture
+```
+
 ## Client queries
 
 An exception says what a control found. A query says what somebody has to ask,
