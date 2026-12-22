@@ -50,13 +50,13 @@ jobs:
       - name: Install the pinned RustSec audit tool
         id: install-cargo-audit
         continue-on-error: true
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-audit@0.23.0
           fallback: none
       - name: Install the pinned RustSec audit tool (retry)
         if: steps.install-cargo-audit.outcome == 'failure'
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-audit@0.23.0
           fallback: none
@@ -126,13 +126,13 @@ jobs:
       - name: Install the pinned licence notice generator
         id: install-cargo-about
         continue-on-error: true
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
           fallback: none
       - name: Install the pinned licence notice generator (retry)
         if: steps.install-cargo-about.outcome == 'failure'
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@0.9.3
           fallback: none
@@ -380,13 +380,13 @@ jobs:
       - name: install the pinned coverage tool
         id: install-cargo-llvm-cov
         continue-on-error: true
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
       - name: install the pinned coverage tool (retry)
         if: steps.install-cargo-llvm-cov.outcome == 'failure'
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
