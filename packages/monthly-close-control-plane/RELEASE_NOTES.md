@@ -1,3 +1,18 @@
+# v1.8.0
+
+## Added
+
+- Exposed all 8 remaining purely read-only `close-control` commands over the
+  local MCP server (`health-check`, `schedule-tieout`, `bank-prep`,
+  `clearing-tieout`, `inter-entity-tieout`, `entity-register`, `payment-check`
+  and `query-digest`), bringing the server and `.mcpb` bundle to 24 read-only
+  tools with `beneath::Root` directory confinement (#920).
+- Added a frozen, SHA-256-locked 32-account, 64-journal fabricated SME
+  month-end benchmark under `tests/fixtures/benchmark-multiline/` that reports
+  untuned baseline false-alarm counts (7 close-control alerts and 16 ASA 240
+  journal flags, Benford MAD 0.052396) alongside planted-error regressions
+  (#919).
+
 # v1.7.2
 
 ## Fixed
