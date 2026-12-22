@@ -43,6 +43,18 @@ error. `review`, `workbench`, `reconcile`, `drivers`, `render`, `demo`,
 so they are not tools: run them yourself, then let the assistant read the
 result.
 
+Check the argument names in each call. In 1.8.0 the server ignores an argument
+the tool does not declare, although the tool's schema disallows it. A misspelt
+optional file is therefore left out without an error: `bas` called with
+`payrol` instead of `payroll` runs without the payroll register and lists W1
+and W2 under `labels_not_drafted`.
+
+Treat `payment-check` output as bank details and do not share it. It masks the
+BSB and account number, but its `bank_detail_sha256` and
+`trace_bank_detail_sha256` digests are unsalted, so anyone who knows the BSB can
+recover the account number by trying each possible number. An assistant that
+calls the tool receives those digests.
+
 ## Which files a tool may read
 
 The server opens `DIRECTORY` once when it starts and reads every file through

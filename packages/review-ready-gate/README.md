@@ -72,7 +72,7 @@ Manager review (judgement, risk, client impact)
 Monthly Close Controls / payday-super-checker / other engines
 ```
 
-[Monthly Close Controls](https://github.com/ryanduguid/accounting-review-pipeline) answers 'what material exceptions exist on these trial balances?'. This tool answers a prior question: **'is the pack even allowed onto the review desk?'** A file can have material variances and still be READY, because the variances are documented. A file with a missing GST control export is NOT_READY even if the numbers look tidy.
+[Monthly Close Controls](https://github.com/ryanduguid/accounting-review-pipeline) answers 'what material exceptions exist on these trial balances?'. This tool answers a prior question: **'is the pack even allowed onto the review desk?'** A file can have material variances and still be READY, because the preparer states that they are explained; the gate does not test that statement. A file with a missing GST control export is NOT_READY even if the numbers look tidy.
 
 It does **not** connect to Xero, store OAuth tokens, write journals, lodge BAS, lock a period, call an LLM or claim that a file is correct. A `READY` result means no configured gate tripped on the files that were present; a human still decides.
 
@@ -266,7 +266,7 @@ Filenames inside the pack directory are fixed. Header-only CSV schemas live unde
 }
 ```
 
-`engagement_type` must match `--profile`. `prepared_on` must not be earlier than `period_end`. Any assertion that is not `true` is `NOT_READY`. The assertions are necessary, not sufficient: a preparer who ticks `pack_complete` whilst the GST control file is missing still gets `MISSING_ARTEFACT`. The JSON Schema is [schemas/self_review.json](schemas/self_review.json).
+`engagement_type` must match `--profile`. `prepared_on` must not be earlier than `period_end`. Any assertion that is not `true` is `NOT_READY`. The assertions are necessary, not sufficient: a preparer who ticks `pack_complete` whilst the GST control file is missing still gets `MISSING_ARTEFACT`. The gate does not test `variances_explained`: `READY` rests on the preparer's statement, so a later close review can still return `REVIEW` on the same trial balance. The JSON Schema is [schemas/self_review.json](schemas/self_review.json).
 
 A `bas` or `ias` self-review may also declare the first day of its period, such as `"period_start": "2026-01-01"`. A GST or PAYG withholding control posting dated before it is then `NOT_READY` with `PERIOD_ORDER`, which is what stops an earlier quarter's file. It must be an ISO date not later than `period_end`. The other profiles read no period start and refuse the key.
 
