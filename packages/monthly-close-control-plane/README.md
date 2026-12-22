@@ -733,7 +733,7 @@ journal-entry checks against a pre-registered, frozen 32-account, 64-journal
 `2026-05-31`, under `tests/fixtures/benchmark-multiline/`, SHA-256 locked) without
 tuning any threshold or tolerance. Every current-period trial-balance row ties to
 the prior trial balance plus the frozen general-ledger journals, all subledgers
-reconcile, sided GST settlements are declared and all contact ABNs pass check-digit
+reconcile, sided GST settlements are declared and all populated contact ABNs pass check-digit
 validation. Every alert raised on this clean operating month counts as a false alarm:
 
 | Close control (stock thresholds) | Normal-activity false alarms |

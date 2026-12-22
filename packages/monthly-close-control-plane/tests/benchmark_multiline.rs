@@ -241,7 +241,7 @@ fn current_trial_balance_ties_to_prior_plus_journals() {
         .iter()
         .map(|row| (row.account_id.as_str(), row))
         .collect();
-    for row in &curr_rows {
+    for (index, row) in curr_rows.iter().enumerate() {
         let prior = prior_map[row.account_id.as_str()];
         let dr = j_debits
             .get(&row.account_id)
@@ -251,18 +251,13 @@ fn current_trial_balance_ties_to_prior_plus_journals() {
             .get(&row.account_id)
             .cloned()
             .unwrap_or_else(Decimal::zero);
-        assert_eq!(row.debit, dr, "period debit mismatch on {}", row.account_id);
-        assert_eq!(
-            row.credit, cr,
-            "period credit mismatch on {}",
-            row.account_id
-        );
+        assert_eq!(row.debit, dr, "period debit mismatch at row {index}");
+        assert_eq!(row.credit, cr, "period credit mismatch at row {index}");
         let expected_ytd = prior.ytd_net().add(&dr).value.sub(&cr).value;
         assert_eq!(
             row.ytd_net(),
             expected_ytd,
-            "YTD net mismatch on {}",
-            row.account_id
+            "YTD net mismatch at row {index}"
         );
     }
 }
