@@ -5,8 +5,8 @@ members = []
 # Shared tools for the remaining Python conformance and application consumers.
 [dependency-groups]
 dev = [
-  "ruff==0.17.7",
-  "mypy==2.4.1",
+  "ruff==0.17.8",
+  "mypy==2.5.0",
   "pytest==9.2.0",
   "pytest-cov==7.1.0",
   "coverage==7.18.0",
