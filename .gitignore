@@ -3,6 +3,8 @@
 !packages/monthly-close-control-plane/examples/*.csv
 !packages/monthly-close-control-plane/examples/classification/transactions.csv
 !packages/monthly-close-control-plane/schemas/*.csv
+# The frozen multi-line normal-activity benchmark fixtures are fabricated and re-included explicitly.
+!packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/*.csv
 # The data-only Xero trial-balance contract is fabricated and re-included explicitly.
 !contracts/xero-trial-balance-v1/schema.csv
 !contracts/xero-trial-balance-v1/fixtures/passing.csv
@@ -41,8 +43,10 @@ close-summary.md
 # drawn from it, committable.
 packages/monthly-close-control-plane/examples/exceptions.csv
 packages/monthly-close-control-plane/schemas/exceptions.csv
+packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/exceptions.csv
 packages/monthly-close-control-plane/examples/client-queries.csv
 packages/monthly-close-control-plane/schemas/client-queries.csv
+packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/client-queries.csv
 # Staged pack files. One is left behind only if a run is killed mid-write or a
 # rollback cannot put a previous file back; it may hold either run's content.
 *.partial

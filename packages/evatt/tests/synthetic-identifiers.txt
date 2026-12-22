@@ -46,3 +46,7 @@ packages/xero-trial-balance-export/tests/data/float_repr.txt acn 122598565 a flo
 packages/monthly-close-control-plane/tests/data/float_repr.txt acn 135242732 a float exponent and the next line's hex bits, not an identifier
 packages/monthly-close-control-plane/tests/data/float_repr.txt acn 972065339 hex float bits, not an identifier
 packages/monthly-close-control-plane/tests/data/float_repr.txt acn 122598565 a float exponent and the next line's hex bits, not an identifier
+packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/contacts.csv abn 99900000180 checksum-valid sample ABN not found on ABN Lookup, 12 November 2026; not a reserved test identifier
+packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/contacts.csv abn 82147609350 sample ABN, checksum-valid but not issued (not found on ABN Lookup, 4 November 2026)
+packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/contacts.csv abn 33087542991 sample ABN, checksum-valid but not issued (not found on ABN Lookup, 4 November 2026)
+packages/monthly-close-control-plane/tests/fixtures/benchmark-multiline/contacts.csv abn 12325678901 sample ABN, checksum-valid but not issued (not found on ABN Lookup, 4 November 2026)

@@ -1,0 +1,173 @@
+Tenant,AccountID,Currency,TransactionID,Date,Reference,Description,Debit,Credit
+Fabricated Falador,650,AUD,J-001,2026-06-01,RENT-2026-06,June commercial warehouse lease,4000.00,0.00
+Fabricated Falador,215,AUD,J-001,2026-06-01,RENT-2026-06,June commercial warehouse lease,400.00,0.00
+Fabricated Falador,100,AUD,J-001,2026-06-01,RENT-2026-06,June commercial warehouse lease,0.00,4400.00
+Fabricated Falador,110,AUD,J-002,2026-06-02,INV-4101,Commercial backflow testing - Northgate Plaza,7524.00,0.00
+Fabricated Falador,400,AUD,J-002,2026-06-02,INV-4101,Commercial backflow testing - Northgate Plaza,0.00,6840.00
+Fabricated Falador,210,AUD,J-002,2026-06-02,INV-4101,Commercial backflow testing - Northgate Plaza,0.00,684.00
+Fabricated Falador,110,AUD,J-003,2026-06-03,INV-4102,Commercial hot-water plant service - Westside Hub,9119.00,0.00
+Fabricated Falador,400,AUD,J-003,2026-06-03,INV-4102,Commercial hot-water plant service - Westside Hub,0.00,8290.00
+Fabricated Falador,210,AUD,J-003,2026-06-03,INV-4102,Commercial hot-water plant service - Westside Hub,0.00,829.00
+Fabricated Falador,110,AUD,J-004,2026-06-05,INV-4103,Quarterly grease-trap maintenance - Harbour Bistro,4807.00,0.00
+Fabricated Falador,400,AUD,J-004,2026-06-05,INV-4103,Quarterly grease-trap maintenance - Harbour Bistro,0.00,4370.00
+Fabricated Falador,210,AUD,J-004,2026-06-05,INV-4103,Quarterly grease-trap maintenance - Harbour Bistro,0.00,437.00
+Fabricated Falador,110,AUD,J-005,2026-06-08,INV-4104,Hydraulic pipework upgrade - Civic Medical,10406.00,0.00
+Fabricated Falador,400,AUD,J-005,2026-06-08,INV-4104,Hydraulic pipework upgrade - Civic Medical,0.00,9460.00
+Fabricated Falador,210,AUD,J-005,2026-06-08,INV-4104,Hydraulic pipework upgrade - Civic Medical,0.00,946.00
+Fabricated Falador,110,AUD,J-006,2026-06-10,INV-4105,Thermostatic mixing valve audit - Bayside Care,5698.00,0.00
+Fabricated Falador,400,AUD,J-006,2026-06-10,INV-4105,Thermostatic mixing valve audit - Bayside Care,0.00,5180.00
+Fabricated Falador,210,AUD,J-006,2026-06-10,INV-4105,Thermostatic mixing valve audit - Bayside Care,0.00,518.00
+Fabricated Falador,110,AUD,J-007,2026-06-12,INV-4106,Commercial pump station service - Eastlink Depot,8382.00,0.00
+Fabricated Falador,400,AUD,J-007,2026-06-12,INV-4106,Commercial pump station service - Eastlink Depot,0.00,7620.00
+Fabricated Falador,210,AUD,J-007,2026-06-12,INV-4106,Commercial pump station service - Eastlink Depot,0.00,762.00
+Fabricated Falador,110,AUD,J-008,2026-06-16,INV-4107,Stormwater pit remediation - Parkview Offices,7095.00,0.00
+Fabricated Falador,400,AUD,J-008,2026-06-16,INV-4107,Stormwater pit remediation - Parkview Offices,0.00,6450.00
+Fabricated Falador,210,AUD,J-008,2026-06-16,INV-4107,Stormwater pit remediation - Parkview Offices,0.00,645.00
+Fabricated Falador,110,AUD,J-009,2026-06-18,INV-4108,Preventative plumbing maintenance - Riverbend Mall,9801.00,0.00
+Fabricated Falador,400,AUD,J-009,2026-06-18,INV-4108,Preventative plumbing maintenance - Riverbend Mall,0.00,8910.00
+Fabricated Falador,210,AUD,J-009,2026-06-18,INV-4108,Preventative plumbing maintenance - Riverbend Mall,0.00,891.00
+Fabricated Falador,110,AUD,J-010,2026-06-22,INV-4109,Fire-hydrant valve inspection - Southport Logistics,6303.00,0.00
+Fabricated Falador,400,AUD,J-010,2026-06-22,INV-4109,Fire-hydrant valve inspection - Southport Logistics,0.00,5730.00
+Fabricated Falador,210,AUD,J-010,2026-06-22,INV-4109,Fire-hydrant valve inspection - Southport Logistics,0.00,573.00
+Fabricated Falador,110,AUD,J-011,2026-06-24,INV-4110,Commercial kitchen fit-out stage 2 - Marina Hotel,6908.00,0.00
+Fabricated Falador,400,AUD,J-011,2026-06-24,INV-4110,Commercial kitchen fit-out stage 2 - Marina Hotel,0.00,6280.00
+Fabricated Falador,210,AUD,J-011,2026-06-24,INV-4110,Commercial kitchen fit-out stage 2 - Marina Hotel,0.00,628.00
+Fabricated Falador,110,AUD,J-012,2026-06-26,INV-4111,Monthly scheduled maintenance - Metro Strata,4004.00,0.00
+Fabricated Falador,400,AUD,J-012,2026-06-26,INV-4111,Monthly scheduled maintenance - Metro Strata,0.00,3640.00
+Fabricated Falador,210,AUD,J-012,2026-06-26,INV-4111,Monthly scheduled maintenance - Metro Strata,0.00,364.00
+Fabricated Falador,110,AUD,J-013,2026-06-02,INV-4112,Hot-water cylinder replacement - 14 Oak St,3762.00,0.00
+Fabricated Falador,410,AUD,J-013,2026-06-02,INV-4112,Hot-water cylinder replacement - 14 Oak St,0.00,3420.00
+Fabricated Falador,210,AUD,J-013,2026-06-02,INV-4112,Hot-water cylinder replacement - 14 Oak St,0.00,342.00
+Fabricated Falador,110,AUD,J-014,2026-06-04,INV-4113,Blocked sewer jetting - 27 Pine Rd,1848.00,0.00
+Fabricated Falador,410,AUD,J-014,2026-06-04,INV-4113,Blocked sewer jetting - 27 Pine Rd,0.00,1680.00
+Fabricated Falador,210,AUD,J-014,2026-06-04,INV-4113,Blocked sewer jetting - 27 Pine Rd,0.00,168.00
+Fabricated Falador,110,AUD,J-015,2026-06-09,INV-4114,Bathroom rough-in and tapware - 9 Cedar Ave,5379.00,0.00
+Fabricated Falador,410,AUD,J-015,2026-06-09,INV-4114,Bathroom rough-in and tapware - 9 Cedar Ave,0.00,4890.00
+Fabricated Falador,210,AUD,J-015,2026-06-09,INV-4114,Bathroom rough-in and tapware - 9 Cedar Ave,0.00,489.00
+Fabricated Falador,110,AUD,J-016,2026-06-11,INV-4115,Gas bayonet and heater service - 51 Elm Cres,2574.00,0.00
+Fabricated Falador,410,AUD,J-016,2026-06-11,INV-4115,Gas bayonet and heater service - 51 Elm Cres,0.00,2340.00
+Fabricated Falador,210,AUD,J-016,2026-06-11,INV-4115,Gas bayonet and heater service - 51 Elm Cres,0.00,234.00
+Fabricated Falador,110,AUD,J-017,2026-06-13,INV-4116,Saturday emergency burst-main repair - 82 Maple Dr,2134.00,0.00
+Fabricated Falador,410,AUD,J-017,2026-06-13,INV-4116,Saturday emergency burst-main repair - 82 Maple Dr,0.00,1940.00
+Fabricated Falador,210,AUD,J-017,2026-06-13,INV-4116,Saturday emergency burst-main repair - 82 Maple Dr,0.00,194.00
+Fabricated Falador,110,AUD,J-018,2026-06-17,INV-4117,Roof flashing and gutter repair - 33 Birch Ct,4246.00,0.00
+Fabricated Falador,410,AUD,J-018,2026-06-17,INV-4117,Roof flashing and gutter repair - 33 Birch Ct,0.00,3860.00
+Fabricated Falador,210,AUD,J-018,2026-06-17,INV-4117,Roof flashing and gutter repair - 33 Birch Ct,0.00,386.00
+Fabricated Falador,110,AUD,J-019,2026-06-19,INV-4118,Sub-floor copper repipe - 19 Willow Way,5951.00,0.00
+Fabricated Falador,410,AUD,J-019,2026-06-19,INV-4118,Sub-floor copper repipe - 19 Willow Way,0.00,5410.00
+Fabricated Falador,210,AUD,J-019,2026-06-19,INV-4118,Sub-floor copper repipe - 19 Willow Way,0.00,541.00
+Fabricated Falador,110,AUD,J-020,2026-06-23,INV-4119,Stormwater drain relining - 64 Ash Pl,5192.00,0.00
+Fabricated Falador,410,AUD,J-020,2026-06-23,INV-4119,Stormwater drain relining - 64 Ash Pl,0.00,4720.00
+Fabricated Falador,210,AUD,J-020,2026-06-23,INV-4119,Stormwater drain relining - 64 Ash Pl,0.00,472.00
+Fabricated Falador,110,AUD,J-021,2026-06-25,INV-4120,Tapware and cistern overhaul - 7 Poplar Ln,4059.00,0.00
+Fabricated Falador,410,AUD,J-021,2026-06-25,INV-4120,Tapware and cistern overhaul - 7 Poplar Ln,0.00,3690.00
+Fabricated Falador,210,AUD,J-021,2026-06-25,INV-4120,Tapware and cistern overhaul - 7 Poplar Ln,0.00,369.00
+Fabricated Falador,100,AUD,J-022,2026-06-03,DEP-8801,EFT receipt - Northgate Plaza May invoice,12430.00,0.00
+Fabricated Falador,110,AUD,J-022,2026-06-03,DEP-8801,EFT receipt - Northgate Plaza May invoice,0.00,12430.00
+Fabricated Falador,100,AUD,J-023,2026-06-05,DEP-8802,EFT receipt - Westside Hub May invoice,9850.00,0.00
+Fabricated Falador,110,AUD,J-023,2026-06-05,DEP-8802,EFT receipt - Westside Hub May invoice,0.00,9850.00
+Fabricated Falador,100,AUD,J-024,2026-06-08,DEP-8803,EFT receipt - Harbour Bistro May invoice,6140.00,0.00
+Fabricated Falador,110,AUD,J-024,2026-06-08,DEP-8803,EFT receipt - Harbour Bistro May invoice,0.00,6140.00
+Fabricated Falador,100,AUD,J-025,2026-06-10,DEP-8804,Card settlement - residential jobs,7326.00,0.00
+Fabricated Falador,110,AUD,J-025,2026-06-10,DEP-8804,Card settlement - residential jobs,0.00,7326.00
+Fabricated Falador,100,AUD,J-026,2026-06-12,DEP-8805,EFT receipt - Civic Medical May invoice,11275.00,0.00
+Fabricated Falador,110,AUD,J-026,2026-06-12,DEP-8805,EFT receipt - Civic Medical May invoice,0.00,11275.00
+Fabricated Falador,100,AUD,J-027,2026-06-15,DEP-8806,EFT receipt - Northgate Plaza INV-4101,7524.00,0.00
+Fabricated Falador,110,AUD,J-027,2026-06-15,DEP-8806,EFT receipt - Northgate Plaza INV-4101,0.00,7524.00
+Fabricated Falador,100,AUD,J-028,2026-06-17,DEP-8807,EFT receipt - Westside Hub INV-4102,9119.00,0.00
+Fabricated Falador,110,AUD,J-028,2026-06-17,DEP-8807,EFT receipt - Westside Hub INV-4102,0.00,9119.00
+Fabricated Falador,100,AUD,J-029,2026-06-19,DEP-8808,Card settlement - residential jobs,8492.00,0.00
+Fabricated Falador,110,AUD,J-029,2026-06-19,DEP-8808,Card settlement - residential jobs,0.00,8492.00
+Fabricated Falador,100,AUD,J-030,2026-06-22,DEP-8809,EFT receipt - Bayside Care INV-4105,5698.00,0.00
+Fabricated Falador,110,AUD,J-030,2026-06-22,DEP-8809,EFT receipt - Bayside Care INV-4105,0.00,5698.00
+Fabricated Falador,100,AUD,J-031,2026-06-24,DEP-8810,EFT receipt - Eastlink Depot INV-4106,8382.00,0.00
+Fabricated Falador,110,AUD,J-031,2026-06-24,DEP-8810,EFT receipt - Eastlink Depot INV-4106,0.00,8382.00
+Fabricated Falador,100,AUD,J-032,2026-06-26,DEP-8811,EFT receipt - Parkview Offices INV-4107,7095.00,0.00
+Fabricated Falador,110,AUD,J-032,2026-06-26,DEP-8811,EFT receipt - Parkview Offices INV-4107,0.00,7095.00
+Fabricated Falador,100,AUD,J-033,2026-06-29,DEP-8812,EFT receipt - Riverbend Mall INV-4108,9801.00,0.00
+Fabricated Falador,110,AUD,J-033,2026-06-29,DEP-8812,EFT receipt - Riverbend Mall INV-4108,0.00,9801.00
+Fabricated Falador,500,AUD,J-034,2026-06-02,BILL-701,Copper pipe and brass fittings - Southern Trade Wholesale,7420.00,0.00
+Fabricated Falador,215,AUD,J-034,2026-06-02,BILL-701,Copper pipe and brass fittings - Southern Trade Wholesale,742.00,0.00
+Fabricated Falador,200,AUD,J-034,2026-06-02,BILL-701,Copper pipe and brass fittings - Southern Trade Wholesale,0.00,8162.00
+Fabricated Falador,500,AUD,J-035,2026-06-04,BILL-702,Hot-water units and valves - Coastal Plumbing Supply,6890.00,0.00
+Fabricated Falador,215,AUD,J-035,2026-06-04,BILL-702,Hot-water units and valves - Coastal Plumbing Supply,689.00,0.00
+Fabricated Falador,200,AUD,J-035,2026-06-04,BILL-702,Hot-water units and valves - Coastal Plumbing Supply,0.00,7579.00
+Fabricated Falador,500,AUD,J-036,2026-06-09,BILL-703,PVC drainage and pits - Southern Trade Wholesale,5940.00,0.00
+Fabricated Falador,215,AUD,J-036,2026-06-09,BILL-703,PVC drainage and pits - Southern Trade Wholesale,594.00,0.00
+Fabricated Falador,200,AUD,J-036,2026-06-09,BILL-703,PVC drainage and pits - Southern Trade Wholesale,0.00,6534.00
+Fabricated Falador,500,AUD,J-037,2026-06-15,BILL-704,Commercial backflow assemblies - Apex Valves,4760.00,0.00
+Fabricated Falador,215,AUD,J-037,2026-06-15,BILL-704,Commercial backflow assemblies - Apex Valves,476.00,0.00
+Fabricated Falador,200,AUD,J-037,2026-06-15,BILL-704,Commercial backflow assemblies - Apex Valves,0.00,5236.00
+Fabricated Falador,500,AUD,J-038,2026-06-22,BILL-705,Consumables and sealants - Coastal Plumbing Supply,3830.00,0.00
+Fabricated Falador,215,AUD,J-038,2026-06-22,BILL-705,Consumables and sealants - Coastal Plumbing Supply,383.00,0.00
+Fabricated Falador,200,AUD,J-038,2026-06-22,BILL-705,Consumables and sealants - Coastal Plumbing Supply,0.00,4213.00
+Fabricated Falador,510,AUD,J-039,2026-06-05,BILL-706,Excavation and trenching - Ridge Earthworks,4280.00,0.00
+Fabricated Falador,215,AUD,J-039,2026-06-05,BILL-706,Excavation and trenching - Ridge Earthworks,428.00,0.00
+Fabricated Falador,200,AUD,J-039,2026-06-05,BILL-706,Excavation and trenching - Ridge Earthworks,0.00,4708.00
+Fabricated Falador,510,AUD,J-040,2026-06-12,BILL-707,Licensed gas-fitting subbie - Valley Gas Services,3640.00,0.00
+Fabricated Falador,215,AUD,J-040,2026-06-12,BILL-707,Licensed gas-fitting subbie - Valley Gas Services,364.00,0.00
+Fabricated Falador,200,AUD,J-040,2026-06-12,BILL-707,Licensed gas-fitting subbie - Valley Gas Services,0.00,4004.00
+Fabricated Falador,510,AUD,J-041,2026-06-23,BILL-708,Concrete cutting and core drilling - Metro Sawing,2910.00,0.00
+Fabricated Falador,215,AUD,J-041,2026-06-23,BILL-708,Concrete cutting and core drilling - Metro Sawing,291.00,0.00
+Fabricated Falador,200,AUD,J-041,2026-06-23,BILL-708,Concrete cutting and core drilling - Metro Sawing,0.00,3201.00
+Fabricated Falador,610,AUD,J-042,2026-06-08,BILL-709,Fleet fuel card first half - AusFleet Energy,1380.00,0.00
+Fabricated Falador,215,AUD,J-042,2026-06-08,BILL-709,Fleet fuel card first half - AusFleet Energy,138.00,0.00
+Fabricated Falador,200,AUD,J-042,2026-06-08,BILL-709,Fleet fuel card first half - AusFleet Energy,0.00,1518.00
+Fabricated Falador,610,AUD,J-043,2026-06-24,BILL-710,Fleet fuel card second half - AusFleet Energy,1240.00,0.00
+Fabricated Falador,215,AUD,J-043,2026-06-24,BILL-710,Fleet fuel card second half - AusFleet Energy,124.00,0.00
+Fabricated Falador,200,AUD,J-043,2026-06-24,BILL-710,Fleet fuel card second half - AusFleet Energy,0.00,1364.00
+Fabricated Falador,620,AUD,J-044,2026-06-03,BILL-711,Job management and accounting SaaS - CloudTrade,470.00,0.00
+Fabricated Falador,215,AUD,J-044,2026-06-03,BILL-711,Job management and accounting SaaS - CloudTrade,47.00,0.00
+Fabricated Falador,200,AUD,J-044,2026-06-03,BILL-711,Job management and accounting SaaS - CloudTrade,0.00,517.00
+Fabricated Falador,620,AUD,J-045,2026-06-18,BILL-712,GPS fleet tracking subscription - FleetTrack AU,390.00,0.00
+Fabricated Falador,215,AUD,J-045,2026-06-18,BILL-712,GPS fleet tracking subscription - FleetTrack AU,39.00,0.00
+Fabricated Falador,200,AUD,J-045,2026-06-18,BILL-712,GPS fleet tracking subscription - FleetTrack AU,0.00,429.00
+Fabricated Falador,630,AUD,J-046,2026-06-11,BILL-713,Mobile plans and depot internet - TelcoBiz,680.00,0.00
+Fabricated Falador,215,AUD,J-046,2026-06-11,BILL-713,Mobile plans and depot internet - TelcoBiz,68.00,0.00
+Fabricated Falador,200,AUD,J-046,2026-06-11,BILL-713,Mobile plans and depot internet - TelcoBiz,0.00,748.00
+Fabricated Falador,640,AUD,J-047,2026-06-19,BILL-714,Jetter pump service and hose replacement - HydroServ,1240.00,0.00
+Fabricated Falador,215,AUD,J-047,2026-06-19,BILL-714,Jetter pump service and hose replacement - HydroServ,124.00,0.00
+Fabricated Falador,200,AUD,J-047,2026-06-19,BILL-714,Jetter pump service and hose replacement - HydroServ,0.00,1364.00
+Fabricated Falador,200,AUD,J-048,2026-06-04,PAY-301,EFT payment - Southern Trade May statement,11420.00,0.00
+Fabricated Falador,100,AUD,J-048,2026-06-04,PAY-301,EFT payment - Southern Trade May statement,0.00,11420.00
+Fabricated Falador,200,AUD,J-049,2026-06-09,PAY-302,EFT payment - Coastal Plumbing May statement,8910.00,0.00
+Fabricated Falador,100,AUD,J-049,2026-06-09,PAY-302,EFT payment - Coastal Plumbing May statement,0.00,8910.00
+Fabricated Falador,200,AUD,J-050,2026-06-12,PAY-303,EFT payment - Ridge Earthworks May invoice,5340.00,0.00
+Fabricated Falador,100,AUD,J-050,2026-06-12,PAY-303,EFT payment - Ridge Earthworks May invoice,0.00,5340.00
+Fabricated Falador,200,AUD,J-051,2026-06-16,PAY-304,EFT payment - Southern Trade BILL-701,8162.00,0.00
+Fabricated Falador,100,AUD,J-051,2026-06-16,PAY-304,EFT payment - Southern Trade BILL-701,0.00,8162.00
+Fabricated Falador,200,AUD,J-052,2026-06-19,PAY-305,EFT payment - Valley Gas BILL-707,4004.00,0.00
+Fabricated Falador,100,AUD,J-052,2026-06-19,PAY-305,EFT payment - Valley Gas BILL-707,0.00,4004.00
+Fabricated Falador,200,AUD,J-053,2026-06-23,PAY-306,EFT payment - Coastal Plumbing BILL-702,7579.00,0.00
+Fabricated Falador,100,AUD,J-053,2026-06-23,PAY-306,EFT payment - Coastal Plumbing BILL-702,0.00,7579.00
+Fabricated Falador,200,AUD,J-054,2026-06-25,PAY-307,EFT payment - AusFleet and TelcoBiz,2266.00,0.00
+Fabricated Falador,100,AUD,J-054,2026-06-25,PAY-307,EFT payment - AusFleet and TelcoBiz,0.00,2266.00
+Fabricated Falador,200,AUD,J-055,2026-06-29,PAY-308,EFT payment - Apex Valves BILL-704,5236.00,0.00
+Fabricated Falador,100,AUD,J-055,2026-06-29,PAY-308,EFT payment - Apex Valves BILL-704,0.00,5236.00
+Fabricated Falador,600,AUD,J-056,2026-06-04,PR-2026-24,Fortnightly payroll run ending 3 June,14250.00,0.00
+Fabricated Falador,605,AUD,J-056,2026-06-04,PR-2026-24,Fortnightly payroll run ending 3 June,1710.00,0.00
+Fabricated Falador,220,AUD,J-056,2026-06-04,PR-2026-24,Fortnightly payroll run ending 3 June,0.00,3420.00
+Fabricated Falador,225,AUD,J-056,2026-06-04,PR-2026-24,Fortnightly payroll run ending 3 June,0.00,1710.00
+Fabricated Falador,100,AUD,J-056,2026-06-04,PR-2026-24,Fortnightly payroll run ending 3 June,0.00,10830.00
+Fabricated Falador,600,AUD,J-057,2026-06-18,PR-2026-25,Fortnightly payroll run ending 17 June,14250.00,0.00
+Fabricated Falador,605,AUD,J-057,2026-06-18,PR-2026-25,Fortnightly payroll run ending 17 June,1710.00,0.00
+Fabricated Falador,220,AUD,J-057,2026-06-18,PR-2026-25,Fortnightly payroll run ending 17 June,0.00,3420.00
+Fabricated Falador,225,AUD,J-057,2026-06-18,PR-2026-25,Fortnightly payroll run ending 17 June,0.00,1710.00
+Fabricated Falador,100,AUD,J-057,2026-06-18,PR-2026-25,Fortnightly payroll run ending 17 June,0.00,10830.00
+Fabricated Falador,210,AUD,J-058,2026-06-15,BAS-2026-05,ATO May activity statement payment,9420.00,0.00
+Fabricated Falador,215,AUD,J-058,2026-06-15,BAS-2026-05,ATO May activity statement payment,0.00,4180.00
+Fabricated Falador,220,AUD,J-058,2026-06-15,BAS-2026-05,ATO May activity statement payment,8640.00,0.00
+Fabricated Falador,100,AUD,J-058,2026-06-15,BAS-2026-05,ATO May activity statement payment,0.00,13880.00
+Fabricated Falador,225,AUD,J-059,2026-06-24,SUP-2026-05,May superannuation clearing house remittance,6912.00,0.00
+Fabricated Falador,100,AUD,J-059,2026-06-24,SUP-2026-05,May superannuation clearing house remittance,0.00,6912.00
+Fabricated Falador,240,AUD,J-060,2026-06-15,LOAN-2026-06,Monthly equipment finance instalment,1895.40,0.00
+Fabricated Falador,660,AUD,J-060,2026-06-15,LOAN-2026-06,Monthly equipment finance instalment,354.60,0.00
+Fabricated Falador,100,AUD,J-060,2026-06-15,LOAN-2026-06,Monthly equipment finance instalment,0.00,2250.00
+Fabricated Falador,105,AUD,J-061,2026-06-29,INT-2026-06,June business savings interest credit,218.75,0.00
+Fabricated Falador,420,AUD,J-061,2026-06-29,INT-2026-06,June business savings interest credit,0.00,218.75
+Fabricated Falador,670,AUD,J-062,2026-06-30,DEP-2026-06,Monthly depreciation charge - plant and vehicles,1250.00,0.00
+Fabricated Falador,155,AUD,J-062,2026-06-30,DEP-2026-06,Monthly depreciation charge - plant and vehicles,0.00,1250.00
+Fabricated Falador,680,AUD,J-063,2026-06-30,PREP-2026-06,Monthly public liability insurance amortisation,600.00,0.00
+Fabricated Falador,120,AUD,J-063,2026-06-30,PREP-2026-06,Monthly public liability insurance amortisation,0.00,600.00
+Fabricated Falador,630,AUD,J-064,2026-06-30,ACC-2026-06,June depot electricity usage accrual (ex GST),512.80,0.00
+Fabricated Falador,230,AUD,J-064,2026-06-30,ACC-2026-06,June depot electricity usage accrual (ex GST),0.00,512.80

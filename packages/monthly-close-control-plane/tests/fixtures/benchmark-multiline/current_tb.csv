@@ -1,0 +1,33 @@
+ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit
+2026-06-30,Fabricated Falador,Assets,100,Operating Bank,1000,103132.00,102019.00,149363.40,0.00
+2026-06-30,Fabricated Falador,Assets,105,Business Savings,1050,218.75,0.00,62628.90,0.00
+2026-06-30,Fabricated Falador,Assets,110,Trade Debtors,1100,115192.00,103132.00,66880.00,0.00
+2026-06-30,Fabricated Falador,Assets,120,Prepayments,1200,0.00,600.00,3600.00,0.00
+2026-06-30,Fabricated Falador,Assets,130,Inventory,1300,0.00,0.00,28650.00,0.00
+2026-06-30,Fabricated Falador,Assets,150,Plant and Equipment,1500,0.00,0.00,96000.00,0.00
+2026-06-30,Fabricated Falador,Assets,155,Accumulated Depreciation,1550,0.00,1250.00,0.00,33090.00
+2026-06-30,Fabricated Falador,Assets,160,Motor Vehicles,1600,0.00,0.00,114500.00,0.00
+2026-06-30,Fabricated Falador,Liabilities,200,Trade Creditors,2000,52917.00,49577.00,0.00,31570.55
+2026-06-30,Fabricated Falador,Liabilities,210,GST Collected,2100,9420.00,10472.00,0.00,10472.00
+2026-06-30,Fabricated Falador,Liabilities,215,GST Paid,2150,4907.00,4180.00,4907.00,0.00
+2026-06-30,Fabricated Falador,Liabilities,220,PAYG Withholding Payable,2200,8640.00,6840.00,0.00,6840.00
+2026-06-30,Fabricated Falador,Liabilities,225,Superannuation Payable,2250,6912.00,3420.00,0.00,3420.00
+2026-06-30,Fabricated Falador,Liabilities,230,Accrued Expenses,2300,0.00,512.80,0.00,3962.80
+2026-06-30,Fabricated Falador,Liabilities,240,Equipment Finance Loan,2400,1895.40,0.00,0.00,50484.60
+2026-06-30,Fabricated Falador,Equity,300,Issued Capital,3000,0.00,0.00,0.00,50000.00
+2026-06-30,Fabricated Falador,Equity,310,Retained Earnings,3100,0.00,0.00,0.00,186198.00
+2026-06-30,Fabricated Falador,Revenue,400,Commercial Maintenance Revenue,4000,0.00,72770.00,0.00,711170.00
+2026-06-30,Fabricated Falador,Revenue,410,Residential Service Revenue,4100,0.00,31950.00,0.00,388150.00
+2026-06-30,Fabricated Falador,Revenue,420,Interest Income,4200,0.00,218.75,0.00,2363.75
+2026-06-30,Fabricated Falador,Expenses,500,Materials and Supplies,5000,28840.00,0.00,293340.00,0.00
+2026-06-30,Fabricated Falador,Expenses,510,Subcontractor Costs,5100,10830.00,0.00,129630.00,0.00
+2026-06-30,Fabricated Falador,Expenses,600,Wages and Salaries,6000,28500.00,0.00,340900.00,0.00
+2026-06-30,Fabricated Falador,Expenses,605,Superannuation Expense,6050,3420.00,0.00,40908.00,0.00
+2026-06-30,Fabricated Falador,Expenses,610,Vehicle and Fuel,6100,2620.00,0.00,31770.00,0.00
+2026-06-30,Fabricated Falador,Expenses,620,Software and Subscriptions,6200,860.00,0.00,10210.00,0.00
+2026-06-30,Fabricated Falador,Expenses,630,Utilities and Phone,6300,1192.80,0.00,14392.80,0.00
+2026-06-30,Fabricated Falador,Expenses,640,Repairs and Maintenance,6400,1240.00,0.00,15540.00,0.00
+2026-06-30,Fabricated Falador,Expenses,650,Warehouse Rent,6500,4000.00,0.00,48000.00,0.00
+2026-06-30,Fabricated Falador,Expenses,660,Interest Expense,6600,354.60,0.00,4479.60,0.00
+2026-06-30,Fabricated Falador,Expenses,670,Depreciation Expense,6700,1250.00,0.00,15000.00,0.00
+2026-06-30,Fabricated Falador,Expenses,680,Insurance Expense,6800,600.00,0.00,7022.00,0.00
