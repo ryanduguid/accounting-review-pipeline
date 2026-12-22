@@ -22,11 +22,11 @@ From 1.0.0 the gate is a standalone Rust binary. Its command, subcommands, flags
 
 <div align="center">
 
-[![tests](https://img.shields.io/github/actions/workflow/status/ryanduguid/accounting-review-pipeline/ci.yml?branch=main&label=tests&labelColor=000000&style=flat)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
-[![PyPI](https://img.shields.io/pypi/v/elizabeth-anne-alexander.svg?color=66023C&labelColor=000000&style=flat)](https://pypi.org/project/elizabeth-anne-alexander/)
-[![Rust 1.99+](https://img.shields.io/badge/rust-1.99%2B-66023C?logo=rust&logoColor=E5E4E2&labelColor=000000&style=flat&color=66023C)](rust-toolchain.toml)
-[![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-66023C?labelColor=000000&style=flat&color=66023C)](LICENSE)
-[![No network client](https://img.shields.io/badge/Network-No%20Client-66023C?labelColor=000000&style=flat&color=66023C)](DATA-FLOW.md)
+[tests](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
+[PyPI](https://pypi.org/project/elizabeth-anne-alexander/)
+[Rust 1.99+](rust-toolchain.toml)
+[License: AGPL-3.0-or-later](LICENSE)
+[No network client](DATA-FLOW.md)
 
 </div>
 
@@ -74,7 +74,7 @@ flowchart TD
     style Receipt fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     style Done fill:#0F4B32,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     style Action fill:#990024,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
-    classDef external fill:#23297A,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
+    classDef external fill:#005EB8,stroke:#E5E4E2,stroke-width:2px,color:#E5E4E2
     class Raw,LLM external
     classDef decision fill:#000000,stroke:#E7162F,stroke-width:2px,color:#E5E4E2
     class Decision,Split decision

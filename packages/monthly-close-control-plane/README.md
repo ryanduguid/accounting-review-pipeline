@@ -16,8 +16,8 @@
 
 <div align="center">
 
-[![tests](https://img.shields.io/github/actions/workflow/status/ryanduguid/accounting-review-pipeline/ci.yml?branch=main&label=tests&labelColor=000000&style=flat)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
-[![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-66023C?labelColor=000000&style=flat)](LICENSE)
+[tests](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
+[License: AGPL-3.0-or-later](LICENSE)
 
 </div>
 
