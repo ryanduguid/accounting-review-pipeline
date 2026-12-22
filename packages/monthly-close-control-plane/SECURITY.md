@@ -19,7 +19,7 @@ and disclosure timeline with the reporter.
 
 ## Data boundary
 
-This repository ships fabricated fixtures only. It deliberately has no Xero credential, API client, MCP server, LLM client, journal-posting path, payment path, BAS/lodgment path, email path, or period-locking path.
+This repository ships fabricated fixtures only. It deliberately has no Xero credential, API client, LLM client, journal-posting path, payment path, BAS/lodgment path, email path, or period-locking path. Its [MCP server](docs/mcp-server.md) runs on your machine over standard input and output, reads files only in the folder you name and opens no network connection. The assistant that calls it receives the results.
 
 Do not commit client trial balances, subledgers, workpapers, credentials, `.env` files, or generated review packs. The `examples/` folder (fabricated fixtures) and the `schemas/` folder (header-only schema references) are the only places CSVs belong in this source tree. Use a separate access-controlled working location for real data.
 
