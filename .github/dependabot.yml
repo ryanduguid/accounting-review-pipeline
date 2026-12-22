@@ -84,7 +84,9 @@ updates:
 
   # The CI helpers the workflows run.
   - package-ecosystem: "cargo"
-    directory: "/tools/xtask"
+    directories:
+      - "/tools/xtask"
+      - "/.github/mutation-score"
     schedule:
       interval: "weekly"
     cooldown:
