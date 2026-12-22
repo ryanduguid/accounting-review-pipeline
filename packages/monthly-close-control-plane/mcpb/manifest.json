@@ -96,6 +96,38 @@
     {
       "name": "rules",
       "description": "List every close review control, when it runs, what it checks and its source."
+    },
+    {
+      "name": "health-check",
+      "description": "Run deterministic Xero CSV health checks and emit risk-ranked findings."
+    },
+    {
+      "name": "schedule-tieout",
+      "description": "Validate close schedule roll-forwards and tie closing balances to the trial balance."
+    },
+    {
+      "name": "bank-prep",
+      "description": "Match bank statement lines against ledger lines and flag reconciling items."
+    },
+    {
+      "name": "clearing-tieout",
+      "description": "Reconcile Australian GST, PAYGW, super, wages and ATO ICA clearing accounts."
+    },
+    {
+      "name": "inter-entity-tieout",
+      "description": "Reconcile reciprocal inter-entity loan accounts and flag Division 7A indicators."
+    },
+    {
+      "name": "entity-register",
+      "description": "Reconcile client-group entity registers across source exports with ABN/ACN checks."
+    },
+    {
+      "name": "payment-check",
+      "description": "Validate an Australian Direct Entry ABA payment batch against a verified baseline."
+    },
+    {
+      "name": "query-digest",
+      "description": "Aggregate open close review queries and exceptions into a draft practitioner pack."
     }
   ],
   "compatibility": {

@@ -33,6 +33,7 @@ pub mod isodate;
 pub mod journal_entries;
 pub mod loader;
 pub mod mcp;
+mod mcp_extra;
 pub mod models;
 pub mod overdue;
 pub mod payment_check;

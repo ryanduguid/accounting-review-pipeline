@@ -167,6 +167,20 @@ pub fn open(path: &Path) -> std::io::Result<std::fs::File> {
     }
 }
 
+/// Whether a tool-call root is active on this thread.
+pub fn is_active() -> bool {
+    ACTIVE.with(|active| active.borrow().is_some())
+}
+
+/// Read `path` through the active root when a tool call is running, or
+/// return `None` outside a tool call so CLI readers keep their direct
+/// file-system checks.
+pub fn read_if_active(path: &Path) -> Option<std::io::Result<Vec<u8>>> {
+    ACTIVE
+        .with(|active| active.borrow().clone())
+        .map(|root| root.read(path))
+}
+
 /// The bytes of `path`: through the active root when a tool call is
 /// running, otherwise straight from the file system.
 pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
@@ -187,7 +201,11 @@ mod tests {
         std::fs::write(&inside, b"ok").unwrap();
         let root = Root::open(&dir.0).unwrap();
         let root_inside = root.join("inside.txt").unwrap();
+        assert!(!is_active());
+        assert!(read_if_active(&inside).is_none());
         root.within(|| {
+            assert!(is_active());
+            assert_eq!(read_if_active(&root_inside).unwrap().unwrap(), b"ok");
             let mut text = String::new();
             open(&root_inside)
                 .unwrap()
@@ -195,6 +213,7 @@ mod tests {
                 .unwrap();
             assert_eq!(text, "ok");
         });
+        assert!(!is_active());
         let mut text = String::new();
         open(&inside).unwrap().read_to_string(&mut text).unwrap();
         assert_eq!(text, "ok");

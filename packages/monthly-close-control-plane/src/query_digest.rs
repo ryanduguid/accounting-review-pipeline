@@ -1184,7 +1184,9 @@ pub fn run_files(
     let mut json_dest = None;
     let mut md_dest = None;
     for path in input_paths {
-        check_no_symlink_ancestors(path)?;
+        if !crate::beneath::is_active() {
+            check_no_symlink_ancestors(path)?;
+        }
         raws.push(
             read_input_no_follow(path)
                 .map_err(|_| "cannot read query-digest input file".to_string())?,
