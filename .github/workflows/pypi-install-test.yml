@@ -21,6 +21,7 @@ jobs:
         review-ready-gate==1.4.2:review-ready
         xero-trial-balance-export==1.0.3:export-tb
         xero-trial-balance-export==1.0.3:xero-tb-auth
+        elizabeth-anne-alexander==1.0.0:elizabeth-anne-alexander
     steps:
       - name: Install each pinned release from PyPI and run it
         shell: bash
@@ -38,7 +39,8 @@ jobs:
             echo "$cmd: $got | $tag"
             [ "$got" = "$cmd $want" ]
           done
-          $bin/close-control demo --output out > demo.txt && sed -n 1p demo.txt
+          rc=0; $bin/close-control demo --output out > demo.txt || rc=$?
+          sed -n 1p demo.txt; [ "$rc" = 2 ] && grep -q '^close-control: REVIEW; 8 exception' demo.txt
           SH
           case "$RUNNER_OS" in Windows) py=python ;; *) py=python3 ;; esac
           bash check.sh "$py"
