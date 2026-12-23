@@ -113,7 +113,8 @@ def read_archive(path: Path) -> dict[str, bytes]:
             files = {item.filename: archive.read(item) for item in archive.infolist()}
     else:
         files = {}
-        with tarfile.open(path) as archive:
+        # The caller names the archive; build() has matched its name to a release platform.
+        with tarfile.open(path) as archive:  # NOSONAR
             for item in archive:
                 source = archive.extractfile(item) if item.isreg() else None
                 if source is None:
