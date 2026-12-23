@@ -29,7 +29,7 @@ jobs:
           $py -m venv v; bin=v/bin; [ -d v/Scripts ] && bin=v/Scripts
           for t in $TOOLS; do
             pin=${t%%:*}; cmd=${t##*:}; want=${pin##*==}
-            $bin/python -m pip install -q --disable-pip-version-check --no-cache-dir "$pin"
+            n=0; until $bin/python -m pip install -q --disable-pip-version-check --no-cache-dir "$pin"; do n=$((n+1)); [ $n -lt 20 ]; sleep 30; done
             got=$($bin/$cmd --version)
             tag=$($bin/python -c "import importlib.metadata as m; print(m.distribution('${pin%%==*}').read_text('WHEEL').split('Tag: ')[1].split()[0])")
             echo "$cmd: $got | $tag"
