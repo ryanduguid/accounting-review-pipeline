@@ -129,7 +129,8 @@ def code_list(names: tuple[str, ...]) -> str:
     return " and ".join([", ".join(quoted[:-1]), quoted[-1]] if len(quoted) > 1 else quoted)
 
 
-def metadata(name: str, version: str, licences: list[str]) -> str:
+def page(name: str, version: str) -> str:
+    """The PyPI project page, in Markdown."""
     project = PROJECTS[name]
     tag = f"{name}/v{version}"
     release = f"{REPOSITORY}/releases/tag/{tag}"
@@ -141,25 +142,7 @@ def metadata(name: str, version: str, licences: list[str]) -> str:
     module = "modules" if len(project.modules) > 1 else "module"
     are = "are" if len(project.modules) > 1 else "is"
     pinned = f"{name}=={version}"
-    fields = [
-        "Metadata-Version: 2.4",
-        f"Name: {name}",
-        f"Version: {version}",
-        f"Summary: {project.summary}",
-        "Author: Ryan Duguid",
-        "License-Expression: AGPL-3.0-or-later",
-        *(f"License-File: {licence}" for licence in licences),
-        "Classifier: Environment :: Console",
-        "Classifier: Intended Audience :: Financial and Insurance Industry",
-        "Classifier: Programming Language :: Rust",
-        "Classifier: Topic :: Office/Business :: Financial :: Accounting",
-        f"Project-URL: Releases, {REPOSITORY}/releases",
-        f"Project-URL: Source, {source}",
-        "Description-Content-Type: text/markdown",
-    ]
-    return "\n".join(fields) + f"""
-
-# {project.title}
+    return f"""# {project.title}
 
 **This is the final PyPI release of `{name}`.** It contains the Rust program.
 
@@ -182,6 +165,26 @@ The [README]({source}#readme) explains how to use it, and the
 [release notes]({REPOSITORY}/blob/{tag}/packages/{name}/RELEASE_NOTES.md)
 list every change.
 """
+
+
+def metadata(name: str, version: str, licences: list[str]) -> str:
+    fields = [
+        "Metadata-Version: 2.4",
+        f"Name: {name}",
+        f"Version: {version}",
+        f"Summary: {PROJECTS[name].summary}",
+        "Author: Ryan Duguid",
+        "License-Expression: AGPL-3.0-or-later",
+        *(f"License-File: {licence}" for licence in licences),
+        "Classifier: Environment :: Console",
+        "Classifier: Intended Audience :: Financial and Insurance Industry",
+        "Classifier: Programming Language :: Rust",
+        "Classifier: Topic :: Office/Business :: Financial :: Accounting",
+        f"Project-URL: Releases, {REPOSITORY}/releases",
+        f"Project-URL: Source, {REPOSITORY}/tree/{name}/v{version}/packages/{name}",
+        "Description-Content-Type: text/markdown",
+    ]
+    return "\n".join([*fields, "", page(name, version)])
 
 
 def build(archive: Path, out: Path) -> Path:
