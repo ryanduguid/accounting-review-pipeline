@@ -540,6 +540,9 @@ fn invalid_validation_paths_preserve_the_existing_output_and_remove_staging() {
 #[cfg(unix)]
 #[test]
 fn looping_validation_destinations_preserve_inputs_remove_staging_and_recover() {
+    // The C library words this error, and glibc and musl differ.
+    let reason = std::io::Error::from_raw_os_error(libc::ELOOP).to_string();
+    let reason = reason.strip_suffix(&format!(" (os error {})", libc::ELOOP)).unwrap();
     for (index, publish) in [persist::write_validation, persist::write_validation_by_path]
         .into_iter()
         .enumerate()
@@ -564,7 +567,7 @@ fn looping_validation_destinations_preserve_inputs_remove_staging_and_recover() 
         assert_eq!(
             publish(&summary, &out, &protected),
             Err(Failure::Gateway(format!(
-                "validation output cannot be written to {}: [Errno {}] Too many levels of symbolic links: '{}'.",
+                "validation output cannot be written to {}: [Errno {}] {reason}: '{}'.",
                 out.display(),
                 libc::ELOOP,
                 shown.display()
