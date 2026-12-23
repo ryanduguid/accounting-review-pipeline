@@ -66,8 +66,8 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     git fetch origin main
-    git tag -a monthly-close-control-plane/v1.8.1 -m "monthly-close-control-plane/v1.8.1" origin/main
-    git push origin monthly-close-control-plane/v1.8.1
+    git tag -a monthly-close-control-plane/v1.9.0 -m "monthly-close-control-plane/v1.9.0" origin/main
+    git push origin monthly-close-control-plane/v1.9.0
     ```
 
     Merge nothing to `main` from the tag push until the run's
@@ -207,7 +207,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=monthly-close-control-plane/v1.8.1
+tag=monthly-close-control-plane/v1.9.0
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#monthly-close-control-plane/v}"
 asset="monthly-close-control-plane-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip

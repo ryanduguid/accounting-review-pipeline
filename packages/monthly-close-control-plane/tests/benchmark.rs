@@ -114,35 +114,26 @@ fn clean() -> Close {
         current_date: "2026-08-31",
         prior_date: "2026-07-31",
         prior: vec![
-            account(
-                "Assets",
-                "100",
-                "Operating Bank",
-                "1000",
-                5000,
-                0,
-                105000,
-                0,
-            ),
-            account("Assets", "110", "Trade Debtors", "1100", 3000, 0, 73000, 0),
+            account("Assets", "100", "Operating Bank", "1000", 430, 0, 105000, 0),
+            account("Assets", "110", "Trade Debtors", "1100", 300, 0, 73000, 0),
             account(
                 "Liabilities",
                 "200",
                 "Trade Creditors",
                 "2000",
                 0,
-                4000,
+                400,
                 0,
                 58000,
             ),
-            account("Liabilities", "210", "GST Payable", "2100", 0, 100, 0, 800),
+            account("Liabilities", "210", "GST Payable", "2100", 0, 30, 0, 800),
             account(
                 "Revenue",
                 "300",
                 "Sales Revenue",
                 "4000",
                 0,
-                10000,
+                6300,
                 0,
                 120000,
             ),
@@ -151,7 +142,7 @@ fn clean() -> Close {
                 "400",
                 "Cost of Sales",
                 "5000",
-                6000,
+                3000,
                 0,
                 72000,
                 0,
@@ -161,7 +152,7 @@ fn clean() -> Close {
                 "500",
                 "Operating Expenses",
                 "6000",
-                7100,
+                3000,
                 0,
                 84800,
                 0,
@@ -172,7 +163,7 @@ fn clean() -> Close {
                 "Retained Earnings",
                 "3000",
                 0,
-                7000,
+                0,
                 0,
                 156000,
             ),
@@ -279,21 +270,21 @@ const CASES: &[Case] = &[
         id: "period-debits-off-by-a-cent",
         control: TrialBalanceIntegrity,
         kind: Kind::Planted(""),
-        expected: &[TrialBalanceIntegrity],
+        expected: &[TrialBalanceIntegrity, YtdRollforward],
         plant: |c| c.account("100").debit += 1,
     },
     Case {
         id: "ytd-credits-off-by-5",
         control: TrialBalanceIntegrity,
         kind: Kind::Planted(""),
-        expected: &[TrialBalanceIntegrity],
+        expected: &[TrialBalanceIntegrity, YtdRollforward],
         plant: |c| c.account("300").ytd_credit += dollars(5),
     },
     Case {
         id: "1000-posted-to-the-wrong-expense-account",
         control: TrialBalanceIntegrity,
         kind: Kind::BlindSpot,
-        expected: &[],
+        expected: &[MonthlyMovement],
         plant: |c| {
             for (id, change) in [("400", -1000), ("500", 1000)] {
                 let a = c.account(id);
@@ -306,7 +297,7 @@ const CASES: &[Case] = &[
         id: "prior-period-in-the-previous-financial-year",
         control: FinancialYearReset,
         kind: Kind::Planted(""),
-        expected: &[FinancialYearReset],
+        expected: &[FinancialYearReset, YtdRollforward],
         plant: |c| c.prior_date = "2026-06-30",
     },
     Case {
@@ -324,21 +315,21 @@ const CASES: &[Case] = &[
         id: "account-dropped-from-the-current-period",
         control: PeriodComparison,
         kind: Kind::Planted("210"),
-        expected: &[PeriodComparison, GstReasonableness],
+        expected: &[PeriodComparison, YtdRollforward, GstReasonableness],
         plant: drop_gst_payable,
     },
     Case {
         id: "expenses-overstated-by-20000",
         control: PeriodVariance,
         kind: Kind::Planted("500"),
-        expected: &[PeriodVariance],
+        expected: &[PeriodVariance, MonthlyMovement],
         plant: |c| overstate_expenses(c, 20000),
     },
     Case {
         id: "expenses-overstated-by-5000-under-10-percent",
         control: PeriodVariance,
         kind: Kind::BlindSpot,
-        expected: &[],
+        expected: &[MonthlyMovement],
         plant: |c| overstate_expenses(c, 5000),
     },
     Case {
@@ -352,6 +343,86 @@ const CASES: &[Case] = &[
             bank.credit += dollars(5000);
             bank.ytd_debit += dollars(5000);
             bank.ytd_credit += dollars(5000);
+        },
+    },
+    Case {
+        id: "monthly-sales-and-expenses-partially-posted",
+        control: MonthlyMovement,
+        kind: Kind::Planted("300"),
+        expected: &[MonthlyMovement],
+        plant: |c| overstate_expenses(c, -2000),
+    },
+    Case {
+        id: "monthly-expense-not-posted",
+        control: MonthlyMovement,
+        kind: Kind::Planted("400"),
+        expected: &[MonthlyMovement],
+        plant: |c| {
+            let cos = c.account("400");
+            cos.debit -= dollars(3000);
+            cos.ytd_debit -= dollars(3000);
+            let sales = c.account("300");
+            sales.credit -= dollars(3000);
+            sales.ytd_credit -= dollars(3000);
+        },
+    },
+    Case {
+        id: "monthly-movement-from-nil-prior-above-threshold",
+        control: MonthlyMovement,
+        kind: Kind::Planted("500"),
+        expected: &[MonthlyMovement],
+        plant: |c| {
+            c.prior.iter_mut().find(|a| a.id == "500").unwrap().debit = 0;
+            c.prior.iter_mut().find(|a| a.id == "300").unwrap().credit -= dollars(3000);
+        },
+    },
+    Case {
+        id: "monthly-expense-shift-below-absolute-threshold",
+        control: MonthlyMovement,
+        kind: Kind::BlindSpot,
+        expected: &[],
+        plant: |c| overstate_expenses(c, 500),
+    },
+    Case {
+        id: "monthly-balance-sheet-movement-change-ignored",
+        control: MonthlyMovement,
+        kind: Kind::BlindSpot,
+        expected: &[],
+        plant: |c| {
+            let bank = c.account("100");
+            bank.debit += dollars(2000);
+            bank.ytd_debit += dollars(2000);
+            let equity = c.account("900");
+            equity.credit += dollars(2000);
+            equity.ytd_credit += dollars(2000);
+        },
+    },
+    Case {
+        id: "backdated-posting-into-closed-month",
+        control: YtdRollforward,
+        kind: Kind::Planted("500"),
+        expected: &[YtdRollforward],
+        plant: |c| {
+            c.account("500").ytd_debit += dollars(3000);
+            c.account("100").ytd_debit -= dollars(3000);
+        },
+    },
+    Case {
+        id: "non-consecutive-months-skip-ytd-rollforward",
+        control: YtdRollforward,
+        kind: Kind::Planted(""),
+        expected: &[YtdRollforward],
+        plant: |c| c.current_date = "2026-09-30",
+    },
+    Case {
+        id: "offsetting-backdated-entries-in-same-account",
+        control: YtdRollforward,
+        kind: Kind::BlindSpot,
+        expected: &[],
+        plant: |c| {
+            let exp = c.account("500");
+            exp.ytd_debit += dollars(2000);
+            exp.ytd_credit += dollars(2000);
         },
     },
     Case {
@@ -372,7 +443,12 @@ const CASES: &[Case] = &[
         id: "account-id-changed",
         control: AccountMetadata,
         kind: Kind::BlindSpot,
-        expected: &[PeriodComparison, AccountMapping, GstReasonableness],
+        expected: &[
+            PeriodComparison,
+            YtdRollforward,
+            AccountMapping,
+            GstReasonableness,
+        ],
         plant: |c| c.account("400").id = "401",
     },
     Case {
@@ -386,7 +462,7 @@ const CASES: &[Case] = &[
         id: "prior-only-account-with-no-mapping-row",
         control: AccountMapping,
         kind: Kind::BlindSpot,
-        expected: &[PeriodComparison, GstReasonableness],
+        expected: &[PeriodComparison, YtdRollforward, GstReasonableness],
         plant: |c| {
             drop_gst_payable(c);
             c.mapping.retain(|(id, _)| *id != "210");
@@ -420,21 +496,24 @@ const CASES: &[Case] = &[
         expected: &[BalancePolicy],
         plant: |c| {
             c.account("100").debit = 0;
+            c.account("100").ytd_debit -= dollars(430);
             c.account("110").debit += dollars(430);
+            c.account("110").ytd_debit += dollars(430);
+            c.subledger[0].1 += dollars(430);
         },
     },
     Case {
         id: "gst-payable-on-the-debit-side",
         control: BalancePolicy,
         kind: Kind::Planted("210"),
-        expected: &[BalancePolicy],
+        expected: &[YtdRollforward, BalancePolicy],
         plant: gst_debit_balance,
     },
     Case {
         id: "gst-payable-on-the-debit-side-unlisted",
         control: BalancePolicy,
         kind: Kind::BlindSpot,
-        expected: &[],
+        expected: &[YtdRollforward],
         plant: |c| {
             gst_debit_balance(c);
             c.balance_policy.retain(|(id, _, _)| *id != "210");
@@ -458,7 +537,7 @@ const CASES: &[Case] = &[
         id: "creditors-understated-with-no-subledger-row",
         control: SubledgerReconciliation,
         kind: Kind::BlindSpot,
-        expected: &[],
+        expected: &[YtdRollforward],
         plant: |c| {
             c.subledger.retain(|(id, _)| *id != "200");
             c.account("200").ytd_credit -= dollars(500);
@@ -469,7 +548,7 @@ const CASES: &[Case] = &[
         id: "taxable-sale-recorded-without-gst",
         control: GstReasonableness,
         kind: Kind::Planted(""),
-        expected: &[GstReasonableness],
+        expected: &[MonthlyMovement, GstReasonableness],
         plant: |c| sell_through_the_bank(c, 1000),
     },
     Case {
@@ -490,7 +569,7 @@ const CASES: &[Case] = &[
         id: "gst-charged-on-a-gst-free-sale-in-taxable-sales",
         control: GstReasonableness,
         kind: Kind::BlindSpot,
-        expected: &[],
+        expected: &[MonthlyMovement],
         plant: |c| {
             sell_through_the_bank(c, 1000);
             let gst = c.account("210");
@@ -505,7 +584,7 @@ const CASES: &[Case] = &[
         id: "gst-short-by-the-same-on-a-sale-and-a-purchase",
         control: GstReasonableness,
         kind: Kind::BlindSpot,
-        expected: &[],
+        expected: &[MonthlyMovement],
         plant: |c| overstate_expenses(c, 1000),
     },
 ];
@@ -898,26 +977,26 @@ fn push_stress_section(
 fn sixty_account_rows() -> (Vec<StressAccount>, Vec<StressAccount>) {
     let (mut prior, mut current) = (Vec::with_capacity(60), Vec::with_capacity(60));
     push_stress_section(&mut prior, &mut current, "Assets", "A", 1000, |_| {
-        ([10_000, 0, 100_000, 0], [500, 0, 100_500, 0])
+        ([500, 0, 100_000, 0], [500, 0, 100_500, 0])
     });
     push_stress_section(&mut prior, &mut current, "Liabilities", "L", 2000, |i| {
         if i == 2 {
-            ([0, 10_000, 0, 100_000], [0, 200, 0, 100_200])
+            ([0, 200, 0, 100_000], [0, 200, 0, 100_200])
         } else {
-            ([0, 5_000, 0, 50_000], [0, 200, 0, 50_200])
+            ([0, 200, 0, 50_000], [0, 200, 0, 50_200])
         }
     });
     push_stress_section(&mut prior, &mut current, "Revenue", "R", 4000, |_| {
-        ([0, 10_000, 0, 100_000], [0, 500, 0, 100_500])
+        ([0, 500, 0, 100_000], [0, 500, 0, 100_500])
     });
     push_stress_section(&mut prior, &mut current, "Expenses", "X", 5000, |_| {
-        ([10_000, 0, 100_000, 0], [500, 0, 100_500, 0])
+        ([500, 0, 100_000, 0], [500, 0, 100_500, 0])
     });
     push_stress_section(&mut prior, &mut current, "Equity", "E", 3000, |i| {
         if i <= 10 {
-            ([0, 4_500, 0, 45_000], [0, 300, 0, 45_300])
+            ([0, 300, 0, 45_000], [0, 300, 0, 45_300])
         } else {
-            ([0, 5_000, 0, 50_000], [0, 300, 0, 50_300])
+            ([0, 300, 0, 50_000], [0, 300, 0, 50_300])
         }
     });
     (prior, current)

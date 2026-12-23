@@ -62,22 +62,13 @@ Money is parsed into `Decimal`, not `float`. The integrity controls compare debi
 | Duplicate `(Tenant, AccountID)` | Input error; no pack | A duplicate could double-count the same account. |
 | Current and prior debit/credit equality | `BLOCKED` | Variance analysis cannot make an unbalanced TB trustworthy. |
 | Report dates in different Australian financial years | `REVIEW` | YTD figures reset on 1 July, so a comparison across the reset puts a full year against a month and its variance verdicts on P&L-style rows mean nothing. |
-| Account movement | `REVIEW` | A high variance is an investigation trigger, not an error by itself. |
+| Account movement (YTD and monthly) | `REVIEW` | A material YTD variance or revenue/expense monthly movement shift is an investigation trigger, not an error by itself. |
+| YTD roll-forward continuity | `REVIEW` | Prior YTD plus this month's movement must equal current YTD on consecutive month-ends in 1 Australian financial year; differences expose backdated postings or altered prior figures, and non-consecutive or cross-year pairs record the control under `controls_not_run`. |
 | New/missing account or metadata drift | `REVIEW` | Chart-of-accounts changes can be legitimate but must be explained. |
 | Missing supplied mapping | `REVIEW` | Grouped review should not silently omit a new account. |
 | Supplied subledger difference | `REVIEW` | An out-of-tolerance control-account difference needs supporting reconciliation. |
 
-Account movement is raised only when a YTD variance clears both the absolute and the percentage threshold. The one carve-out is a nil prior YTD balance, which leaves no percentage change to compute: the absolute threshold decides alone, `percentage_change` carries the sentinel `n/a (prior period zero)`, and the exception reason names the absolute threshold only. The sentinel is used instead of a blank cell because a blank reads as 'no change', while no consumer can read `n/a (prior period zero)` as a zero percentage. Because `percentage_change` is unsigned, a variance whose prior and current YTD balances are both non-zero with opposite signs carries a reason that says the balance changed sign.
-
-### What a PASS does not cover
-
-This section describes 1.8.1, as at 23 December 2026. `period_variance` subtracts the prior `YTDDebit - YTDCredit` from the current one. It does not compare this month's `Debit` and `Credit` with last month's, so 3 errors can pass:
-
-- **Nothing posted.** The year-to-date balance does not move, so the difference is nil in any month. A `--balance-policy` row with `ExpectMovement` set to `yes` flags the account; without one, nothing does.
-- **Part of the month posted.** The percentage is measured against the year so far, so the test weakens as the year goes on. After 11 even months, a normal June adds about 9% to an account, under the default 10%, and a part-posted June adds less.
-- **A posting backdated into a closed month.** It changes the current year-to-date balance but not the prior file or this month's movement. `review` does not check that the prior balance plus the movement equals the current balance, so it raises an exception only if the total change clears both thresholds.
-
-The planned fix is 1 control that compares each revenue and expense account's monthly movement with the prior file, and 1 that checks the prior balance plus the movement against the current balance within a financial year. Neither is in 1.8.1. Until they ship, make both comparisons by hand.
+YTD variance (`period_variance`) and monthly movement (`monthly_movement`, covering `Revenue` and `Expenses` accounts) are raised only when a change clears both the absolute and the percentage threshold. The one carve-out is a nil prior figure, which leaves no percentage change to compute: the absolute threshold decides alone, `percentage_change` carries the sentinel `n/a (prior period zero)`, and the exception reason names the absolute threshold only. The sentinel is used instead of a blank cell because a blank reads as 'no change', whilst no consumer can read `n/a (prior period zero)` as a zero percentage. Because `percentage_change` is unsigned, a change whose prior and current figures are both non-zero with opposite signs carries a reason that says the figure changed sign.
 
 ## Deterministic evidence
 

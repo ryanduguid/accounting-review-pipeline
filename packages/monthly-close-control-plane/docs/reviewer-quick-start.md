@@ -42,7 +42,7 @@ for f in current_trial_balance.csv prior_trial_balance.csv account_mapping.csv s
 close-control review --current current_trial_balance.csv --prior prior_trial_balance.csv --mapping account_mapping.csv --subledger subledger_balances.csv --absolute-threshold 10000 --percentage-threshold 0.10 --reconciliation-tolerance 0.01 --output close-pack
 ```
 
-It prints `close-control: REVIEW; 8 exception(s); 6 client query(ies) drafted`
+It prints `close-control: REVIEW; 9 exception(s); 6 client query(ies) drafted`
 and exits 2. Exit 2 means the pack needs review; it does not mean the command
 failed. Exit 0 is kept for a pack with no exceptions and exit 1 for bad input.
 
@@ -57,10 +57,11 @@ failed. Exit 0 is kept for a pack with no exceptions and exit 1 for bad input.
 | `client-queries.csv` | What would I ask the client? Drafts only; nothing is sent. |
 | `close-review-pack.json` | Exactly which files, thresholds and hashes did this run use? |
 
-The 8 exceptions are one unmapped account, a comparison that crosses the
-1 July financial-year reset, five movements above both thresholds, and a
+The 9 exceptions are 1 unmapped account, a comparison that crosses the
+1 July financial-year reset, the year-to-date roll-forward check not running
+across that financial-year reset, 5 movements above both thresholds and a
 $250.00 difference between Trade Creditors and the supplied subledger.
-Eight exceptions are not eight errors. The
+Nine exceptions are not 9 errors. The
 [manager case study](manager-case-study.md) works through what a reviewer
 would do with each one.
 

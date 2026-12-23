@@ -76,11 +76,13 @@ const FROZEN_MANIFEST: [(&str, &str); 10] = [
     ),
 ];
 
-const CLOSE_CONTROLS: [Control; 12] = [
+const CLOSE_CONTROLS: [Control; 14] = [
     Control::TrialBalanceIntegrity,
     Control::FinancialYearReset,
     Control::PeriodComparison,
     Control::PeriodVariance,
+    Control::MonthlyMovement,
+    Control::YtdRollforward,
     Control::AccountMetadata,
     Control::AccountMapping,
     Control::MappingCompatibility,
@@ -278,8 +280,10 @@ fn frozen_multiline_normal_activity_false_alarms_match_readme() {
     println!("{}", expected.join("\n"));
 
     assert_eq!(pack.status, Status::Review);
-    assert_eq!(pack.exceptions.len(), 7);
+    assert_eq!(pack.exceptions.len(), 10);
     assert_eq!(close.get("period_variance"), Some(&6));
+    assert_eq!(close.get("monthly_movement"), Some(&3));
+    assert_eq!(close.get("ytd_rollforward"), None);
     assert_eq!(close.get("gst_reasonableness"), Some(&1));
     assert_eq!(jreport.at("journal_count").as_plain_int(), Some(&64.into()));
     assert_eq!(jreport.at("line_count").as_plain_int(), Some(&172.into()));
@@ -318,10 +322,12 @@ fn planted_anomalies_raise_above_the_normal_activity_baseline() {
 
     let pack = engine::review_close(&stock_config(&temp.0)).unwrap();
     let counts = control_counts(&pack);
-    assert_eq!(pack.exceptions.len(), 9);
+    assert_eq!(pack.exceptions.len(), 12);
     assert_eq!(counts.get("subledger_reconciliation"), Some(&1));
     assert_eq!(counts.get("gst_reasonableness"), Some(&2));
     assert_eq!(counts.get("period_variance"), Some(&6));
+    assert_eq!(counts.get("monthly_movement"), Some(&3));
+    assert_eq!(counts.get("ytd_rollforward"), None);
 
     // Plant 3: an unbalanced journal in the general-ledger listing.
     let j_path = temp.join("journals.csv");

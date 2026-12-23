@@ -1,3 +1,16 @@
+# v1.9.0
+
+## Added
+
+- `monthly_movement` review control: compares each revenue and expense account's current monthly movement (`Debit - Credit`) with the prior file's using the configured absolute and percentage variance thresholds, testing nil prior movements on the absolute threshold alone (`n/a (prior period zero)`) and raising `REVIEW` with a drafted client query when movement drops materially or stops.
+- `ytd_rollforward` review control: checks every account on consecutive month-end trial balances within 1 Australian financial year so that prior `YTDDebit - YTDCredit` plus current `Debit - Credit` equals current `YTDDebit - YTDCredit` to the cent, drafting a client query for each account-level difference; when the files are not consecutive month-ends in 1 Australian financial year, raises a file-level `REVIEW` exception and names `ytd_rollforward` under `controls_not_run` (with `--require-control ytd_rollforward` reporting `failed`).
+- Seeded benchmark cases in `tests/benchmark.rs` and multi-line baseline rows in `tests/benchmark_multiline.rs` covering `monthly_movement` and `ytd_rollforward`.
+
+## Changed
+
+- `close-control rules list` and the MCP `rules` tool now list `monthly_movement` and `ytd_rollforward` in control order.
+- `install.sh` and `install.ps1` default to `1.9.0`.
+
 # v1.8.1
 
 `close-control` behaves as in 1.8.0: the Rust source is unchanged.

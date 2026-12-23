@@ -153,7 +153,10 @@ pub fn percentage(value: &Decimal) -> Result<String> {
 }
 pub fn percentage_cell(item: &ExceptionItem) -> Result<String> {
     if item.percentage_change.is_none()
-        && item.control == "period_variance"
+        && matches!(
+            item.control.as_str(),
+            "period_variance" | "monthly_movement"
+        )
         && item.prior_value.as_ref().is_some_and(Decimal::is_zero)
     {
         return Ok(PRIOR_ZERO_PERCENTAGE.into());

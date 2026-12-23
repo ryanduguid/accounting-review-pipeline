@@ -31,6 +31,9 @@ impl Date {
     pub fn iso(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
+    pub fn is_month_end(self) -> bool {
+        self.day == days_in_month(self.year, self.month)
+    }
 }
 pub fn date_fromisoformat(text: &str) -> Option<Date> {
     let bytes = text.as_bytes();
@@ -197,6 +200,23 @@ mod tests {
         let date = Date::new(2024, 3, 1).unwrap();
         assert_eq!(ordinal(date), 738_946);
         assert_eq!(from_ordinal(738_946), Some(date));
+    }
+
+    #[test]
+    fn month_end_checks_leap_and_non_leap_months() {
+        for end in [
+            "2026-01-31",
+            "2026-02-28",
+            "2024-02-29",
+            "2026-04-30",
+            "2026-06-30",
+            "2026-12-31",
+        ] {
+            assert!(date_fromisoformat(end).unwrap().is_month_end(), "{end}");
+        }
+        for mid in ["2024-02-28", "2026-06-29", "2026-07-01", "2026-07-15"] {
+            assert!(!date_fromisoformat(mid).unwrap().is_month_end(), "{mid}");
+        }
     }
 
     #[test]

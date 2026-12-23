@@ -20,11 +20,13 @@ use std::{
 use temp::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_close-control");
-const ALWAYS_RUN: [&str; 5] = [
+const ALWAYS_RUN: [&str; 7] = [
     "trial_balance_integrity",
     "financial_year_reset",
     "period_comparison",
     "period_variance",
+    "monthly_movement",
+    "ytd_rollforward",
     "account_metadata",
 ];
 /// Each control whose input can be left out. `mapping_compatibility`,
@@ -153,6 +155,39 @@ fn a_required_control_that_ran_leaves_a_pass_alone() {
     );
     assert_eq!(result.status.code(), Some(0), "{result:?}");
     assert!(pack(&output).at("overall_status").is_str("PASS"));
+}
+
+#[test]
+fn requiring_ytd_rollforward_fails_when_dates_are_not_consecutive_same_fy_months() {
+    let temp = TempDir::new();
+    let output = temp.join("fy-boundary");
+    let result = child_profile::command(BIN)
+        .arg("review")
+        .arg("--current")
+        .arg(trial_balance(&temp, "july.csv", "2026-07-31"))
+        .arg("--prior")
+        .arg(trial_balance(&temp, "june.csv", "2026-06-30"))
+        .args(["--require-control", "ytd_rollforward", "--output"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let document = pack(&output);
+    assert!(document.at("overall_status").is_str("REVIEW"));
+    assert_eq!(state_of(&document, "ytd_rollforward"), "failed");
+    assert!(
+        document
+            .at("controls_not_run")
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value.is_str("ytd_rollforward"))
+    );
+    let reasons = required_control_reasons(&document);
+    assert_eq!(reasons.len(), 1);
+    assert!(reasons[0].contains("ytd_rollforward"));
+    assert!(reasons[0].contains("failed"));
+    assert!(viewer::verify_pack(&output).is_ok());
 }
 
 #[test]

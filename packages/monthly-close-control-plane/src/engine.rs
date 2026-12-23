@@ -339,6 +339,208 @@ fn ordered_rows(rows: &[TrialBalanceRow]) -> Vec<&TrialBalanceRow> {
     rows
 }
 
+fn is_revenue_or_expense(section: &str) -> bool {
+    matches!(pytext::casefold(section).as_str(), "revenue" | "expenses")
+}
+
+fn monthly_movement_reason(
+    current: &TrialBalanceRow,
+    current_movement: &Decimal,
+    prior_movement: &Decimal,
+    percentage: Option<&Decimal>,
+) -> Result<String> {
+    let cur = report::money(current_movement)?;
+    let prev = report::money(prior_movement)?;
+    if percentage.is_none() {
+        Ok(format!(
+            "Monthly movement (Debit less Credit) was {cur} this month against a nil prior-month figure ({prev}), meeting or exceeding the configured absolute threshold; no percentage change could be computed from a nil prior figure, so the percentage threshold was not tested."
+        ))
+    } else if current.debit.is_zero() && current.credit.is_zero() {
+        Ok(format!(
+            "No movement was posted this month ({cur}) against {prev} in the prior month, meeting or exceeding the configured absolute threshold."
+        ))
+    } else if !current_movement.is_zero()
+        && (*current_movement < Decimal::zero()) != (*prior_movement < Decimal::zero())
+    {
+        Ok(format!(
+            "Monthly movement (Debit less Credit) changed sign from {prev} in the prior month to {cur} this month, meeting or exceeding both configured materiality thresholds; the percentage change measures the move across zero."
+        ))
+    } else {
+        Ok(format!(
+            "Monthly movement (Debit less Credit) was {cur} this month against {prev} in the prior month, meeting or exceeding both configured materiality thresholds."
+        ))
+    }
+}
+
+pub fn monthly_movement_exceptions(
+    current: &RowMap,
+    prior: &RowMap,
+    absolute_threshold: &Decimal,
+    percentage_threshold: &Decimal,
+) -> Result<Vec<ExceptionItem>> {
+    let mut result = Vec::new();
+    for (key, current_row) in current {
+        if !is_revenue_or_expense(&current_row.section) {
+            continue;
+        }
+        let Some(prior_row) = prior.get(key) else {
+            continue;
+        };
+        let current_movement = current_row.current_net();
+        let prior_movement = prior_row.current_net();
+        let difference = current_movement.sub(&prior_movement).value;
+        let percentage = percent_change(&current_movement, &prior_movement);
+        let by_amount = !difference.is_zero() && difference.abs() >= *absolute_threshold;
+        let by_percentage = percentage
+            .as_ref()
+            .is_none_or(|value| value >= percentage_threshold);
+        if !by_amount || !by_percentage {
+            continue;
+        }
+        let reason = monthly_movement_reason(
+            current_row,
+            &current_movement,
+            &prior_movement,
+            percentage.as_ref(),
+        )?;
+        let mut item = ExceptionItem::new(
+            Control::MonthlyMovement,
+            Status::Review,
+            Some(current_row),
+            &reason,
+            "Confirm that all postings for the month are complete and trace the movement to supporting documents, retaining the reviewer conclusion.",
+        );
+        item.current_value = Some(current_movement);
+        item.prior_value = Some(prior_movement);
+        item.difference = Some(difference);
+        item.threshold = Some(absolute_threshold.clone());
+        item.percentage_change = percentage;
+        result.push(item);
+    }
+    Ok(result)
+}
+
+fn ytd_rollforward_not_run(current_date: Date, prior_date: Date) -> Option<ExceptionItem> {
+    let months_apart = (current_date.year * 12 + current_date.month as i32)
+        - (prior_date.year * 12 + prior_date.month as i32);
+    let reason = if financial_year(current_date) != financial_year(prior_date) {
+        format!(
+            "Current ReportDate {} and prior ReportDate {} fall in different Australian financial years (1 July to 30 June). The year-to-date roll-forward check was not run because profit-and-loss balances reset on 1 July; this is not a pass.",
+            current_date.iso(),
+            prior_date.iso()
+        )
+    } else if months_apart == 0 {
+        format!(
+            "Current ReportDate {} and prior ReportDate {} fall in the same calendar month rather than consecutive months. The year-to-date roll-forward check was not run; this is not a pass.",
+            current_date.iso(),
+            prior_date.iso()
+        )
+    } else if months_apart != 1 {
+        format!(
+            "Current ReportDate {} and prior ReportDate {} are {months_apart} months apart rather than consecutive months in 1 Australian financial year. The year-to-date roll-forward check was not run because intervening months' movements are absent; this is not a pass.",
+            current_date.iso(),
+            prior_date.iso()
+        )
+    } else if !prior_date.is_month_end() {
+        format!(
+            "Prior ReportDate {} is not a month end, so movements from then to the end of that month are absent from this month's Debit and Credit columns. The year-to-date roll-forward check was not run; this is not a pass.",
+            prior_date.iso()
+        )
+    } else {
+        return None;
+    };
+    Some(ExceptionItem::new(
+        Control::YtdRollforward,
+        Status::Review,
+        None,
+        &reason,
+        "Compare consecutive month-end trial balances within 1 Australian financial year to run the year-to-date roll-forward check, or verify opening balances plus period movements against the general ledger by hand.",
+    ))
+}
+
+fn ytd_rollforward_item(
+    current_row: Option<&TrialBalanceRow>,
+    prior_row: Option<&TrialBalanceRow>,
+) -> Result<Option<ExceptionItem>> {
+    let prior_ytd = prior_row.map_or_else(Decimal::zero, TrialBalanceRow::ytd_net);
+    let current_movement = current_row.map_or_else(Decimal::zero, TrialBalanceRow::current_net);
+    let actual_ytd = current_row.map_or_else(Decimal::zero, TrialBalanceRow::ytd_net);
+    let expected_ytd = exact_total(
+        [&prior_ytd, &current_movement],
+        "Current",
+        "YTD roll-forward",
+    )?;
+    let difference = actual_ytd.sub(&expected_ytd).value;
+    if difference.is_zero() {
+        return Ok(None);
+    }
+    let money = report::money;
+    let (row, reason) = match current_row {
+        Some(row) => (
+            row,
+            format!(
+                "Current YTD net balance {} differs from prior YTD {} plus this month's movement {} (expected {}) by {}. A posting may have been backdated into a closed month, or the prior file may have been changed.",
+                money(&actual_ytd)?,
+                money(&prior_ytd)?,
+                money(&current_movement)?,
+                money(&expected_ytd)?,
+                money(&difference)?,
+            ),
+        ),
+        None => (
+            prior_row.expect("key comes from current or prior"),
+            format!(
+                "Account carried a prior YTD net balance of {} and is absent from the current trial balance (current YTD {}, movement {}, difference {}). A prior-period posting may have been altered or the export may be incomplete.",
+                money(&prior_ytd)?,
+                money(&actual_ytd)?,
+                money(&current_movement)?,
+                money(&difference)?,
+            ),
+        ),
+    };
+    let mut item = ExceptionItem::new(
+        Control::YtdRollforward,
+        Status::Review,
+        Some(row),
+        &reason,
+        "Check the general ledger for entries dated on or before the prior report date that were posted, edited or deleted after the prior trial balance was exported, and retain supporting evidence.",
+    );
+    item.current_value = Some(actual_ytd);
+    item.prior_value = Some(expected_ytd);
+    item.difference = Some(difference);
+    item.threshold = Some(Decimal::zero());
+    Ok(Some(item))
+}
+
+pub fn ytd_rollforward_exceptions(
+    current: &RowMap,
+    prior: &RowMap,
+    current_date: Date,
+    prior_date: Date,
+) -> Result<(Vec<ExceptionItem>, bool)> {
+    if let Some(not_run) = ytd_rollforward_not_run(current_date, prior_date) {
+        return Ok((vec![not_run], false));
+    }
+    let keys: BTreeSet<_> = current.keys().chain(prior.keys()).collect();
+    let mut result = Vec::new();
+    for key in keys {
+        if let Some(item) = ytd_rollforward_item(current.get(key), prior.get(key))? {
+            result.push(item);
+        }
+    }
+    Ok((result, true))
+}
+
+#[cfg(feature = "probe")]
+fn frozen_baseline() -> bool {
+    crate::probe::OMIT_PRODUCER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(feature = "probe"))]
+const fn frozen_baseline() -> bool {
+    false
+}
+
 pub fn mapping_exceptions(
     rows: &[TrialBalanceRow],
     mapping: &BTreeMap<String, String>,
@@ -1209,6 +1411,7 @@ pub fn review_with_options(
     let current: RowMap = current_rows.iter().map(|r| (r.key(), r.clone())).collect();
     let prior: RowMap = prior_rows.iter().map(|r| (r.key(), r.clone())).collect();
     let mut gst_ran = true;
+    let mut ytd_rollforward_ran = true;
     let mut exceptions = decimal::with_precision(28, || -> Result<Vec<ExceptionItem>> {
         let mut exceptions = integrity_exceptions(&current_rows, "Current")?;
         exceptions.extend(integrity_exceptions(&prior_rows, "Prior")?);
@@ -1219,6 +1422,18 @@ pub fn review_with_options(
             &config.absolute_threshold,
             &config.percentage_threshold,
         ));
+        if !frozen_baseline() {
+            exceptions.extend(monthly_movement_exceptions(
+                &current,
+                &prior,
+                &config.absolute_threshold,
+                &config.percentage_threshold,
+            )?);
+            let (rollforward, ran) =
+                ytd_rollforward_exceptions(&current, &prior, current_date, prior_date)?;
+            exceptions.extend(rollforward);
+            ytd_rollforward_ran = ran;
+        }
         if config.mapping_path.is_some() {
             exceptions.extend(mapping_exceptions(&current_rows, &mapping));
         }
@@ -1315,9 +1530,17 @@ pub fn review_with_options(
         | Control::FinancialYearReset
         | Control::PeriodComparison
         | Control::PeriodVariance
+        | Control::MonthlyMovement
         | Control::AccountMetadata
         | Control::ReconciliationCoverage
         | Control::Required => RunState::Ran,
+        Control::YtdRollforward => {
+            if ytd_rollforward_ran {
+                RunState::Ran
+            } else {
+                RunState::Failed
+            }
+        }
         Control::AccountMapping if config.mapping_path.is_some() && mapping.is_empty() => {
             RunState::Failed
         }
@@ -1380,6 +1603,7 @@ pub fn review_with_options(
         );
     }
     let controls_not_run = [
+        ("ytd_rollforward", ytd_rollforward_ran),
         ("account_mapping", config.mapping_path.is_some()),
         ("balance_policy", balance_policy.is_some()),
         ("subledger", !subledger.is_empty()),

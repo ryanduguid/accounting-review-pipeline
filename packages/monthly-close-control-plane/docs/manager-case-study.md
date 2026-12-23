@@ -16,9 +16,9 @@ The current report date is 31 July 2026; the prior report date is 30 June 2026. 
 | --- | --- | --- |
 | Creditors reconciliation | Trial balance less supplied subledger is -$250 | Trace the $250 difference and document its cause. |
 | Account mapping | Operating Expenses account 6000 has no review-group mapping | Confirm the mapping and who reviews the account. |
-| Financial-year reset | June and July are in different Australian financial years | Do not treat P&L YTD changes as ordinary monthly variances. |
+| Financial-year reset | June and July are in different Australian financial years | Do not treat P&L YTD changes as ordinary monthly variances, and note that `ytd_rollforward` does not run across a 1 July reset. |
 
-The result is REVIEW, with 8 exceptions and none blocked. These 3 rows introduce the pack; the other 5 are threshold-triggered account movements. Eight exceptions do not establish 8 accounting errors.
+The result is REVIEW, with 9 exceptions and none blocked. These 3 areas and the cross-year `ytd_rollforward` disclosure introduce the pack; the other 5 are threshold-triggered account movements. Nine exceptions do not establish 9 accounting errors.
 
 ## Reproduce
 
