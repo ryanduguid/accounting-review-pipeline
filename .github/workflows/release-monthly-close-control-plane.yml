@@ -208,6 +208,7 @@ jobs:
     with:
       artifact-stem: monthly-close-control-plane
       binary: close-control
+      crate-registry: crates-io
       data-files: |
         data/Python-LICENSE.txt
         data/Rust-COPYRIGHT-library.html

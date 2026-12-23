@@ -36,6 +36,7 @@ jobs:
     with:
       artifact-stem: review-ready-gate
       binary: review-ready
+      crate-registry: crates-io
       data-files: |
         data/Python-LICENSE.txt
         data/Rust-COPYRIGHT-library.html

@@ -236,10 +236,10 @@ jobs:
         include:
           - artifact-stem: monthly-close-control-plane
             binary: close-control
-            crate-registry: none
+            crate-registry: crates-io
           - artifact-stem: review-ready-gate
             binary: review-ready
-            crate-registry: none
+            crate-registry: crates-io
           - artifact-stem: xero-trial-balance-export
             binary: export-tb xero-tb-auth
             crate-registry: crates-io

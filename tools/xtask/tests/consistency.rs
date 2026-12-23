@@ -442,6 +442,8 @@ fn native_callers_use_the_binary_release_family() {
         assert_eq!(inputs["tag-prefix"], component);
         assert_eq!(inputs["source-directory"], format!("packages/{component}"));
         assert_eq!(inputs["binary"], binary);
+        // Matches the manifest's `publish = ["crates-io"]`; the workflow uploads nothing there.
+        assert_eq!(inputs["crate-registry"], "crates-io", "{component}");
         assert_eq!(
             inputs["data-files"],
             "data/Python-LICENSE.txt\ndata/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n",
@@ -536,7 +538,11 @@ fn native_crates_provide_what_the_binary_release_requires() {
         let version = version.trim();
         let manifest = toml_file(&krate.join("Cargo.toml"));
         assert_eq!(manifest["package"]["version"].as_str(), Some(version), "{component}");
-        assert_eq!(manifest["package"]["publish"].as_bool(), Some(false), "{component}");
+        assert_eq!(
+            manifest["package"]["publish"],
+            toml::Value::Array(vec!["crates-io".into()]),
+            "{component}"
+        );
         let bins = manifest
             .get("bin")
             .and_then(toml::Value::as_array)

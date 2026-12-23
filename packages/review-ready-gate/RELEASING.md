@@ -4,8 +4,11 @@ Version 1.0.0 onwards ships the native `review-ready` executable on an immutable
 GitHub Release. The root caller
 [release-review-ready-gate.yml](../../.github/workflows/release-review-ready-gate.yml)
 calls Release Policy's `release-binary.yml` at a pinned commit on an annotated
-`review-ready-gate/vMAJOR.MINOR.PATCH` tag. Nothing is published to PyPI or crates.io
-(`publish = false`). Never build, upload or replace release assets by hand, and
+`review-ready-gate/vMAJOR.MINOR.PATCH` tag. Nothing is published to PyPI,
+and the workflow uploads nothing to crates.io: the manifest's
+`publish = ["crates-io"]` only lets the owner upload the crate by hand from the
+signed tag, following the [crates.io release checks](../../docs/crates-io.md).
+Never build, upload or replace release assets by hand, and
 tag only with the owner's explicit approval for that release.
 
 ## Before tagging
