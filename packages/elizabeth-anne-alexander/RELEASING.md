@@ -4,9 +4,10 @@ Version 1.0.0 onwards ships the native `elizabeth-anne-alexander` executable on 
 immutable GitHub Release. The root caller
 [release-elizabeth-anne-alexander.yml](../../.github/workflows/release-elizabeth-anne-alexander.yml)
 calls Release Policy's `release-binary.yml` at a pinned commit on an annotated
-`elizabeth-anne-alexander/vMAJOR.MINOR.PATCH` tag. PyPI gets
-[one last version](#final-pypi-release). The workflow uploads nothing to
-crates.io: the manifest's `publish = ["crates-io"]` only lets the owner upload the
+`elizabeth-anne-alexander/vMAJOR.MINOR.PATCH` tag. The PyPI project is
+archived and takes no more uploads; 1.0.0 is its last version. The
+workflow uploads nothing to crates.io: the manifest's
+`publish = ["crates-io"]` only lets the owner upload the
 crate by hand from the signed tag, following the
 [crates.io release checks](../../docs/crates-io.md). Never build, upload or
 replace release assets by hand, and tag only with the owner's explicit approval
@@ -80,31 +81,6 @@ audits the embedded dependency list against RustSec, then publishes 17 assets:
 
 If any gate fails, inspect it before touching the tag or draft. An existing
 release is never replaced; cut a new version instead.
-
-## Final PyPI release
-
-1.0.0 is the last version PyPI gets. After the GitHub release is published, the
-caller's `wheels` job verifies the 6 platform archives, and
-[tools/pypi_wheel.py](../../tools/pypi_wheel.py) wraps their executables, byte
-for byte, in wheels. Its `pypi` job then publishes them. PyPI trusts exactly this
-publisher, so keep the file name and environment:
-
-| Field | Value |
-| --- | --- |
-| Repository | `ryanduguid/accounting-review-pipeline` |
-| Workflow | `release-elizabeth-anne-alexander.yml` |
-| Environment | `pypi-elizabeth-anne-alexander` |
-
-Both jobs run only for `elizabeth-anne-alexander/v1.0.0`; a dry run and every later tag skip
-them. Before tagging, check that the environment exists and prints
-`elizabeth-anne-alexander/v*`:
-
-```bash
-gh api repos/ryanduguid/accounting-review-pipeline/environments/pypi-elizabeth-anne-alexander/deployment-branch-policies --jq '.branch_policies[].name'
-```
-
-If the `pypi` job fails, the GitHub release stands: fix the cause and re-run the
-failed job within 7 days, whilst its wheels are kept.
 
 ## Third-party licence notices
 

@@ -156,8 +156,9 @@ attested distribution (`upload-dist-artifact: true`) and published it from a cal
 source distribution, and used
 `pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33` through a PyPI
 trusted publisher registered against the caller file name and environment.
-The final PyPI releases use the same publishers: `final-pypi-wheels.yml` wraps the released
-executables in wheels, and the caller's `pypi` job uploads them for that one tag.
+The final PyPI releases used the same publishers: a `final-pypi-wheels.yml` workflow wrapped
+the released executables in wheels, and the caller's `pypi` job uploaded them for that one tag.
+The owner archived the 4 PyPI projects on 24 December 2026, so no caller publishes to PyPI.
 The Release Policy pin resolves to its protected `main`. No caller references
 a secret. No component directory carries a `release.yml` of its own.
 
