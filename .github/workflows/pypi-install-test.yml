@@ -1,0 +1,47 @@
+name: PyPI install test
+
+on:
+  push:
+    branches: ["ryan/pypi-install-test-2026-12-23"]
+
+permissions: {}
+
+jobs:
+  install:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TOOLS: >-
+        monthly-close-control-plane==1.8.1:close-control
+        review-ready-gate==1.4.2:review-ready
+        xero-trial-balance-export==1.0.3:export-tb
+        xero-trial-balance-export==1.0.3:xero-tb-auth
+    steps:
+      - name: Install each pinned release from PyPI and run it
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > check.sh <<'SH'
+          set -eu
+          py=$1; $py -c 'import platform, sysconfig; print("python", platform.python_version(), sysconfig.get_platform(), platform.machine())'
+          $py -m venv v; bin=v/bin; [ -d v/Scripts ] && bin=v/Scripts
+          for t in $TOOLS; do
+            pin=${t%%:*}; cmd=${t##*:}; want=${pin##*==}
+            $bin/python -m pip install -q --disable-pip-version-check --no-cache-dir "$pin"
+            got=$($bin/$cmd --version)
+            tag=$($bin/python -c "import importlib.metadata as m; print(m.distribution('${pin%%==*}').read_text('WHEEL').split('Tag: ')[1].split()[0])")
+            echo "$cmd: $got | $tag"
+            [ "$got" = "$cmd $want" ]
+          done
+          $bin/close-control demo --output out > demo.txt && sed -n 1p demo.txt
+          SH
+          case "$RUNNER_OS" in Windows) py=python ;; *) py=python3 ;; esac
+          bash check.sh "$py"
+      - name: Repeat on Alpine, which uses musl
+        if: runner.os == 'Linux'
+        run: docker run --rm -e TOOLS -v "$PWD/check.sh:/check.sh:ro" -w /tmp python:3.14-alpine sh /check.sh python3
