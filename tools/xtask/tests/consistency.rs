@@ -621,6 +621,7 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
 /// project, so its jobs run for that tag alone and only the upload can mint a token.
 #[test]
 fn final_pypi_jobs_run_for_one_tag_and_only_publish() {
+    let pinned = Regex::new("^(actions/download-artifact|pypa/gh-action-pypi-publish)@[0-9a-f]{40}$").unwrap();
     for (component, version, environment) in [
         ("elizabeth-anne-alexander", "1.0.0", "pypi-elizabeth-anne-alexander"),
         ("monthly-close-control-plane", "1.8.1", "pypi"),
@@ -651,7 +652,6 @@ fn final_pypi_jobs_run_for_one_tag_and_only_publish() {
             .iter()
             .filter_map(|step| step["uses"].as_str())
             .collect();
-        let pinned = Regex::new("^(actions/download-artifact|pypa/gh-action-pypi-publish)@[0-9a-f]{40}$").unwrap();
         assert!(
             uses.len() == 2 && uses.iter().all(|step| pinned.is_match(step)),
             "{uses:?}"
