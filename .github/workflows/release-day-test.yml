@@ -5,28 +5,24 @@ on:
 permissions:
   contents: read
 jobs:
-  crate:
+  install:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: monthly-close-control-plane, version: 1.8.1, commands: close-control }
+          - { name: review-ready-gate, version: 1.4.2, commands: review-ready }
+          - { name: xero-trial-balance-export, version: 1.0.3, commands: export-tb xero-tb-auth }
+          - { name: elizabeth-anne-alexander, version: 1.0.0, commands: elizabeth-anne-alexander }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ matrix.name }}/v${{ matrix.version }}
-          persist-credentials: false
       - env:
           NAME: ${{ matrix.name }}
           VERSION: ${{ matrix.version }}
           COMMANDS: ${{ matrix.commands }}
         run: |
           set -euo pipefail
-          cd "packages/$NAME"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
-          cargo package --locked --no-verify --registry crates-io
-          crate="$CARGO_TARGET_DIR/package/$NAME-$VERSION.crate"
-          echo "RESULT $NAME crate $(sha256sum "$crate" | cut -c1-64) tar $(gzip -dc "$crate" | sha256sum | cut -c1-64)"
-          tar -tvzf "$crate" | grep -v '^-rw-r--r--' | sed 's/^/RESULT not 644: /'
+          cargo install --locked "$NAME" --version "$VERSION" --root "$RUNNER_TEMP/installed"
+          for command in $COMMANDS; do
+            [ "$("$RUNNER_TEMP/installed/bin/$command" --version | head -1)" = "$command $VERSION" ]
+          done
