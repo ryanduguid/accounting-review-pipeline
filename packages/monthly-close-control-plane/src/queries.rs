@@ -17,13 +17,13 @@ fn movement_query(item: &ExceptionItem) -> (&'static str, &'static str, &'static
     if item.current_value.as_ref().is_some_and(Decimal::is_zero) {
         (
             "",
-            "Why was there no net movement in this account this month compared with the prior month, and are any entries still to be posted?",
+            "Why was there no net movement in this account this month compared with the prior period, and are any entries still to be posted?",
             "Confirmation that no activity occurred this month, or the missing invoices, payroll or accruals still to be posted.",
         )
     } else {
         (
             "",
-            "What drove the change in this month's movement for this account compared with the prior month?",
+            "What drove the change in this month's movement for this account compared with the prior period?",
             "The invoices, payroll runs or journals behind this month's movement, and confirmation that all entries for the month are posted.",
         )
     }

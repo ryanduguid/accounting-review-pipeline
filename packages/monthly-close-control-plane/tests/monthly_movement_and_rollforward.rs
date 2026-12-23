@@ -214,7 +214,11 @@ fn monthly_movement_covers_nil_prior_sign_change_offsetting_zero_and_skips() {
     let ids: Vec<_> = movement.iter().map(|e| e.account_id.as_str()).collect();
     assert_eq!(ids, ["500", "510", "520"], "{:?}", pack.exceptions);
     assert!(movement[0].percentage_change.is_none());
-    assert!(movement[0].reason.contains("nil prior-month figure"));
+    assert!(
+        movement[0]
+            .reason
+            .contains("against a nil figure (0.00) in the prior file")
+    );
     assert!(movement[1].reason.contains("changed sign"));
     assert!(!movement[2].reason.contains("No movement was posted"));
 
@@ -237,6 +241,38 @@ fn monthly_movement_covers_nil_prior_sign_change_offsetting_zero_and_skips() {
         .find(|q| q.control == "monthly_movement" && q.account_id == "520")
         .unwrap();
     assert!(q520.question.contains("no net movement"));
+}
+
+#[test]
+fn monthly_movement_skips_only_the_3_balance_sheet_sections() {
+    let temp = TempDir::new();
+    let prior = "\
+2026-05-31,Sample Co,Assets,100,Bank,1000,5000.00,0.00,5000.00,0.00
+2026-05-31,Sample Co,LIABILITIES,200,Loan,2000,0.00,5000.00,0.00,5000.00
+2026-05-31,Sample Co,Equity,300,Capital,3000,0.00,5000.00,0.00,5000.00
+2026-05-31,Sample Co,Income,400,Sales,4000,0.00,5000.00,0.00,5000.00
+2026-05-31,Sample Co,Direct Costs,500,Materials,5000,5000.00,0.00,5000.00,0.00
+2026-05-31,Sample Co,Operating Expenses,600,Wages,6000,5000.00,0.00,5000.00,0.00
+";
+    let current = prior
+        .replace("2026-05-31", "2026-06-30")
+        .replace(",5000.00,0.00,5000.00,0.00", ",0.00,0.00,5000.00,0.00")
+        .replace(",0.00,5000.00,0.00,5000.00", ",0.00,0.00,0.00,5000.00");
+    let pack = engine::review_close(&write_pair(&temp, prior, &current)).unwrap();
+    let flagged: Vec<_> = pack
+        .exceptions
+        .iter()
+        .map(|item| (item.control.as_str(), item.account_id.as_str()))
+        .collect();
+    assert_eq!(
+        flagged,
+        [
+            ("monthly_movement", "400"),
+            ("monthly_movement", "500"),
+            ("monthly_movement", "600"),
+        ]
+    );
+    assert!(pack.exceptions[0].reason.contains("in the prior file"));
 }
 
 #[test]

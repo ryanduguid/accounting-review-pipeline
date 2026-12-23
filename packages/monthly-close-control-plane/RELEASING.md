@@ -109,7 +109,7 @@ release is never replaced; cut a new version instead.
 
 ## Final PyPI release
 
-1.8.1 is the last version PyPI gets. After the GitHub release is published, the
+1.9.0 is the last version PyPI gets. After the GitHub release is published, the
 caller's `wheels` job verifies the 6 platform archives, and
 [tools/pypi_wheel.py](../../tools/pypi_wheel.py) wraps their executables, byte
 for byte, in wheels. Its `pypi` job then publishes them. PyPI trusts exactly this
@@ -121,7 +121,7 @@ publisher, so keep the file name and environment:
 | Workflow | `release-monthly-close-control-plane.yml` |
 | Environment | `pypi` |
 
-Both jobs run only for `monthly-close-control-plane/v1.8.1`; a dry run and every later tag skip
+Both jobs run only for `monthly-close-control-plane/v1.9.0`; a dry run and every later tag skip
 them. Before tagging, check that the environment exists and prints
 `monthly-close-control-plane/v*`:
 

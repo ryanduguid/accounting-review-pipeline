@@ -91,7 +91,8 @@ def test_page_says_it_is_final_and_where_to_go(name: str) -> None:
     assert f"**This is the final PyPI release of `{name}`.** It contains the Rust program." in page
     assert f"{pypi_wheel.REPOSITORY}/releases)" in page
     crate_link = f"[crates.io](https://crates.io/crates/{name})"
-    assert (crate_link in page) == (name == "xero-trial-balance-export")
+    on_crates_io = {"monthly-close-control-plane", "xero-trial-balance-export"}
+    assert (crate_link in page) == (name in on_crates_io)
     assert f"`uvx --from {name}==9.8.7 {project.commands[0]} --help`" in page
     assert f"{pypi_wheel.PLATFORMS}. Keep the `==9.8.7`" in page
     assert "gone" in page

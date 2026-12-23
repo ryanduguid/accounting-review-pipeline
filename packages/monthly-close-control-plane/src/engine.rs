@@ -339,8 +339,13 @@ fn ordered_rows(rows: &[TrialBalanceRow]) -> Vec<&TrialBalanceRow> {
     rows
 }
 
-fn is_revenue_or_expense(section: &str) -> bool {
-    matches!(pytext::casefold(section).as_str(), "revenue" | "expenses")
+/// A `Section` is free text, so only the 3 balance-sheet names exempt an account from
+/// the movement check: any other name is tested, not passed over.
+fn is_balance_sheet(section: &str) -> bool {
+    matches!(
+        pytext::casefold(section).as_str(),
+        "assets" | "liabilities" | "equity"
+    )
 }
 
 fn monthly_movement_reason(
@@ -353,21 +358,21 @@ fn monthly_movement_reason(
     let prev = report::money(prior_movement)?;
     if percentage.is_none() {
         Ok(format!(
-            "Monthly movement (Debit less Credit) was {cur} this month against a nil prior-month figure ({prev}), meeting or exceeding the configured absolute threshold; no percentage change could be computed from a nil prior figure, so the percentage threshold was not tested."
+            "Monthly movement (Debit less Credit) was {cur} this month against a nil figure ({prev}) in the prior file, meeting or exceeding the configured absolute threshold; no percentage change could be computed from a nil prior figure, so the percentage threshold was not tested."
         ))
     } else if current.debit.is_zero() && current.credit.is_zero() {
         Ok(format!(
-            "No movement was posted this month ({cur}) against {prev} in the prior month, meeting or exceeding the configured absolute threshold."
+            "No movement was posted this month ({cur}) against {prev} in the prior file, meeting or exceeding the configured absolute threshold."
         ))
     } else if !current_movement.is_zero()
         && (*current_movement < Decimal::zero()) != (*prior_movement < Decimal::zero())
     {
         Ok(format!(
-            "Monthly movement (Debit less Credit) changed sign from {prev} in the prior month to {cur} this month, meeting or exceeding both configured materiality thresholds; the percentage change measures the move across zero."
+            "Monthly movement (Debit less Credit) changed sign from {prev} in the prior file to {cur} this month, meeting or exceeding both configured materiality thresholds; the percentage change measures the move across zero."
         ))
     } else {
         Ok(format!(
-            "Monthly movement (Debit less Credit) was {cur} this month against {prev} in the prior month, meeting or exceeding both configured materiality thresholds."
+            "Monthly movement (Debit less Credit) was {cur} this month against {prev} in the prior file, meeting or exceeding both configured materiality thresholds."
         ))
     }
 }
@@ -380,7 +385,7 @@ pub fn monthly_movement_exceptions(
 ) -> Result<Vec<ExceptionItem>> {
     let mut result = Vec::new();
     for (key, current_row) in current {
-        if !is_revenue_or_expense(&current_row.section) {
+        if is_balance_sheet(&current_row.section) {
             continue;
         }
         let Some(prior_row) = prior.get(key) else {
@@ -454,7 +459,7 @@ fn ytd_rollforward_not_run(current_date: Date, prior_date: Date) -> Option<Excep
         Status::Review,
         None,
         &reason,
-        "Compare consecutive month-end trial balances within 1 Australian financial year to run the year-to-date roll-forward check, or verify opening balances plus period movements against the general ledger by hand.",
+        "Compare with the previous month-end trial balance in the same Australian financial year to run the year-to-date roll-forward check, or verify opening balances plus period movements against the general ledger by hand.",
     ))
 }
 

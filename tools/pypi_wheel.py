@@ -43,7 +43,9 @@ PROJECTS = {
         "0.2.0",
         "MIT",
         "The 0.2.0 commands and options still work. Write options in full: some shortened forms"
-        " no longer do.",
+        " no longer do. A file that passed before can now need review: 2 more controls check each"
+        " account's movement for the month and its year-to-date roll-forward.",
+        on_crates_io=True,
     ),
     "review-ready-gate": Project(
         "Workpaper Review Gate",
