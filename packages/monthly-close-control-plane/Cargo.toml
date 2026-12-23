@@ -4,6 +4,7 @@ version = "1.8.1"
 edition = "2024"
 rust-version = "1.99"
 publish = ["crates-io"]
+exclude = ["/AGENTS.md", "/CLAUDE.md"]
 autoexamples = false
 description = "Offline monthly close controls and verified review evidence"
 license = "AGPL-3.0-or-later"

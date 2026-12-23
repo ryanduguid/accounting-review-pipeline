@@ -11,7 +11,7 @@ Added:
 
 - Release archives for Linux, macOS and Windows (x86_64 and arm64) on GitHub Releases, each with the third-party licence notices, SBOMs and signed provenance.
 - `elizabeth-anne-alexander --version` prints `elizabeth-anne-alexander 1.0.0`.
-- This is the project's final PyPI release. `pip install elizabeth-anne-alexander==1.0.0` installs this release's executable, unchanged. Later versions are GitHub releases only.
+- This is the project's final PyPI release. `pip install elizabeth-anne-alexander==1.0.0` installs this release's executable, unchanged. Later versions are on GitHub releases.
 
 Unchanged: exit codes, other stdout and stderr lines, and the `run_id`, `finding_id` and receipt digests, so packs written by 0.2.6 still validate. Output files are byte-identical except the receipt's `code_version` field, which now reads `1.0.0`; validation does not compare it. `tests/differential/differential.py` runs the 0.2.6 package and the binary on the same generated inputs; against Python 3.15 it found no differences in 1,412 cases on Linux and 1,412 on Windows, and the decimal module matched Python 3.11, 3.13, 3.14 and 3.15 on more than 1.2 million operations.
 

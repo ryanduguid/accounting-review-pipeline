@@ -54,8 +54,12 @@ PROJECTS = {
         "Apache-2.0",
         "The 0.3.0 commands and options still work. Write options in full: some shortened forms"
         " no longer do. The checks are stricter, so a pack that 0.3.0 passed needs more before"
-        " it can be `READY`: `bank_accounts` in its self-review, `bank_rec.csv` for a month-end"
-        " pack, and `reporting_method` and `submission_stage` for a BAS pack.",
+        " it can be `READY`. In the `bas`, `month_end` and `year_end` profiles, list every bank"
+        " account's trial balance `AccountID` under `bank_accounts` in the self-review, and give"
+        " `bank_rec.csv` a reconciled row for each that agrees with the trial balance. A `bas`"
+        " self-review must also declare `reporting_method` (`simpler` or `full`) and"
+        " `submission_stage` (`draft`), and the trial balance must hold every account in"
+        " `gst_control_gl.csv` with a balance that agrees with that file.",
     ),
     "xero-trial-balance-export": Project(
         "Xero Trial Balance Export",
@@ -95,6 +99,11 @@ TARGETS = {
     "x86_64-pc-windows-msvc.zip": "win_amd64",
     "aarch64-pc-windows-msvc.zip": "win_arm64",
 }
+PLATFORMS = (  # The same tags in words.
+    "Linux on x86_64 (glibc 2.12 or musl 1.1, or later) and arm64 (glibc 2.17 or musl 1.1, or"
+    " later), macOS 10.12 or later on Intel and 11 or later on Apple silicon, and Windows on"
+    " x86_64 and arm64"
+)
 
 
 def read_archive(path: Path) -> dict[str, bytes]:
@@ -131,6 +140,7 @@ def metadata(name: str, version: str, licences: list[str]) -> str:
     command = "commands" if len(project.commands) > 1 else "command"
     module = "modules" if len(project.modules) > 1 else "module"
     are = "are" if len(project.modules) > 1 else "is"
+    pinned = f"{name}=={version}"
     fields = [
         "Metadata-Version: 2.4",
         f"Name: {name}",
@@ -153,7 +163,12 @@ def metadata(name: str, version: str, licences: list[str]) -> str:
 
 **This is the final PyPI release of `{name}`.** It contains the Rust program.
 
-- **Installs:** the {command} {code_list(project.commands)}.
+- **Installs:** the {command} {code_list(project.commands)}. Run `pip install {pinned}`, or
+  use it without installing: `uvx --from {pinned} {project.commands[0]} --help`.
+- **Platforms:** {PLATFORMS}. Keep the `=={version}`: on any other platform, a plain
+  `pip install {name}` installs the old Python {project.last_python} without a warning. There,
+  try building the Rust program from its [source]({source}) with Cargo; those platforms
+  are untested.
 - **New versions:** {later}. PyPI will not receive any.
 - **Removed:** the old Python {module} {code_list(project.modules)} {are} gone. Code that
   imports from version {project.last_python} must run the {command} instead.

@@ -7,12 +7,15 @@
 - This is the project's final PyPI release. `pip install review-ready-gate==1.4.2`
   installs this release's executable, unchanged, on Linux, macOS and Windows
   (x86_64 and arm64). It replaces the Python 0.3.0 package, whose
-  `reviewready` module is gone. Later versions are GitHub releases only.
-  Coming from 0.3.0, a pack that was `READY` needs more before it can be again:
-  `bank_accounts` in its self-review, `bank_rec.csv` for a month-end pack, and
-  `reporting_method` and `submission_stage` for a BAS pack.
-- The manifest now allows an upload to crates.io, which is made by hand after
-  this release. Until crates.io lists the crate, it is not there.
+  `reviewready` module is gone. Later versions are on GitHub releases.
+- Coming from 0.3.0, a pack that was `READY` needs more before it can be again.
+  In the `bas`, `month_end` and `year_end` profiles, list every bank account's
+  trial balance `AccountID` under `bank_accounts` in the self-review, and give
+  `bank_rec.csv` a reconciled row for each that agrees with the trial balance. A
+  `bas` self-review must also declare `reporting_method` (`simpler` or `full`)
+  and `submission_stage` (`draft`), and the trial balance must hold every account
+  in `gst_control_gl.csv` with a balance that agrees with that file.
+- The manifest now allows a crates.io upload. This release does not make one.
 
 ## Changed
 
