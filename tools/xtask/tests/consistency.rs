@@ -659,6 +659,25 @@ fn final_pypi_jobs_run_for_one_tag_and_only_publish() {
     }
 }
 
+/// Every release workflow that takes a manual dispatch does so for a dry run, as
+/// the tests above require, and the weekly rehearsal starts each of them.
+#[test]
+fn the_weekly_rehearsal_starts_exactly_the_releases_with_a_dry_run() {
+    let mut dispatched = names(&workflows(), "release-", ".yml");
+    dispatched.retain(|name| {
+        yaml_file(&workflows().join(name))["on"]
+            .get("workflow_dispatch")
+            .is_some()
+    });
+    let rehearsal = yaml_file(&workflows().join("weekly-release-rehearsal.yml"));
+    let started: Vec<&str> = rehearsal["jobs"]["rehearse"]["steps"][0]["env"]["WORKFLOWS"]
+        .as_str()
+        .expect("WORKFLOWS")
+        .lines()
+        .collect();
+    assert_eq!(started, dispatched);
+}
+
 /// ci.yml's release-preflight runs the policy's tag-time manifest check on each
 /// pull request, so each matrix row must carry its binary release caller's inputs.
 #[test]
