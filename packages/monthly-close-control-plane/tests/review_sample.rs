@@ -19,10 +19,10 @@ use temp::TempDir;
 
 const PRIOR_TB: &str = "\
 ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit
-2026-07-31,Sample Co,Assets,100,Operating Bank,1000,5000.00,0.00,105000.00,0.00
-2026-07-31,Sample Co,Assets,110,Trade Debtors,1100,3000.00,0.00,73000.00,0.00
-2026-07-31,Sample Co,Liabilities,200,Trade Creditors,2000,0.00,4000.00,0.00,58000.00
-2026-07-31,Sample Co,Revenue,300,Sales Revenue,4000,0.00,4000.00,0.00,120000.00
+2026-07-31,Sample Co,Assets,100,Operating Bank,1000,400.00,0.00,105000.00,0.00
+2026-07-31,Sample Co,Assets,110,Trade Debtors,1100,200.00,0.00,73000.00,0.00
+2026-07-31,Sample Co,Liabilities,200,Trade Creditors,2000,0.00,300.00,0.00,58000.00
+2026-07-31,Sample Co,Revenue,300,Sales Revenue,4000,0.00,300.00,0.00,120000.00
 ";
 
 const CURRENT_TB: &str = "\

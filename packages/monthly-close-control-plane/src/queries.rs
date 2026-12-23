@@ -5,12 +5,29 @@
 //! Derive draft client questions without recording an answer or sending anything.
 use crate::{
     Result,
+    decimal::Decimal,
     models::{ClientQuery, ExceptionItem, Status},
     pytext, sha256,
 };
 use std::collections::HashSet;
 
 pub(crate) const YEAR_RESET_CAVEAT: &str = " This comparison crosses a 30 June year-to-date reset, so confirm the movement is real before putting this query to anyone: a profit-and-loss account restarts at nil on 1 July.";
+
+fn movement_query(item: &ExceptionItem) -> (&'static str, &'static str, &'static str) {
+    if item.current_value.as_ref().is_some_and(Decimal::is_zero) {
+        (
+            "",
+            "Why was there no net movement in this account this month compared with the prior period, and are any entries still to be posted?",
+            "Confirmation that no activity occurred this month, or the missing invoices, payroll or accruals still to be posted.",
+        )
+    } else {
+        (
+            "",
+            "What drove the change in this month's movement for this account compared with the prior period?",
+            "The invoices, payroll runs or journals behind this month's movement, and confirmation that all entries for the month are posted.",
+        )
+    }
+}
 
 fn classify(item: &ExceptionItem) -> Option<(&'static str, &'static str, &'static str)> {
     match item.control.as_str() {
@@ -42,6 +59,12 @@ fn classify(item: &ExceptionItem) -> Option<(&'static str, &'static str, &'stati
             "",
             "What drove the year-to-date movement in this account against the prior period?",
             "The transactions or documents behind the movement, and confirmation that no part of it belongs to another period.",
+        )),
+        "monthly_movement" => Some(movement_query(item)),
+        "ytd_rollforward" if !item.account_id.is_empty() => Some((
+            "",
+            "Why does this account's year-to-date balance not equal the prior year-to-date balance plus this month's movement, and were any entries posted, changed or deleted in a closed month?",
+            "The general-ledger entries or audit log for this account showing any backdated or altered prior-period postings, or confirmation of an updated prior trial balance.",
         )),
         "account_metadata" => Some((
             "",

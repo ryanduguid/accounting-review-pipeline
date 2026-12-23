@@ -663,6 +663,22 @@ fn discover() -> Json {
     ])
 }
 
+/// Why `name` refuses `values`, when they hold an argument its schema does not declare.
+fn undeclared(name: &str, values: &Json) -> Option<String> {
+    let tools = tools();
+    let tool = tools
+        .as_array()?
+        .iter()
+        .find(|tool| tool.at("name").is_str(name))?;
+    let declared = tool.at("inputSchema").at("properties");
+    let key = values
+        .keys()?
+        .into_iter()
+        .find(|key| key.to_utf8().is_none_or(|key| declared.get(&key).is_none()))?;
+    let key = pyjson::canonical(&Json::Str(key.clone()));
+    Some(format!("{key} is not an argument of {name}."))
+}
+
 fn call(id: Json, params: Option<&Json>, root: &Root) -> Json {
     crate::redact::begin();
     let name = params
@@ -676,7 +692,11 @@ fn call(id: Json, params: Option<&Json>, root: &Root) -> Json {
         Some(values @ Json::Object(_)) => values,
         Some(_) => return failure(id, -32602, "arguments must be an object.", None),
     };
-    let Some(outcome) = root.within(|| run_tool(&name, &Arguments { values, root })) else {
+    let outcome = match undeclared(&name, values) {
+        Some(text) => Some(Err(text)),
+        None => root.within(|| run_tool(&name, &Arguments { values, root })),
+    };
+    let Some(outcome) = outcome else {
         return failure(id, -32602, &format!("Unknown tool: {name}"), None);
     };
     let (text, is_error) = match outcome {
@@ -947,6 +967,27 @@ mod tests {
                 "query-digest",
             ]
         );
+    }
+
+    #[test]
+    fn calls_refuse_undeclared_arguments() {
+        for (tool, arguments, expected) in [
+            (
+                "bas",
+                r#"{"ledger":"l.csv","tax_codes":"t.csv","payrol":"p.csv"}"#,
+                "\"payrol\" is not an argument of bas.",
+            ),
+            (
+                "rules",
+                r#"{"\ud800":1}"#,
+                "\"\\ud800\" is not an argument of rules.",
+            ),
+        ] {
+            assert_eq!(
+                call_text(&nowhere(), tool, arguments),
+                (expected.into(), true)
+            );
+        }
     }
 
     #[test]

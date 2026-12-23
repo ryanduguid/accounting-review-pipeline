@@ -266,11 +266,45 @@ fn successful_money_and_directory_requests_leave_mapping_usable() {
         &[
             r#"{"ok":"12.00"}"#,
             r#"{"ok":"-12.345"}"#,
-            r#"{"ok":{"code":0,"stdout":"close-control 1.8.1\n","stderr":"","files":{}}}"#,
-            r#"{"ok":{"code":0,"stdout":"close-control 1.8.1\n","stderr":"","files":{}}}"#,
+            r#"{"ok":{"code":0,"stdout":"close-control 1.9.0\n","stderr":"","files":{}}}"#,
+            r#"{"ok":{"code":0,"stdout":"close-control 1.9.0\n","stderr":"","files":{}}}"#,
             MAPPED,
         ],
     );
+}
+
+#[test]
+fn probe_review_keeps_the_frozen_baseline_control_set() {
+    let tb = "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n\
+              2026-06-30,T,Assets,100,Bank,1000,0.00,0.00,1000.00,0.00\n\
+              2026-06-30,T,Revenue,300,Sales,4000,0.00,0.00,0.00,1000.00\n";
+    let prior = "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n\
+                 2026-05-31,T,Assets,100,Bank,1000,1000.00,0.00,1000.00,0.00\n\
+                 2026-05-31,T,Revenue,300,Sales,4000,0.00,1000.00,0.00,1000.00\n";
+    let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let request = pyjson::canonical(&Json::object([
+        ("op", Json::str("review")),
+        (
+            "current",
+            Json::object([
+                ("path", Json::str("current.csv")),
+                ("hex", Json::str(&hex(tb))),
+            ]),
+        ),
+        (
+            "prior",
+            Json::object([
+                ("path", Json::str("prior.csv")),
+                ("hex", Json::str(&hex(prior))),
+            ]),
+        ),
+    ]));
+    let output = run_probe(&[&request]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let response = pyjson::loads(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap();
+    let pack = response.at("ok");
+    assert!(pack.at("status").is_str("PASS"), "{pack:?}");
+    assert!(pack.at("exceptions").as_array().unwrap().is_empty());
 }
 
 #[test]

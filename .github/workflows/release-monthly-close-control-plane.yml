@@ -15,7 +15,7 @@ name: Release monthly-close-control-plane
 # in SHA256SUMS and attests it as received from this run; it has no SBOM or
 # audit of its own.
 #
-# 1.8.1 is also the project's final PyPI release: the last 2 jobs wrap the
+# 1.9.0 is also the project's final PyPI release: the last 2 jobs wrap the
 # released executables in wheels and publish them. Later tags skip those jobs.
 #
 # A manual dispatch is a dry run: it rehearses the bundle, checks, builds,
@@ -236,7 +236,7 @@ jobs:
   wheels:
     # Only this version goes to PyPI: it is the project's final release there.
     # A dry run and every later tag skip this job and the next.
-    if: github.ref == 'refs/tags/monthly-close-control-plane/v1.8.1'
+    if: github.ref == 'refs/tags/monthly-close-control-plane/v1.9.0'
     needs: release
     permissions:
       attestations: read # Verify the release assets' attestations.

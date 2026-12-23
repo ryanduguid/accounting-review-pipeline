@@ -66,8 +66,8 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     git fetch origin main
-    git tag -a monthly-close-control-plane/v1.8.1 -m "monthly-close-control-plane/v1.8.1" origin/main
-    git push origin monthly-close-control-plane/v1.8.1
+    git tag -a monthly-close-control-plane/v1.9.0 -m "monthly-close-control-plane/v1.9.0" origin/main
+    git push origin monthly-close-control-plane/v1.9.0
     ```
 
     Merge nothing to `main` from the tag push until the run's
@@ -109,7 +109,7 @@ release is never replaced; cut a new version instead.
 
 ## Final PyPI release
 
-1.8.1 is the last version PyPI gets. After the GitHub release is published, the
+1.9.0 is the last version PyPI gets. After the GitHub release is published, the
 caller's `wheels` job verifies the 6 platform archives, and
 [tools/pypi_wheel.py](../../tools/pypi_wheel.py) wraps their executables, byte
 for byte, in wheels. Its `pypi` job then publishes them. PyPI trusts exactly this
@@ -121,7 +121,7 @@ publisher, so keep the file name and environment:
 | Workflow | `release-monthly-close-control-plane.yml` |
 | Environment | `pypi` |
 
-Both jobs run only for `monthly-close-control-plane/v1.8.1`; a dry run and every later tag skip
+Both jobs run only for `monthly-close-control-plane/v1.9.0`; a dry run and every later tag skip
 them. Before tagging, check that the environment exists and prints
 `monthly-close-control-plane/v*`:
 
@@ -207,7 +207,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=monthly-close-control-plane/v1.8.1
+tag=monthly-close-control-plane/v1.9.0
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#monthly-close-control-plane/v}"
 asset="monthly-close-control-plane-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip

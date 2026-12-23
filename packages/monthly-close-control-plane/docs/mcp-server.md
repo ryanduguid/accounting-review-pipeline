@@ -43,11 +43,9 @@ error. `review`, `workbench`, `reconcile`, `drivers`, `render`, `demo`,
 so they are not tools: run them yourself, then let the assistant read the
 result.
 
-Check the argument names in each call. In 1.8.1 the server ignores an argument
-the tool does not declare, although the tool's schema disallows it. A misspelt
-optional file is therefore left out without an error: `bas` called with
-`payrol` instead of `payroll` runs without the payroll register and lists W1
-and W2 under `labels_not_drafted`.
+The server refuses an argument the tool does not declare and names it, so a
+misspelt optional file is never left out: `bas` called with `payrol` returns
+`"payrol" is not an argument of bas.`
 
 Treat `payment-check` output as bank details and do not share it. It masks the
 BSB and account number, but its `bank_detail_sha256` and

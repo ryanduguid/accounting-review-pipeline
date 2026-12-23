@@ -36,6 +36,16 @@ pub fn describe(control: Control) -> (&'static str, &'static str, &'static str) 
             "no account's YTD net balance moves by both --absolute-threshold and --percentage-threshold; a nil prior balance is tested on the absolute threshold alone",
             "the firm's thresholds, defaults 1000 and 0.10 (README 'Controls')",
         ),
+        Control::MonthlyMovement => (
+            "every review",
+            "for each account present in both periods, in any Section except Assets, Liabilities and Equity, this month's Debit less Credit does not move from the prior file's by both --absolute-threshold and --percentage-threshold; a nil prior figure is tested on the absolute threshold alone, and an account that moved in the prior file by at least the absolute threshold and not at all this month is an exception",
+            "the firm's thresholds, defaults 1000 and 0.10 (README 'Controls')",
+        ),
+        Control::YtdRollforward => (
+            "every review; compares figures when the prior file is the previous month-end in the same Australian financial year",
+            "for every account, prior YTD net balance plus this month's Debit less Credit equals the current YTD net balance to the cent; when the prior file is not that month-end, raises REVIEW and names ytd_rollforward under controls_not_run",
+            "double-entry continuity within 1 Australian financial year, 1 July to 30 June (README 'Controls')",
+        ),
         Control::AccountMetadata => (
             "every review",
             "an account in both periods keeps its AccountCode, AccountName and Section",

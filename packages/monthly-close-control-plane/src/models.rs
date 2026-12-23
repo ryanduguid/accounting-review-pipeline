@@ -76,6 +76,8 @@ controls! {
     FinancialYearReset => "financial_year_reset",
     PeriodComparison => "period_comparison",
     PeriodVariance => "period_variance",
+    MonthlyMovement => "monthly_movement",
+    YtdRollforward => "ytd_rollforward",
     AccountMetadata => "account_metadata",
     AccountMapping => "account_mapping",
     MappingCompatibility => "mapping_compatibility",

@@ -624,7 +624,7 @@ fn final_pypi_jobs_run_for_one_tag_and_only_publish() {
     let pinned = Regex::new("^(actions/download-artifact|pypa/gh-action-pypi-publish)@[0-9a-f]{40}$").unwrap();
     for (component, version, environment) in [
         ("elizabeth-anne-alexander", "1.0.0", "pypi-elizabeth-anne-alexander"),
-        ("monthly-close-control-plane", "1.8.1", "pypi"),
+        ("monthly-close-control-plane", "1.9.0", "pypi"),
         ("review-ready-gate", "1.4.2", "pypi-review-ready-gate"),
         ("xero-trial-balance-export", "1.0.3", "pypi-xero-trial-balance-export"),
     ] {

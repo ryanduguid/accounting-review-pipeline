@@ -26,11 +26,11 @@ mod child_profile;
 mod temp;
 use temp::TempDir;
 
-fn trial_balance(date: &str, balance: &str) -> String {
+fn trial_balance(date: &str, movement: &str, balance: &str) -> String {
     format!(
         "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n\
-         {date},Fabricated Varrock,Assets,A,Bank,100,0,0,{balance},0\n\
-         {date},Fabricated Varrock,Revenue,R,Revenue,400,0,0,0,{balance}\n"
+         {date},Fabricated Varrock,Assets,A,Bank,100,{movement},0,{balance},0\n\
+         {date},Fabricated Varrock,Liabilities,R,Revenue,400,0,{movement},0,{balance}\n"
     )
 }
 
@@ -141,14 +141,14 @@ fn period_findings_keep_tenants_and_account_order_across_both_balances() {
 #[test]
 fn comparison_retains_grouped_required_controls_and_changed_financial_findings() {
     let temp = TempDir::new();
-    for (name, date, amount) in [
-        ("january", "2027-01-31", "1000"),
-        ("february", "2027-02-28", "3000"),
-        ("march", "2027-03-31", "6000"),
+    for (name, date, movement, amount) in [
+        ("january", "2027-01-31", "1000", "1000"),
+        ("february", "2027-02-28", "2000", "3000"),
+        ("march", "2027-03-31", "3000", "6000"),
     ] {
         fs::write(
             temp.join(format!("{name}.csv")),
-            trial_balance(date, amount),
+            trial_balance(date, movement, amount),
         )
         .unwrap();
     }
@@ -254,14 +254,14 @@ fn assert_changed_variances(result: &Json) {
 )]
 fn absent_findings_preserve_scope_and_source_boundaries_without_mutating_packs() {
     let temp = TempDir::new();
-    for (name, date, amount) in [
-        ("january", "2027-01-31", "1000"),
-        ("february", "2027-02-28", "3000"),
-        ("march", "2027-03-31", "3000"),
+    for (name, date, movement, amount) in [
+        ("january", "2027-01-31", "1000", "1000"),
+        ("february", "2027-02-28", "2000", "3000"),
+        ("march", "2027-03-31", "0", "3000"),
     ] {
         fs::write(
             temp.join(format!("{name}.csv")),
-            trial_balance(date, amount),
+            trial_balance(date, movement, amount),
         )
         .unwrap();
     }
@@ -350,7 +350,7 @@ fn absent_findings_preserve_scope_and_source_boundaries_without_mutating_packs()
         // Same valid date and accounts, but different bytes from the recorded March source.
         fs::write(
             temp.join("mismatched.csv"),
-            trial_balance("2027-03-31", "3001"),
+            trial_balance("2027-03-31", "1", "3001"),
         )
         .unwrap();
         comparison.current_tb = temp.join("mismatched.csv");
@@ -367,14 +367,14 @@ fn absent_findings_preserve_scope_and_source_boundaries_without_mutating_packs()
 #[test]
 fn a_financial_year_reset_does_not_turn_absent_variances_into_resolved_findings() {
     let temp = TempDir::new();
-    for (date, amount) in [
-        ("2026-05-31", "1000"),
-        ("2026-06-30", "3000"),
-        ("2026-07-31", "3000"),
+    for (date, movement, amount) in [
+        ("2026-05-31", "1000", "1000"),
+        ("2026-06-30", "2000", "3000"),
+        ("2026-07-31", "0", "3000"),
     ] {
         fs::write(
             temp.join(format!("{date}.csv")),
-            trial_balance(date, amount),
+            trial_balance(date, movement, amount),
         )
         .unwrap();
     }
@@ -399,7 +399,10 @@ fn a_financial_year_reset_does_not_turn_absent_variances_into_resolved_findings(
     .unwrap();
     assert!(pyjson::py_eq(
         result.at("scope_changes"),
-        &Json::Array(vec![Json::str("financial_year_reset")]),
+        &Json::Array(vec![
+            Json::str("controls_not_run"),
+            Json::str("financial_year_reset"),
+        ]),
         true
     ));
     assert_period_variance_incomparable(&result);
@@ -427,8 +430,8 @@ fn pack_preserves_material_variances_when_prior_balances_are_zero() {
     let temp = TempDir::new();
     let prior = temp.join("january.csv");
     let current = temp.join("february.csv");
-    fs::write(&prior, trial_balance("2027-01-31", "0")).unwrap();
-    fs::write(&current, trial_balance("2027-02-28", "3000")).unwrap();
+    fs::write(&prior, trial_balance("2027-01-31", "0", "0")).unwrap();
+    fs::write(&current, trial_balance("2027-02-28", "3000", "3000")).unwrap();
 
     let pack = engine::review_close(&ReviewConfig::new(current, prior)).unwrap();
     let output = temp.join("pack");
@@ -462,17 +465,17 @@ fn pack_preserves_material_variances_when_prior_balances_are_zero() {
 
 fn equity_fixture() -> TempDir {
     let temp = TempDir::new();
-    for (date, amount) in [
-        ("2027-01-31", "1000"),
-        ("2027-02-28", "3000"),
-        ("2027-03-31", "3000"),
+    for (date, movement, amount) in [
+        ("2027-01-31", "1000", "1000"),
+        ("2027-02-28", "2000", "3000"),
+        ("2027-03-31", "0", "3000"),
     ] {
         let equity = format!(
             "{date},Fabricated Varrock,Equity,E1,Capital,900,0,0,0,0\n{date},Fabricated Varrock,Equity,E2,Reserve,901,0,0,0,0\n"
         );
         fs::write(
             temp.join(format!("{date}.csv")),
-            trial_balance(date, amount) + &equity,
+            trial_balance(date, movement, amount) + &equity,
         )
         .unwrap();
     }

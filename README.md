@@ -66,7 +66,7 @@ Synthetic examples. A human decides whether the close is acceptable.
 
 **Input:** the supplied current and prior trial balances, account mapping and subledger. The creditors reconciliation differs by $250.
 
-**Output:** `REVIEW`, 8 exceptions, exit 2. [Read the example in your browser](https://duguid.com.au/tools/monthly-close-controls/#worked-example) before installing anything.
+**Output:** `REVIEW`, 9 exceptions, exit 2. [Read the example in your browser](https://duguid.com.au/tools/monthly-close-controls/#worked-example) before installing anything.
 
 | Finding | Evidence | Human decision |
 | --- | --- | --- |
@@ -82,8 +82,8 @@ The close controls' seeded benchmark at commit `955c40a`, 29 November 2026. Each
 <!-- close-control benchmark summary -->
 | Seeded cases | Count | Raised | Missed |
 | --- | --- | --- | --- |
-| Planted inside a control's contract | 17 | 17 | 0 |
-| Blind spots a control documents it cannot detect | 10 | 0 | 10 |
+| Planted inside a control's contract | 22 | 22 | 0 |
+| Blind spots a control documents it cannot detect | 13 | 0 | 13 |
 | False alarms, including on the clean close | | 0 | |
 
 Reproduce it from the repository root; the test prints this table and fails on any commit where the README differs:
@@ -103,11 +103,11 @@ In Claude Code, add this repository as a plugin marketplace and install the `clo
 /plugin install close-review@accounting-review-pipeline
 ```
 
-The skill runs the installed `close-control` on files you name, checks the pack with `close-control view` and answers only from `close-review-pack.json` and `exceptions.csv`. It runs no server, uses no network, never approves or posts anything and stops on an exit code it does not recognise. The plugin holds the skill only and does not install `close-control`: download that executable from the release asset for your platform, today `monthly-close-control-plane/v1.8.0`, verify it as below and put it on your PATH. Without it, the skill stops and points you here. For another agent, copy [`packages/monthly-close-control-plane/skills/close-review`](packages/monthly-close-control-plane/skills/close-review/SKILL.md) into its skills directory instead.
+The skill runs the installed `close-control` on files you name, checks the pack with `close-control view` and answers only from `close-review-pack.json` and `exceptions.csv`. It runs no server, uses no network, never approves or posts anything and stops on an exit code it does not recognise. The plugin holds the skill only and does not install `close-control`: download that executable from the release asset for your platform, today `monthly-close-control-plane/v1.9.0`, verify it as below and put it on your PATH. Without it, the skill stops and points you here. For another agent, copy [`packages/monthly-close-control-plane/skills/close-review`](packages/monthly-close-control-plane/skills/close-review/SKILL.md) into its skills directory instead.
 
 Two ready-made prompts drive the skill before a BAS is prepared: [are the balance sheet accounts reconciled?](docs/prompts/bas-reconciliation-readiness.md) and [is the period's GST ready?](docs/prompts/bas-gst-readiness.md). Each names the files to supply and asks for open items from the verified pack, never BAS labels or a journal.
 
-Download `close-control` (Monthly Close Controls) or `review-ready` (Workpaper Review Gate) from its component's [GitHub Release](https://github.com/ryanduguid/accounting-review-pipeline/releases), tagged `monthly-close-control-plane/v<version>` or `review-ready-gate/v<version>`. The latest releases are `monthly-close-control-plane/v1.8.0` and `review-ready-gate/v1.4.1`; changes under an unreleased heading in the [Monthly Close Controls](packages/monthly-close-control-plane/RELEASE_NOTES.md) or [Workpaper Review Gate](packages/review-ready-gate/RELEASE_NOTES.md) release notes are not in them, so build from source for those. Each release holds one executable for each of 6 native targets:
+Download `close-control` (Monthly Close Controls) or `review-ready` (Workpaper Review Gate) from its component's [GitHub Release](https://github.com/ryanduguid/accounting-review-pipeline/releases), tagged `monthly-close-control-plane/v<version>` or `review-ready-gate/v<version>`. The latest releases are `monthly-close-control-plane/v1.9.0` and `review-ready-gate/v1.4.2`; changes under an unreleased heading in the [Monthly Close Controls](packages/monthly-close-control-plane/RELEASE_NOTES.md) or [Workpaper Review Gate](packages/review-ready-gate/RELEASE_NOTES.md) release notes are not in them, so build from source for those. Each release holds one executable for each of 6 native targets:
 
 | Command | Linux (`x86_64` / `aarch64` musl) | macOS (`x86_64` / `aarch64`) | Windows (`x86_64` / `aarch64`) |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ Get-Content packages\monthly-close-control-plane\install.ps1 | Out-Host -Paging
 .\packages\monthly-close-control-plane\install.ps1
 ```
 
-Each installer downloads the pinned `monthly-close-control-plane/v1.8.1` release archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation.
+Each installer downloads the pinned `monthly-close-control-plane/v1.9.0` release archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation.
 
 From `monthly-close-control-plane/v1.7.0`, each release tag ships the installers, so you can also download the script directly from a pinned release tag (`https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v<version>/packages/monthly-close-control-plane/install.sh` or `install.ps1`), inspect it and then run it. Earlier tags do not contain them. Always download from a pinned release tag; never fetch mutable `main` or pipe straight into a shell.
 
@@ -164,7 +164,7 @@ cargo run --locked --release --manifest-path packages/monthly-close-control-plan
 
 The viewer exits 0 after verification or 1 if the files disagree. Check its list of controls not run before assessing the pack's coverage. It does not re-read the input trial balances. Keep all 4 result files together and record each review decision in your workpaper. The [reviewer quick start](packages/monthly-close-control-plane/docs/reviewer-quick-start.md) explains installing a release or building from source.
 
-The [full command and all 8 exceptions](packages/monthly-close-control-plane/README.md#worked-example) remain available without just. The [GitHub Codespaces](https://codespaces.new/ryanduguid/accounting-review-pipeline) configuration includes Rust and the Python development tools; use the full command there if just is unavailable. Codespaces usage counts against your own GitHub quota. The `devcontainer` workflow builds the container and runs the fabricated close review inside it on every push to `main`.
+The [full command and all 9 exceptions](packages/monthly-close-control-plane/README.md#worked-example) remain available without just. The [GitHub Codespaces](https://codespaces.new/ryanduguid/accounting-review-pipeline) configuration includes Rust and the Python development tools; use the full command there if just is unavailable. Codespaces usage counts against your own GitHub quota. The `devcontainer` workflow builds the container and runs the fabricated close review inside it on every push to `main`.
 
 [Read the 5-minute close case](packages/monthly-close-control-plane/docs/manager-case-study.md) · [Workpaper Review Gate](packages/review-ready-gate/README.md)
 
@@ -182,10 +182,10 @@ The canonical GitHub repository is
 
 | Component | Directory | Identity | Source version | Latest release |
 |---|---|---|---|---|
-| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.3 | 1.0.2, native, GitHub release (1.0.1 on crates.io) |
-| Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.4.2 | 1.4.1, native, GitHub release |
-| Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.8.1 | 1.8.0, native, GitHub release |
-| Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | Rust binary `elizabeth-anne-alexander`; the released Python distribution imports `elizabeth_anne_alexander` | 1.0.0 | 0.2.6, Python, PyPI |
+| Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.3 | 1.0.3, native, GitHub release, PyPI and crates.io |
+| Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.4.2 | 1.4.2, native, GitHub release, PyPI and crates.io |
+| Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.9.0 | 1.9.0, native, GitHub release, PyPI and crates.io |
+| Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | native Rust command `elizabeth-anne-alexander`; Python runtime and import API removed | 1.0.0 | 1.0.0, native, GitHub release, PyPI and crates.io |
 | Accounting Excel Toolkit | `adapters/accounting-excel-toolkit/` | source-archive adapter `accounting-excel-toolkit` (Power Query and VBA) | 1.1.0 | 1.1.0, GitHub release archive |
 | Australian Accounting Power BI | `apps/australian-accounting-power-bi/` | PBIP reference application | 1.0.0 | none |
 | Grant Acquittal Workpapers | `apps/grant-acquittal-workpapers/` | Rust command `grant-workpaper`, built with cargo | 0.2.0 | none |
@@ -233,16 +233,15 @@ distribution name or archive stem. Each component's `RELEASING.md` describes its
 is the only difference. `IMPORTS.md` lists the callers and publisher environments.
 To check a downloaded release's checksum and SLSA provenance, follow [Verify a release](https://github.com/ryanduguid/release-policy/blob/main/docs/verify-a-release.md).
 
-The Xero exporter's first native release is `xero-trial-balance-export/v1.0.0`; it and
-1.0.1 are also published to crates.io by hand from their signed tags; the release workflow uploads nothing to
-crates.io. evatt 1.0.0 has no release caller until its Rust release path is approved, and
+The 4 Rust components are published to crates.io by hand from their signed tags; the release
+workflows upload nothing to crates.io. evatt 1.0.0 has no release caller until its Rust release path is approved, and
 evatt 0.2.0 was released on GitHub only, never on PyPI.
 
-Xero exporter 1.0.3, Workpaper Review Gate 1.4.2, Monthly Close Controls 1.8.1 and the
+Xero exporter 1.0.3, Workpaper Review Gate 1.4.2, Monthly Close Controls 1.9.0 and the
 ledger review gate 1.0.0 are the final PyPI releases. Their wheels hold the GitHub release's
-executables, unchanged, and no Python modules. The PyPI versions before them (up to 0.1.15,
-0.3.0, 0.2.0 and 0.2.6) are Python distributions that predate the native commands documented
-here. Later versions are not published to PyPI.
+executables, unchanged, and no Python modules, as does Monthly Close Controls 1.8.1. The
+earlier PyPI versions (up to 0.1.15, 0.3.0, 0.2.0 and 0.2.6) are Python distributions that
+predate the native commands documented here. Later versions are not published to PyPI.
 
 ## Contract
 

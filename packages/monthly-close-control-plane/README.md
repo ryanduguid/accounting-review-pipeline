@@ -45,8 +45,6 @@ A small, **review-first** monthly-close control pack for a validated trial-balan
 
 The pack raises each finding as an explicit exception; [Controls](#controls) says what each control detects and what it cannot see. Output has only `PASS`, `REVIEW` and `BLOCKED` states. A reviewer, not the tool, decides whether a close is acceptable.
 
-**Known limit in 1.8.1 (23 December 2026):** a `PASS` from `review` does not show that the month is complete. `period_variance` compares year-to-date balances only. An account with nothing posted this month shows no change, and late in the year a part-posted month can stay under the thresholds. In an invented June file at the default thresholds, sales of $15,000 instead of $60,000, wages of $400 instead of $40,000 and no rent gave `PASS` with 0 exceptions. `review` also does not detect a posting backdated into a closed month. Until a monthly movement check ships, compare each account's `Debit` less `Credit` with the prior month's by hand, and check that the prior year-to-date balance plus this month's movement equals the current one. [Why the check misses these](docs/architecture.md#what-a-pass-does-not-cover).
-
 It is intentionally narrow:
 
 ```text
@@ -565,7 +563,7 @@ pack in review.
 Running the quick-demo command above against the fabricated fixtures in `examples/` prints:
 
 ```text
-close-control: REVIEW; 8 exception(s); 6 client query(ies) drafted
+close-control: REVIEW; 9 exception(s); 6 client query(ies) drafted
   json: /home/you/close-control-demo/close-review-pack.json
   summary: /home/you/close-control-demo/close-summary.md
   exceptions: /home/you/close-control-demo/exceptions.csv
@@ -577,7 +575,7 @@ was written as. The writer builds every destination from the directory the
 checkout guard approved rather than from the argument, so what is printed is
 where the pack actually went.
 
-`close-summary.md` opens with the status, scope and source digests, then lists every exception (abridged here to 4 of the 8 rows):
+`close-summary.md` opens with the status, scope and source digests, then lists every exception (abridged here to 4 of the 9 rows):
 
 ```markdown
 # Monthly Close Review Pack
@@ -592,7 +590,7 @@ This pack is a review aid. It does not approve a close, post a journal, make a p
 - Prior report date(s): 2026-06-30
 - Material variance thresholds: $10000.00 and 10.00%
 - Reconciliation tolerance: $0.01
-- Exceptions: 8 total; 0 blocked; 8 requiring review.
+- Exceptions: 9 total; 0 blocked; 9 requiring review.
 
 ## Exceptions
 
@@ -645,8 +643,10 @@ The reviewer reads this as: the Operating Bank YTD balance moved from $105,000.0
 
 ## Controls
 
-Every exception names the control that raised it. The first 5 controls run on
-every review; `reconciliation_coverage` runs only when `--require-control` names
+Every exception names the control that raised it. The first 7 controls run on
+every review (with `ytd_rollforward` comparing figures when the prior file is
+the previous month-end in the same Australian financial year, and naming itself under `controls_not_run`
+otherwise); `reconciliation_coverage` runs only when `--require-control` names
 it, and the others only when their input is supplied. A control that
 ran and raised nothing has passed. One whose input was not supplied did not
 run, and the pack names the optional controls it tracks under
@@ -660,6 +660,8 @@ into an exception.
 | `financial_year_reset` | `REVIEW` when the current and prior `ReportDate` fall in different Australian financial years (1 July to 30 June). | Which rows reset: without section rules it flags the whole comparison. | Set aside `period_variance` results for revenue and expense rows, or compare 2 dates in one financial year. No client query; every `period_variance` query carries a caveat. |
 | `period_comparison` | `REVIEW` for an account, keyed by `Tenant` and `AccountID`, present in only one of the 2 periods. | That a missing and a new account are one account under a new `AccountID`, or why an account is absent: Xero leaves out an account with no balance and no movement. | Confirm the account was closed, reclassified or omitted intentionally, or confirm a new account's setup and mapping. Drafts a client query. |
 | `period_variance` | `REVIEW` when an account's YTD net balance (`YTDDebit - YTDCredit`) moves by at least `--absolute-threshold` (default 1000) and by at least `--percentage-threshold` (default 0.10). A nil prior balance is tested on the absolute threshold alone. | A movement below either threshold, or offsetting entries that leave the YTD balance where it was: only YTD balances are compared. | Investigate the driver ([variance drivers](docs/variance-drivers.md) rank the transactions behind it), retain evidence and record a conclusion. Drafts a client query. |
+| `monthly_movement` | `REVIEW` when an account present in both periods, in any `Section` except `Assets`, `Liabilities` and `Equity`, has a current monthly movement (`Debit - Credit`) that differs from the prior file's by at least `--absolute-threshold` (default 1000) and by at least `--percentage-threshold` (default 0.10). A nil prior movement is tested on the absolute threshold alone (`n/a (prior period zero)`), and an account that moved in the prior file by at least the absolute threshold and not at all this month is an exception. Each file's month runs to its own `ReportDate`, so a part month is compared as it stands. | Balance-sheet sections (`Assets`, `Liabilities`, `Equity`), a new or absent account (`period_comparison` covers those), a monthly shift below either threshold, or an account that was nil in the prior file and stayed nil this month. | Confirm that all postings for the month are complete and trace the movement to supporting documents. Drafts a client query. |
+| `ytd_rollforward` | When the prior file is the previous month-end in the same Australian financial year: `REVIEW` for any account whose current `YTDDebit - YTDCredit` differs by any amount from prior `YTDDebit - YTDCredit` plus current `Debit - Credit` (zero tolerance). Otherwise: file-level `REVIEW` noting that the check did not run, with `ytd_rollforward` named under `controls_not_run`. | Offsetting backdated postings within the same account that leave net YTD unchanged, or backdated postings in a comparison it does not run on. | Check the general ledger for entries posted, changed or deleted on or before the prior report date, or compare with the previous month-end in the same financial year. Drafts a client query for account-level differences, not when the check did not run. |
 | `account_metadata` | `REVIEW` when an account present in both periods has a changed `AccountCode`, `AccountName` or `Section`. | A changed `AccountID`, which `period_comparison` reports as one missing and one new account. | Confirm the chart-of-accounts change and its reporting impact were reviewed. Drafts a client query. |
 | `account_mapping` | With `--mapping`: `REVIEW` for each current-period account with no row in the mapping file. A blank `ReviewGroup` is refused when the file loads. | Whether a mapped group suits the account (`mapping_compatibility` tests that), or an account in the prior period only. | Assign and review a reporting group before using a grouped pack. No client query. Named under `controls_not_run` when `--mapping` is absent. |
 | `mapping_compatibility` | With `--mapping-policy`, which requires `--mapping`: `REVIEW` when a mapped current-period account's `Section` is not permitted for its `ReviewGroup`, or the group has no policy entry. | An unmapped account (`account_mapping` covers it), or a wrong group the policy permits for that section: it infers nothing from names or balances. | Compare the chart of accounts, mapping and policy, and retain evidence before changing either file; the exception reclassifies nothing. No client query. |
@@ -694,13 +696,15 @@ its header or its totals drift from the cases.
 | `financial_year_reset` | 1 of 1 | none planted | 0 |
 | `period_comparison` | 2 of 2 | none planted | 0 |
 | `period_variance` | 1 of 1 | 2 of 2 | 0 |
+| `monthly_movement` | 3 of 3 | 2 of 2 | 0 |
+| `ytd_rollforward` | 2 of 2 | 1 of 1 | 0 |
 | `account_metadata` | 2 of 2 | 1 of 1 | 0 |
 | `account_mapping` | 1 of 1 | 1 of 1 | 0 |
 | `mapping_compatibility` | 2 of 2 | 1 of 1 | 0 |
 | `balance_policy` | 2 of 2 | 1 of 1 | 0 |
 | `subledger_reconciliation` | 2 of 2 | 1 of 1 | 0 |
 | `gst_reasonableness` | 2 of 2 | 2 of 2 | 0 |
-| Total | 17 of 17 | 10 of 10 | 0 |
+| Total | 22 of 22 | 13 of 13 | 0 |
 
 The detection rate is circular, so read it as a contract check, not recall. The
 same author wrote each control, its 'Cannot detect' cell and the cases seeded from
@@ -744,6 +748,8 @@ validation. Every alert raised on this clean operating month counts as a false a
 | `financial_year_reset` | 0 |
 | `period_comparison` | 0 |
 | `period_variance` | 6 |
+| `monthly_movement` | 3 |
+| `ytd_rollforward` | 0 |
 | `account_metadata` | 0 |
 | `account_mapping` | 0 |
 | `mapping_compatibility` | 0 |
@@ -752,7 +758,7 @@ validation. Every alert raised on this clean operating month counts as a false a
 | `gst_reasonableness` | 1 |
 | `reconciliation_coverage` | 0 |
 | `contact_register` | 0 |
-| Total | 7 |
+| Total | 10 |
 
 | Journal-entry check (64 journals, 172 lines) | Normal-activity flags |
 | --- | ---: |
@@ -768,7 +774,9 @@ validation. Every alert raised on this clean operating month counts as a false a
 
 The normal-activity alerts show where stock defaults generate review work on routine
 Australian SME ledgers: 6 `period_variance` exceptions come from normal working-capital
-and June trading movements above both `$1,000` and `10%`, and the single
+and June trading movements above both `$1,000` and `10%`, 3 `monthly_movement`
+exceptions come from routine June revenue and materials fluctuations above both
+`$1,000` and `10%`, and the single
 `gst_reasonableness` exception comes from a legitimate uninvoiced month-end electricity
 accrual (`$512.80` ex GST) posted to a `creditable_purchases` account before a tax
 invoice is held. On the journal listing, the 16 ASA 240 flags reflect 3 standard 30 June
@@ -803,11 +811,13 @@ Three controls never produce a query, because nobody should send them to a
 client: `trial_balance_integrity` is an export the firm re-runs,
 `financial_year_reset` is a comparison the firm chose and `account_mapping` is
 the firm's own reporting file. A `subledger_reconciliation` exception raised
-because a subledger balance has no matching trial-balance account is held back
-for the same reason: it is a mapping or source fault, and asking a client to
-explain the difference between 2 figures that are not yet comparable produces
-an answer nobody can use. A control this package gains later asks nothing until
-somebody decides it should.
+because a subledger balance has no matching trial-balance account, and a
+file-level `ytd_rollforward` exception raised because the prior file is
+not the previous month-end in the same financial year, are held back for the same
+reason. `monthly_movement` drafts a query for each flagged
+account (with distinct wording when this month's net movement is nil), and
+`ytd_rollforward` drafts a query for each account-level roll-forward difference.
+A control this package gains later asks nothing until somebody decides it should.
 
 When the pack also carries `financial_year_reset`, every `period_variance`
 query says so in its evidence column. Year-to-date figures for
@@ -815,7 +825,9 @@ profit-and-loss accounts restart at nil on 1 July, so a comparison across the
 reset can show a movement that is an artefact of the 2 dates. The engine will
 not guess which rows reset without section rules it does not have, and neither
 does the register: it flags the rows that could be affected rather than asking
-a client to explain arithmetic the firm chose.
+a client to explain arithmetic the firm chose. `monthly_movement` queries do not
+carry that caveat because single-month `Debit` and `Credit` columns do not reset
+on 1 July.
 
 The file carries no answer or status column, deliberately. A pack is evidence
 of one run and `close-control view` proves its files still agree, so an answer
@@ -837,7 +849,7 @@ ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebi
 
 `Tenant` plus `AccountID` is the control key. `AccountCode` and `AccountName` are display attributes, not stable identifiers. The loader rejects unknown/missing columns, duplicate control keys, malformed ISO dates, empty identifiers and malformed monetary values.
 
-The current-period `Debit`/`Credit` pair represents movement. `YTDDebit`/`YTDCredit` represents the position used for variance comparison. All values are read as exact decimals.
+The current-period `Debit`/`Credit` pair represents monthly movement (used by `monthly_movement` and `ytd_rollforward`). `YTDDebit`/`YTDCredit` represents the cumulative year-to-date position (used by `period_variance` and `ytd_rollforward`; because `period_variance` tests cumulative YTD balances, its percentage sensitivity naturally falls as the year accumulates, whilst `monthly_movement` tests single-month movements directly). All values are read as exact decimals.
 
 ## Optional mapping and reconciliation inputs
 
@@ -899,7 +911,8 @@ The rule for each control:
 
 | Control | Counts as `ran` when | `skipped` when | `failed` when |
 | --- | --- | --- | --- |
-| The 5 that run on every review | Always | Never | Never |
+| The 6 that always finish on every review | Always | Never | Never |
+| `ytd_rollforward` | The prior file is the previous month-end in the same Australian financial year | Never | Dates cross 1 July, fall in the same month, skip months or use a non-month-end prior date |
 | `account_mapping` | `--mapping` held at least one row | It was not supplied | The file held no rows |
 | `mapping_compatibility` | `--mapping-policy` was supplied | It was not | Never |
 | `balance_policy` | `--balance-policy` was supplied | It was not | Never |
@@ -1031,7 +1044,7 @@ A close can be technically balanced and still need review. This tool keeps the e
 - Exact `Decimal` arithmetic for money controls, never binary floating point. Totals are summed under a fixed 28-digit context with rounding trapped, so a file whose amounts would round a control total is refused as malformed input rather than compared inexactly.
 - Schema, duplicate-key, date and numeric gates fail closed.
 - Each control in [Controls](#controls) reports what it finds as an explicit exception and changes no source figure.
-- A YTD variance is raised only when it clears both the absolute and the percentage threshold, with one carve-out: an account whose prior YTD balance is nil has no percentage change to compute, so the absolute threshold decides alone. Those exceptions name the absolute threshold only and render `percentage_change` as `n/a (prior period zero)`, rather than reporting that a percentage test passed that never ran. The sentinel is used instead of a blank cell because a blank reads as 'no change', whilst no consumer can read `n/a (prior period zero)` as a zero percentage. `percentage_change` is unsigned, so when the prior and current YTD balances are both non-zero with opposite signs the reason also says the balance changed sign: a 20,000 credit becoming a 30,000 debit reads as 250%.
+- A YTD variance (`period_variance`) or a monthly movement (`monthly_movement`) is raised only when it clears both the absolute and the percentage threshold, with one carve-out: an account whose prior figure is nil has no percentage change to compute, so the absolute threshold decides alone. Those exceptions name the absolute threshold only and render `percentage_change` as `n/a (prior period zero)`, rather than reporting that a percentage test passed that never ran. The sentinel is used instead of a blank cell because a blank reads as 'no change', whilst no consumer can read `n/a (prior period zero)` as a zero percentage. `percentage_change` is unsigned, so when the prior and current figures are both non-zero with opposite signs the reason also says the balance or movement changed sign: a 20,000 credit becoming a 30,000 debit reads as 250%.
 - Output has only `PASS`, `REVIEW` and `BLOCKED` states. A reviewer, not the tool, decides whether a close is acceptable.
 - A credential typed or pasted into an export's text, such as a bank-feed token in a description or a portal password in an account name, is replaced before it reaches an output when it takes one of the forms below; the forms under 'Not recognised' reach every output as written. Every CSV text field, every string in a schedule file, query-response text, a review note's initials and comment, calculation evidence's calculator, period, provider and engine names, rate-table URIs, advisory notes and validation findings, an equity schedule's movement descriptions and evidence references, the equity reconciliation's currency evidence (`--equity-currency-evidence`), and an amount or a duplicated JSON member name echoed in a refusal, pass through one function that replaces a credential-shaped value with a numbered marker, `[REDACTED credential 1]` onwards. Packs, listings, error messages and MCP responses therefore show the marker, and a review pack counts the replacements in `redacted_credentials` and a scope line of `close-summary.md`; a value read twice counts twice. A string holding a lone surrogate such as `\ud83d` (half of an emoji cut short), which has no UTF-8 form, passes through it with the surrogate escaped, so a credential beside one is still replaced.
   - Key names. The text is matched with its `%XX` escapes decoded, again up to 3 times, so `%26password%3D` and `password%253D` count. A key name is a secret's when, ignoring case, `_` and `-` and a plural `s`, it ends in `password`, `passwd`, `pwd`, `passphrase`, `passcode`, `secret`, `token`, `apikey`, `accesskey`, `secretkey`, `privatekey`, `accountkey`, `credential`, `auth`, `authorization`, `signature` or `sig` (`PGPASSWORD`, `DBPassword`, `secretAccessKey`, `x-api-key`), or its last 3 words do with the single spaces between them removed (`API key`, `Xero API key`, `Pass word`), or it holds one as a whole part between `_`, `-` and camel-case changes (`auth_code`, `secret_question_answer`), or its last part is `pw`, `pin` or `pass` (`ATO portal PW`, `card PIN`). A name followed by `=` or `:` counts, also with a backslash-escaped quote between them (`{\"password\": \"…\"}`, JSON held in a JSON string); so does a name followed by a space, `is`, `was` or a dash, when the next word holds both letters and digits (`password is Wombat77plum`, `pw Wombat77plum`) or, after `PIN` or `passcode`, digits alone (`PIN 4821`). After `pass`, even with `=` or `:`, only a value holding both letters and digits is replaced, so `pass: 4821` and 'Pass: through' stay. Prose such as 'Token deposits held', 'Password reset fees', 'PIN pad rental' or 'Authorised by: J Smith' is kept. The value after it is replaced whole to its closing quote or, unquoted, to the line's end or a `;`, `,`, `&` or space that ends the text or starts another `name=` pair (or `name:` pair after a `;`, `,` or `&`); an `Authorization` header's value is replaced with its scheme, whatever the scheme (`Basic`, `Bearer`, `Token`, `Digest`). A value quoted with backslash-escaped quotes ends at its escaped closing quote. A value continued on the next line, after `=` or `:` and then `\`, a YAML block scalar's `|` or `>` (with `-`, `+` or an indent digit), or `Authorization: Bearer` or `Basic` at a line's end, is the next line's text, replaced to that line's end. Spaces here are any Unicode space (no-break, thin, narrow no-break and ideographic spaces included) and a dash is any of `-`, U+2010 to U+2015, the minus sign U+2212, U+FE63 and U+FF0D.

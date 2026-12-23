@@ -48,13 +48,13 @@ fn replay(csv: &str) -> (BTreeMap<String, Decimal>, Vec<String>) {
     (accounts, unbalanced)
 }
 
-fn trial_balance(date: &str, bank: &str, capital: &str, cost: &str, payables: &str) -> String {
+fn trial_balance(date: &str, bank_cr: &str, bank: &str, cost: &str, payables: &str) -> String {
     format!(
         "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n\
-         {date},Fabricated Studio,Assets,bank,Bank,090,0.00,0.00,{bank},0.00\n\
-         {date},Fabricated Studio,Equity,capital,Capital,300,0.00,0.00,0.00,{capital}\n\
-         {date},Fabricated Studio,Expenses,cost,Cost,500,0.00,0.00,{cost},0.00\n\
-         {date},Fabricated Studio,Liabilities,payables,Payables,200,0.00,0.00,0.00,{payables}\n"
+         {date},Fabricated Studio,Assets,bank,Bank,090,0.00,{bank_cr},{bank},0.00\n\
+         {date},Fabricated Studio,Equity,capital,Capital,300,0.00,0.00,0.00,1000.00\n\
+         {date},Fabricated Studio,Expenses,cost,Cost,500,{cost},0.00,{cost},0.00\n\
+         {date},Fabricated Studio,Liabilities,payables,Payables,200,0.00,{payables},0.00,{payables}\n"
     )
 }
 
@@ -74,12 +74,12 @@ fn check_close(journals: &str, cost: &str, payables: &str, failures: &[&str]) {
     let output = temp.join("pack");
     fs::write(
         &current,
-        trial_balance("2026-08-31", "960.00", "1000.00", cost, payables),
+        trial_balance("2026-08-31", "40.00", "960.00", cost, payables),
     )
     .unwrap();
     fs::write(
         &prior,
-        trial_balance("2026-07-31", "1000.00", "1000.00", "0.00", "0.00"),
+        trial_balance("2026-07-31", "0.00", "1000.00", "0.00", "0.00"),
     )
     .unwrap();
     fs::write(&subledger_path, subledger).unwrap();
