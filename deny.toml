@@ -21,6 +21,8 @@ allow = [
 exceptions = [
     # These first-party packages declare AGPL for distribution on crates.io.
     { crate = "elizabeth-anne-alexander", allow = ["AGPL-3.0-or-later"] },
+    { crate = "monthly-close-control-plane", allow = ["AGPL-3.0-or-later"] },
+    { crate = "review-ready-gate", allow = ["AGPL-3.0-or-later"] },
     { crate = "xero-trial-balance-export", allow = ["AGPL-3.0-or-later"] },
 ]
 

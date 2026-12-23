@@ -144,9 +144,10 @@ disagree.
 
 | Component | Caller | Trigger | Reusable workflow | `source-directory` | `tag-prefix` | Publisher environment |
 |---|---|---|---|---|---|---|
-| Monthly Close Controls | `release-monthly-close-control-plane.yml` | `monthly-close-control-plane/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: close-control` since the Rust 1.0.0 port (`release-python.yml` before it), and from 1.7.1 the MCP Bundle its own earlier jobs pack as an extra asset | `packages/monthly-close-control-plane` | `monthly-close-control-plane` | none (GitHub release assets only); `pypi` (https://pypi.org/p/monthly-close-control-plane) for the Python releases |
-| Workpaper Review Gate | `release-review-ready-gate.yml` | `review-ready-gate/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: review-ready` since the Rust 1.0.0 port | `packages/review-ready-gate` | `review-ready-gate` | none (GitHub release assets only) |
-| Xero Trial Balance Export | `release-xero-trial-balance-export-native.yml` from 1.0.0 (`release-xero-trial-balance-export.yml` before) | `xero-trial-balance-export/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: export-tb xero-tb-auth` and the CA bundle and licence files as `data-files` from 1.0.0 (`release-python.yml` before the Rust port) | `packages/xero-trial-balance-export` | `xero-trial-balance-export` | none (GitHub release assets only); `pypi-xero-trial-balance-export` (https://pypi.org/p/xero-trial-balance-export) for the Python releases |
+| Monthly Close Controls | `release-monthly-close-control-plane.yml` | `monthly-close-control-plane/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: close-control` since the Rust 1.0.0 port (`release-python.yml` before it), and from 1.7.1 the MCP Bundle its own earlier jobs pack as an extra asset | `packages/monthly-close-control-plane` | `monthly-close-control-plane` | `pypi` (https://pypi.org/p/monthly-close-control-plane) for the Python releases and the final wheels, 1.8.1 |
+| Xero Ledger Review Gate | `release-elizabeth-anne-alexander.yml` | `elizabeth-anne-alexander/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: elizabeth-anne-alexander` since the Rust 1.0.0 port (`release-python.yml` before it) | `packages/elizabeth-anne-alexander` | `elizabeth-anne-alexander` | `pypi-elizabeth-anne-alexander` (https://pypi.org/p/elizabeth-anne-alexander) for the Python releases and the final wheels, 1.0.0 |
+| Workpaper Review Gate | `release-review-ready-gate.yml` | `review-ready-gate/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: review-ready` since the Rust 1.0.0 port | `packages/review-ready-gate` | `review-ready-gate` | `pypi-review-ready-gate` (https://pypi.org/p/review-ready-gate) for the Python releases and the final wheels, 1.4.2 |
+| Xero Trial Balance Export | `release-xero-trial-balance-export.yml` (`release-xero-trial-balance-export-native.yml` for 1.0.0 to 1.0.2) | `xero-trial-balance-export/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: export-tb xero-tb-auth` and the CA bundle and licence files as `data-files` from 1.0.0 (`release-python.yml` before the Rust port) | `packages/xero-trial-balance-export` | `xero-trial-balance-export` | `pypi-xero-trial-balance-export` (https://pypi.org/p/xero-trial-balance-export) for the Python releases and the final wheels, 1.0.3 |
 | Accounting Excel Toolkit | `release-accounting-excel-toolkit.yml` | `accounting-excel-toolkit/v*` tags | `release-archive.yml` with `artifact-stem: accounting-excel-toolkit` | `adapters/accounting-excel-toolkit` | `accounting-excel-toolkit` | none (GitHub release assets only) |
 
 No Python release caller remains. Until their Rust ports, the Python callers uploaded the
@@ -155,6 +156,8 @@ attested distribution (`upload-dist-artifact: true`) and published it from a cal
 source distribution, and used
 `pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33` through a PyPI
 trusted publisher registered against the caller file name and environment.
+The final PyPI releases use the same publishers: `final-pypi-wheels.yml` wraps the released
+executables in wheels, and the caller's `pypi` job uploads them for that one tag.
 The Release Policy pin resolves to its protected `main`. No caller references
 a secret. No component directory carries a `release.yml` of its own.
 

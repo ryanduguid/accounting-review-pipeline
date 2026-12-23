@@ -1,3 +1,20 @@
+# v1.8.1
+
+`close-control` behaves as in 1.8.0: the Rust source is unchanged.
+
+## Added
+
+- This is the project's final PyPI release. `pip install monthly-close-control-plane==1.8.1`
+  installs this release's executable, unchanged, on Linux, macOS and Windows
+  (x86_64 and arm64). It replaces the Python 0.2.0 package, whose
+  `closecontrol` module is gone. Later versions are on GitHub releases.
+- The manifest now allows a crates.io upload. This release does not make one.
+
+## Changed
+
+- Refreshed the package locks and licence notices, including `libc` 0.2.192
+  (#924).
+
 # v1.8.0
 
 ## Added

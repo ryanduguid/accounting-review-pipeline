@@ -1,16 +1,19 @@
-# v1.0.0 (unreleased)
+# v1.0.0
 
-Licence: the Ryan Duguid Public Attribution Licence 1.0 (the FSL-1.1-ALv2 text
-with a public attribution condition, and Apache-2.0 as the future licence)
-replaces MIT. Anyone who redistributes this package or a derivative must keep
-the copyright notices in `NOTICE`. Versions already released stay under MIT.
+Licence: AGPL-3.0-or-later with additional attribution terms under section 7(b)
+replaces MIT; see `LICENSE` and `NOTICE`. Versions already released stay under MIT.
 
 Breaking changes:
 
 - The gate is a standalone Rust binary. The `elizabeth_anne_alexander` Python import is removed; call the `elizabeth-anne-alexander` command, whose subcommands and flags are unchanged.
-- There is no release workflow for 1.0.0 yet, so it cannot be installed with `pip`. Build it with `cargo build --release`. PyPI keeps 0.2.6.
 
-Unchanged: exit codes, stdout and stderr lines, and the `run_id`, `finding_id` and receipt digests, so packs written by 0.2.6 still validate. Output files are byte-identical except the receipt's `code_version` field, which now reads `1.0.0`; validation does not compare it. `tests/differential/differential.py` runs the 0.2.6 package and the binary on the same generated inputs; against Python 3.15 it found no differences in 1,412 cases on Linux and 1,412 on Windows, and the decimal module matched Python 3.11, 3.13, 3.14 and 3.15 on more than 1.2 million operations.
+Added:
+
+- Release archives for Linux, macOS and Windows (x86_64 and arm64) on GitHub Releases, each with the third-party licence notices, SBOMs and signed provenance.
+- `elizabeth-anne-alexander --version` prints `elizabeth-anne-alexander 1.0.0`.
+- This is the project's final PyPI release. `pip install elizabeth-anne-alexander==1.0.0` installs this release's executable, unchanged. Later versions are on GitHub releases.
+
+Unchanged: exit codes, other stdout and stderr lines, and the `run_id`, `finding_id` and receipt digests, so packs written by 0.2.6 still validate. Output files are byte-identical except the receipt's `code_version` field, which now reads `1.0.0`; validation does not compare it. `tests/differential/differential.py` runs the 0.2.6 package and the binary on the same generated inputs; against Python 3.15 it found no differences in 1,412 cases on Linux and 1,412 on Windows, and the decimal module matched Python 3.11, 3.13, 3.14 and 3.15 on more than 1.2 million operations.
 
 Differences from 0.2.6:
 

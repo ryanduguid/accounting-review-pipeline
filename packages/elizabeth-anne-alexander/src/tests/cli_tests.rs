@@ -425,6 +425,22 @@ fn test_a_symbolic_link_to_an_input_is_blocked() {
 }
 
 #[test]
+fn version_names_the_command_and_the_released_version() {
+    let dir = TempDir::new();
+    let env = env(dir.path());
+    let version = run(&env, &["--version"]);
+    assert_eq!((version.code, version.err.as_str()), (0, ""));
+    assert_eq!(
+        version.out,
+        format!(
+            "elizabeth-anne-alexander {}\n",
+            include_str!("../../VERSION").trim_end()
+        )
+    );
+    assert_eq!(run(&env, &["--version", "evaluate"]).code, 2);
+}
+
+#[test]
 fn usage_errors_and_help_match_argparse() {
     let dir = TempDir::new();
     let env = env(dir.path());

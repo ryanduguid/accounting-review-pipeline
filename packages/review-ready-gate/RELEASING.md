@@ -4,8 +4,12 @@ Version 1.0.0 onwards ships the native `review-ready` executable on an immutable
 GitHub Release. The root caller
 [release-review-ready-gate.yml](../../.github/workflows/release-review-ready-gate.yml)
 calls Release Policy's `release-binary.yml` at a pinned commit on an annotated
-`review-ready-gate/vMAJOR.MINOR.PATCH` tag. Nothing is published to PyPI or crates.io
-(`publish = false`). Never build, upload or replace release assets by hand, and
+`review-ready-gate/vMAJOR.MINOR.PATCH` tag. PyPI gets
+[one last version](#final-pypi-release). The workflow uploads nothing to
+crates.io: the manifest's
+`publish = ["crates-io"]` only lets the owner upload the crate by hand from the
+signed tag, following the [crates.io release checks](../../docs/crates-io.md).
+Never build, upload or replace release assets by hand, and
 tag only with the owner's explicit approval for that release.
 
 ## Before tagging
@@ -53,8 +57,8 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     git fetch origin main
-    git tag -a review-ready-gate/v1.4.1 -m "review-ready-gate/v1.4.1" origin/main
-    git push origin review-ready-gate/v1.4.1
+    git tag -a review-ready-gate/v1.4.2 -m "review-ready-gate/v1.4.2" origin/main
+    git push origin review-ready-gate/v1.4.2
     ```
 
 The workflow runs `cargo test --locked` and builds `review-ready` with
@@ -82,6 +86,31 @@ build without either variable, record `unknown`.
 
 If any gate fails, inspect it before touching the tag or draft. An existing
 release is never replaced; cut a new version instead.
+
+## Final PyPI release
+
+1.4.2 is the last version PyPI gets. After the GitHub release is published, the
+caller's `wheels` job verifies the 6 platform archives, and
+[tools/pypi_wheel.py](../../tools/pypi_wheel.py) wraps their executables, byte
+for byte, in wheels. Its `pypi` job then publishes them. PyPI trusts exactly this
+publisher, so keep the file name and environment:
+
+| Field | Value |
+| --- | --- |
+| Repository | `ryanduguid/accounting-review-pipeline` |
+| Workflow | `release-review-ready-gate.yml` |
+| Environment | `pypi-review-ready-gate` |
+
+Both jobs run only for `review-ready-gate/v1.4.2`; a dry run and every later tag skip
+them. Before tagging, check that the environment exists and prints
+`review-ready-gate/v*`:
+
+```bash
+gh api repos/ryanduguid/accounting-review-pipeline/environments/pypi-review-ready-gate/deployment-branch-policies --jq '.branch_policies[].name'
+```
+
+If the `pypi` job fails, the GitHub release stands: fix the cause and re-run the
+failed job within 7 days, whilst its wheels are kept.
 
 ## Third-party licence notices
 
@@ -150,7 +179,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=review-ready-gate/v1.4.1
+tag=review-ready-gate/v1.4.2
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#review-ready-gate/v}"
 asset="review-ready-gate-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
@@ -194,4 +223,4 @@ records. Do not move or reuse them. Standalone releases through `v0.1.1` came
 from the retired `workpaper-review-gate` repository; namespaced Python releases
 came from Accounting Review Pipeline. The protected `v0.1.0` tag failed before
 publication and must not be reused. Once published, the native 1.0.0 release
-supersedes 0.3.0, the last Python release on PyPI.
+supersedes 0.3.0, the last Python release on PyPI; 1.4.2 is the last release there.

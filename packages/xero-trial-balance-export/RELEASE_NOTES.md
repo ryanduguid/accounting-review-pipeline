@@ -1,3 +1,29 @@
+# v1.0.3
+
+`export-tb` and `xero-tb-auth` behave as in 1.0.2: the Rust source is unchanged.
+
+## Added
+
+- This is the project's final PyPI release. `pip install xero-trial-balance-export==1.0.3`
+  installs this release's executable, unchanged, on Linux, macOS and Windows
+  (x86_64 and arm64). It replaces the Python 0.1.15 package, whose
+  `auth`, `export_tb`, `token_store` and `xero_client` modules are gone. Later versions are on GitHub releases and crates.io.
+
+## Changed
+
+- Refreshed the package locks and licence notices, including `tokio` 1.55.0 and
+  `libc` 0.2.192 (#924).
+- The release caller is `release-xero-trial-balance-export.yml` again, the file
+  name PyPI trusts. 1.0.0 to 1.0.2 came from
+  `release-xero-trial-balance-export-native.yml`.
+
+## Install
+
+- Download the archive for your platform from the `xero-trial-balance-export/v1.0.3` GitHub release and verify it as [RELEASING.md](RELEASING.md#verify-a-release) describes, then replace both commands on your PATH. `export-tb --version` prints `export-tb 1.0.3`.
+- Or run `pip install xero-trial-balance-export==1.0.3`. Coming from the Python 0.1.15, run `xero-tb-auth` once afterwards: the export now also needs the read-only `accounting.settings.read` scope.
+- Once [crates.io](https://crates.io/crates/xero-trial-balance-export) lists 1.0.3, `cargo install --locked xero-trial-balance-export --version 1.0.3` builds and installs both commands.
+- The token cache, `.env` settings and CSV and manifest formats carry over from 1.0.2 unchanged.
+
 # v1.0.2
 
 Version 1.0.2 hardens the native HTTP client transport boundary in `export-tb` and `xero-tb-auth`.

@@ -25,8 +25,8 @@ These repository-wide rules apply everywhere:
   Python component importable from every other; that is a convenience for tests, not a
   licence to depend on a sibling. The owner made one exception on 11 October 2026: the
   Xero Ledger Review Gate became a Rust binary in 1.0.0 and has no Python import package;
-  its command, exit codes and file formats are unchanged. It has no release caller until a
-  Rust release path is approved; 0.2.6 stays the released Python distribution on PyPI.
+  its command, exit codes and file formats are unchanged. Its release caller publishes the
+  `elizabeth-anne-alexander` executable through `release-binary.yml`.
   The owner authorised the same binary-only major-version exception for evatt
   1.0.0 on 13 October 2026. Its Python import and map-writing facility are removed;
   its CLI contracts remain, with the documented version and failure-path changes.
@@ -36,9 +36,9 @@ These repository-wide rules apply everywhere:
   1.0.0: its Rust commands retain the CSV and token-cache contracts, and the
   Python import API is removed. Its release caller publishes the `export-tb`
   and `xero-tb-auth` executables through `release-binary.yml`, which uploads
-  nothing to crates.io or PyPI. A crates.io upload is made by hand from the
+  nothing to crates.io. A crates.io upload is made by hand from the
   signed tag only after the owner approves it, following `docs/crates-io.md`;
-  1.0.0 was uploaded that way. No PyPI upload is approved.
+  1.0.0 was uploaded that way.
   The same approved binary-only exception applies to Workpaper Review Gate
   1.0.0. Its Python runtime and import API are removed; its native commands
   retain the readiness and file contracts, with documented parser and diagnostic
@@ -56,6 +56,11 @@ These repository-wide rules apply everywhere:
   the Excel adapter's Python tools and import APIs. Native commands preserve
   file and status contracts with documented diagnostic differences; the source
   archive moved to 1.0.0 with these ports.
+- The owner approved one final PyPI release of 4 components on 23 December 2026: Monthly
+  Close Controls 1.8.1, Workpaper Review Gate 1.4.2, the Xero exporter 1.0.3 and the Xero
+  Ledger Review Gate 1.0.0. Each caller's last 2 jobs wrap that release's executables in
+  wheels and publish them, for that tag only. No later PyPI upload is approved, and PyPI
+  trusts those caller file names and environments, so do not rename them before then.
 - The root `pyproject.toml`, `uv.lock` and `justfile` are a development entrypoint only.
   The root is a virtual uv workspace: it declares no package, no version and no runtime
   dependency, and publishes nothing. Do not add a root distribution, shared runtime library,
@@ -65,8 +70,7 @@ These repository-wide rules apply everywhere:
   use their own `Cargo.lock`. Update the owning lock after dependency changes.
 - Only workflows under the root `.github/workflows/` are active. Components carry no
   `.github/` directory; the subtree merge commits recorded in IMPORTS.md hold the imported ones.
-- Release only through the root callers `.github/workflows/release-<component>.yml`
-  (`release-xero-trial-balance-export-native.yml` for the exporter) on a
+- Release only through the root callers `.github/workflows/release-<component>.yml` on a
   namespaced annotated tag `<component>/vMAJOR.MINOR.PATCH`, never through a nested
   `release.yml`. One tag publishes exactly one component.
 - Never commit client data, workpapers, credentials, tokens, generated review packs,

@@ -839,6 +839,11 @@ fn run_validate(
 /// `main(argv)`: the process exit code.
 pub fn main(args: &[String], env: &Env, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let prog = "elizabeth-anne-alexander";
+    // The release workflow and installers identify an executable by this line. As in
+    // the sibling commands, the help text keeps the Python release's wording.
+    if args == ["--version"] {
+        return i32::from(writeln!(stdout, "{prog} {}", crate::VERSION).is_err());
+    }
     let parsed = match parse(prog, args) {
         Ok(parsed) => parsed,
         // argparse's _print_message ignores an OSError from either stream.

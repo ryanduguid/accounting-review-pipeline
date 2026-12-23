@@ -43,7 +43,7 @@ error. `review`, `workbench`, `reconcile`, `drivers`, `render`, `demo`,
 so they are not tools: run them yourself, then let the assistant read the
 result.
 
-Check the argument names in each call. In 1.8.0 the server ignores an argument
+Check the argument names in each call. In 1.8.1 the server ignores an argument
 the tool does not declare, although the tool's schema disallows it. A misspelt
 optional file is therefore left out without an error: `bas` called with
 `payrol` instead of `payroll` runs without the payroll register and lists W1

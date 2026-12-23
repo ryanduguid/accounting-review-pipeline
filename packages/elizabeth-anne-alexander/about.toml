@@ -1,0 +1,22 @@
+# cargo-about configuration for data/THIRD-PARTY-LICENSES.txt: the licence
+# texts and copyright notices of the crates the executables are built from
+# for the 6 native release targets, followed by musl's COPYRIGHT from
+# about.hbs. RELEASING.md gives the command; CI fails when the committed file
+# differs from its output.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# This crate's own terms are in LICENSE and NOTICE.
+private = { ignore = true, registries = ["crates-io"] }
+# Every crate here offers MIT, alone or as a choice, so no other licence is
+# accepted.
+accepted = [
+    "MIT",
+]

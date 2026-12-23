@@ -234,12 +234,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - artifact-stem: elizabeth-anne-alexander
+            binary: elizabeth-anne-alexander
+            crate-registry: crates-io
           - artifact-stem: monthly-close-control-plane
             binary: close-control
-            crate-registry: none
+            crate-registry: crates-io
           - artifact-stem: review-ready-gate
             binary: review-ready
-            crate-registry: none
+            crate-registry: crates-io
           - artifact-stem: xero-trial-balance-export
             binary: export-tb xero-tb-auth
             crate-registry: crates-io
@@ -893,7 +896,8 @@ jobs:
                      "packages/evatt/tools/gen_unicode_tables.py",
                      "packages/evatt/tools/gen_patterns.py",
                      "packages/evatt/tools/gen_unicode_cases.py",
-                     "packages/evatt/tools/record_python_tests.py",)
+                     "packages/evatt/tools/record_python_tests.py",
+                     "tools/pypi_wheel.py",)
           tracked = subprocess.check_output(["git", "ls-files", "--", "*.py"], text=True).splitlines()
           maintained = {name for name in tracked if "tests" not in Path(name).parts}
           if set(sources) != maintained:
