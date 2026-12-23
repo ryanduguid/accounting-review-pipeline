@@ -17,11 +17,15 @@ jobs:
     timeout-minutes: 15
     env:
       TOOLS: >-
-        monthly-close-control-plane==1.8.1:close-control
-        review-ready-gate==1.4.2:review-ready
-        xero-trial-balance-export==1.0.3:export-tb
-        xero-trial-balance-export==1.0.3:xero-tb-auth
-        elizabeth-anne-alexander==1.0.0:elizabeth-anne-alexander
+        monthly-close-control-plane==1.9.0:close-control
+        payday-super-checker==1.0.2:payday-super-check
+        gst-review==1.2.1:gst-review
+        the-exchequer-tally==1.0.3:the-exchequer-tally
+        the-wip-tally==1.0.2:wip-tally
+        lodgment-calendar==1.0.3:lodgment-calendar
+        div7a-loan-review==1.0.2:div7a-loan-review
+        ato-benchmark-compare==1.0.3:ato-benchmark-compare
+        solomons-sword==1.1.2:solomons-sword
     steps:
       - name: Install each pinned release from PyPI and run it
         shell: bash
@@ -40,7 +44,13 @@ jobs:
             [ "$got" = "$cmd $want" ]
           done
           rc=0; $bin/close-control demo --output out > demo.txt || rc=$?
-          sed -n 1p demo.txt; [ "$rc" = 2 ] && grep -q '^close-control: REVIEW; 8 exception' demo.txt
+          sed -n 1p demo.txt; [ "$rc" = 2 ] && grep -q '^close-control: REVIEW; 9 exception' demo.txt
+          $bin/the-exchequer-tally bre-test --fy 2025 --turnover 4500000 --assessable 800000 --passive 120000 > o.txt; grep -q 'Applicable Tax Rate: *25.0%' o.txt
+          $bin/ato-benchmark-compare show "Bakeries and hot bread shops" > o.txt; grep -q 'Rent to turnover *5% to 8%' o.txt
+          $bin/solomons-sword s100a-check --beneficiary "Adult Child" --amount 40000 --adult-child --pre-18-expenses > o.txt || true; grep -q 'HIGH RISK' o.txt
+          $bin/div7a-loan-review rate --year 2025-26 > o.txt; grep -q '0[.]0837' o.txt
+          echo '{"obligation":"ias","entity_type":"trust","financial_year":"2026-27","channel":"self","reporting_cycle":"monthly","holidays_complete_until":"2027-09-30"}' | $bin/lodgment-calendar due-dates > o.txt; grep -q '2026-08-21' o.txt
+          echo 'the sample answers are right'
           SH
           case "$RUNNER_OS" in Windows) py=python ;; *) py=python3 ;; esac
           bash check.sh "$py"
