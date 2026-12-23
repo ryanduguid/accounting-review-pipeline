@@ -5,8 +5,8 @@ The owner approved the native route for 1.0.0: from 1.0.0 the `export-tb` and
 [release-xero-trial-balance-export.yml](../../.github/workflows/release-xero-trial-balance-export.yml)
 calls Release Policy's `release-binary.yml`, which signs the release provenance, at a
 pinned commit on an annotated `xero-trial-balance-export/vMAJOR.MINOR.PATCH` tag.
-That file name is the one PyPI trusts for the [final PyPI release](#final-pypi-release);
 1.0.0 to 1.0.2 came from `release-xero-trial-balance-export-native.yml`.
+The PyPI project is archived and takes no more uploads; 1.0.3 is its last version.
 The manifest keeps `publish = ["crates-io"]`, so the caller declares
 `crate-registry: crates-io`, but the workflow only checks that declaration and
 uploads nothing to crates.io. 1.0.0 was uploaded to crates.io by hand
@@ -150,31 +150,6 @@ the embedded dependency lists against RustSec, then publishes 17 assets:
 If any gate fails, inspect it before touching the tag or draft. Never move,
 delete or reuse a protected release tag; cut a new version instead.
 
-## Final PyPI release
-
-1.0.3 is the last version PyPI gets. After the GitHub release is published, the
-caller's `wheels` job verifies the 6 platform archives, and
-[tools/pypi_wheel.py](../../tools/pypi_wheel.py) wraps their executables, byte
-for byte, in wheels. Its `pypi` job then publishes them. PyPI trusts exactly this
-publisher, so keep the file name and environment:
-
-| Field | Value |
-| --- | --- |
-| Repository | `ryanduguid/accounting-review-pipeline` |
-| Workflow | `release-xero-trial-balance-export.yml` |
-| Environment | `pypi-xero-trial-balance-export` |
-
-Both jobs run only for `xero-trial-balance-export/v1.0.3`; a dry run and every later tag skip
-them. Before tagging, check that the environment exists and prints
-`xero-trial-balance-export/v*`:
-
-```bash
-gh api repos/ryanduguid/accounting-review-pipeline/environments/pypi-xero-trial-balance-export/deployment-branch-policies --jq '.branch_policies[].name'
-```
-
-If the `pypi` job fails, the GitHub release stands: fix the cause and re-run the
-failed job within 7 days, whilst its wheels are kept.
-
 ## Verify a release
 
 Download an explicit tag and target, never `latest`. The signer digest comes
@@ -314,9 +289,8 @@ Every future release tag must point to a commit reachable from protected `main`.
 The workflow runs the locked test suite, builds the wheel and source
 distribution once, generates an SPDX 2.3 SBOM for the wheel and `SHA256SUMS`,
 records GitHub provenance and an SBOM attestation, then publishes the completed
-draft. The caller's `pypi` job then publishes that exact wheel and source
-distribution to PyPI through the `pypi-xero-trial-balance-export` environment and
-trusted publisher. Releases through v0.1.6 were source archives; from v0.1.7 the
+draft. The caller's `pypi` job, since removed, then published that exact wheel and
+source distribution to PyPI. Releases through v0.1.6 were source archives; from v0.1.7 the
 release assets are the wheel and source distribution.
 
 The authenticated release inventory must prove that no release or draft already uses the tag. The workflow creates the candidate as a draft, finds that draft through the all-releases API, and addresses it only by release ID. Before publication it verifies the exact notes, asset names and digests, then rechecks that the remote annotated tag and `main` still peel to the tested workflow commit. After publication it checks immutability, latest-release classification, digests and every release attestation. A failure after draft creation leaves that draft for deliberate inspection; an earlier failure may leave no draft, as v0.1.2 demonstrated. Query the authenticated release inventory, preserve the failed tag and do not replace or rerun blindly. The immediate pre-publication check narrows, but cannot make atomic, the residual race with a concurrent merge to `main`; do not merge other work during a release run, and rely on the no-bypass tag ruleset to prevent tag movement.

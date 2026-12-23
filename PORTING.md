@@ -41,10 +41,6 @@ This repository retains a small set of Python and PowerShell scripts alongside i
 
 These generator scripts read CPython's frozen `unicodedata` database, internal `re._parser` AST and 0.2.0 test records to emit deterministic Rust lookup tables and test fixtures.
 
-### Final PyPI releases
-
-- `tools/pypi_wheel.py`: writes the 4 final PyPI wheels from released executables with the standard library alone. Remove it, `tests/test_pypi_wheel.py`, `.github/workflows/final-pypi-wheels.yml` and the callers' `wheels` and `pypi` jobs once all 4 are published.
-
 ### Differential oracles and test suites (`tests/`)
 
 Python files under `tests/` and component `tests/` directories are test suites and frozen migration oracles, excluded from production builds and from the maintained source inventory check in `.github/workflows/ci.yml`.

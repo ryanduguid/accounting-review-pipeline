@@ -56,11 +56,10 @@ These repository-wide rules apply everywhere:
   the Excel adapter's Python tools and import APIs. Native commands preserve
   file and status contracts with documented diagnostic differences; the source
   archive moved to 1.0.0 with these ports.
-- The owner approved one final PyPI release of 4 components on 23 December 2026: Monthly
-  Close Controls 1.9.0 (which follows 1.8.1), Workpaper Review Gate 1.4.2, the Xero
-  exporter 1.0.3 and the Xero Ledger Review Gate 1.0.0. Each caller's last 2 jobs wrap
-  that release's executables in wheels and publish them, for that tag only. No later PyPI upload is approved, and PyPI
-  trusts those caller file names and environments, so do not rename them before then.
+- The owner archived the PyPI projects of 4 components on 24 December 2026, after their final
+  releases there: Monthly Close Controls 1.9.0, Workpaper Review Gate 1.4.2, the Xero exporter
+  1.0.3 and the Xero Ledger Review Gate 1.0.0. They take no more uploads, so no release caller
+  has a PyPI job. Releases continue on GitHub.
 - The root `pyproject.toml`, `uv.lock` and `justfile` are a development entrypoint only.
   The root is a virtual uv workspace: it declares no package, no version and no runtime
   dependency, and publishes nothing. Do not add a root distribution, shared runtime library,

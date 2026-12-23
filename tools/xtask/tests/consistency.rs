@@ -359,7 +359,6 @@ fn every_release_caller_requires_its_component_checks() {
     for (filename, expected) in REQUIRED {
         let text = read(&workflows().join(filename));
         let job = text.split_once("\n  release:\n").expect("release job").1;
-        let job = job.split_once("\n  wheels:").map_or(job, |(head, _)| head);
         let mut actual = required_checks(job);
         let mut unique = actual.clone();
         unique.sort();
@@ -435,9 +434,9 @@ fn native_callers_use_the_binary_release_family() {
         let mut names: Vec<&str> = jobs.keys().map(String::as_str).collect();
         names.sort_unstable();
         let expected: &[&str] = if bundled {
-            &["bundle", "executable", "pypi", "release", "wheels"]
+            &["bundle", "executable", "release"]
         } else {
-            &["pypi", "release", "wheels"]
+            &["release"]
         };
         assert_eq!(names, expected, "{component}");
         let job = &jobs["release"];
@@ -577,7 +576,7 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     );
     assert_eq!(document["permissions"], json!({"contents": "read"}));
     let jobs = document["jobs"].as_object().expect("jobs");
-    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["pypi", "release", "wheels"]);
+    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["release"]);
     let job = &jobs["release"];
     let permissions = json!({"actions": "read", "attestations": "write", "contents": "write", "id-token": "write"});
     assert_eq!(job["permissions"], permissions);
@@ -615,48 +614,6 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
         assert!(bins.contains(&binary), "{binary}");
     }
     crate_documents(component, &krate, version);
-}
-
-/// PyPI trusts each caller's file name and environment, and gets one version of each
-/// project, so its jobs run for that tag alone and only the upload can mint a token.
-#[test]
-fn final_pypi_jobs_run_for_one_tag_and_only_publish() {
-    let pinned = Regex::new("^(actions/download-artifact|pypa/gh-action-pypi-publish)@[0-9a-f]{40}$").unwrap();
-    for (component, version, environment) in [
-        ("elizabeth-anne-alexander", "1.0.0", "pypi-elizabeth-anne-alexander"),
-        ("monthly-close-control-plane", "1.9.0", "pypi"),
-        ("review-ready-gate", "1.4.2", "pypi-review-ready-gate"),
-        ("xero-trial-balance-export", "1.0.3", "pypi-xero-trial-balance-export"),
-    ] {
-        let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
-        assert_eq!(
-            document["jobs"]["wheels"],
-            json!({
-                "if": format!("github.ref == 'refs/tags/{component}/v{version}'"),
-                "needs": "release",
-                "permissions": {"attestations": "read", "contents": "read"},
-                "uses": "./.github/workflows/final-pypi-wheels.yml",
-            }),
-            "{component}"
-        );
-        let publish = &document["jobs"]["pypi"];
-        assert_eq!(publish["needs"], "wheels", "{component}");
-        assert_eq!(publish["if"], Value::Null, "{component}");
-        assert_eq!(publish["permissions"], json!({"id-token": "write"}), "{component}");
-        let url = format!("https://pypi.org/p/{component}");
-        assert_eq!(publish["environment"], json!({"name": environment, "url": url}));
-        // The job holding the token checks out and builds nothing.
-        let uses: Vec<&str> = publish["steps"]
-            .as_array()
-            .expect("steps")
-            .iter()
-            .filter_map(|step| step["uses"].as_str())
-            .collect();
-        assert!(
-            uses.len() == 2 && uses.iter().all(|step| pinned.is_match(step)),
-            "{uses:?}"
-        );
-    }
 }
 
 /// Every release workflow that takes a manual dispatch does so for a dry run, as

@@ -896,8 +896,7 @@ jobs:
                      "packages/evatt/tools/gen_unicode_tables.py",
                      "packages/evatt/tools/gen_patterns.py",
                      "packages/evatt/tools/gen_unicode_cases.py",
-                     "packages/evatt/tools/record_python_tests.py",
-                     "tools/pypi_wheel.py",)
+                     "packages/evatt/tools/record_python_tests.py",)
           tracked = subprocess.check_output(["git", "ls-files", "--", "*.py"], text=True).splitlines()
           maintained = {name for name in tracked if "tests" not in Path(name).parts}
           if set(sources) != maintained:
