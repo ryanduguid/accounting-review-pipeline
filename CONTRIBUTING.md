@@ -85,6 +85,13 @@ checkout.
 
 For a potential security vulnerability follow `SECURITY.md`.
 
+## Weekly release rehearsal
+
+`weekly-release-rehearsal.yml` dry-runs each Rust binary release on `main` every week,
+and by hand, one at a time. A dry run builds, tests and attests every platform's
+executables and publishes nothing. The rehearsal fails with a list of the releases that
+did not pass. When you add a binary release, add its workflow to that list.
+
 ## Required CI results
 
 Branch protection requires up-to-date branches (`strict`) and one aggregate

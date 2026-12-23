@@ -1,0 +1,78 @@
+name: Weekly release rehearsal
+
+# Starts the dry run of each release workflow below on main, one at a time, and
+# fails with a list of those that did not pass. A dry run builds, tests, attests
+# and verifies, but creates no tag or release and uploads to no registry.
+# accounting-excel-toolkit is absent because Release Policy's source-archive
+# release has no dry run.
+# GitHub tells whoever last changed the schedule when a scheduled run fails.
+
+on:
+  schedule:
+    # Weekly, Saturdays 12:37 UTC, away from the other scheduled checks.
+    - cron: "37 12 * * 6"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    name: dry-run each release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      actions: write # Start each dry run and read its result.
+      contents: read # Read main's head.
+    steps:
+      - name: Dry-run each release workflow in turn
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOWS: |
+            release-elizabeth-anne-alexander.yml
+            release-monthly-close-control-plane.yml
+            release-review-ready-gate.yml
+            release-xero-trial-balance-export.yml
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          api() { gh api -H "X-GitHub-Api-Version: 2026-03-10" "$@"; }
+          main_head() { api "$repo/git/ref/heads/main" --jq .object.sha; }
+          # A release waits only 10 minutes for main's checks, which take longer.
+          main_settled() {
+            sha="$(main_head)" || return 1
+            pending="$(api "$repo/actions/runs?head_sha=$sha&branch=main&event=push&per_page=100" \
+              --jq '[.workflow_runs[] | select(.status != "completed")] | length')" || return 1
+            [ "$pending" = 0 ]
+          }
+          # One at a time: the dry runs share a concurrency group, in which
+          # GitHub cancels a waiting job when another arrives.
+          failed=()
+          for workflow in $WORKFLOWS; do
+            for attempt in 1 2; do
+              until main_settled; do sleep 60; done
+              result="could not be started"
+              if id="$(api -X POST "$repo/actions/workflows/$workflow/dispatches" \
+                -f ref=main --jq .workflow_run_id)"; then
+                until conclusion="$(api "$repo/actions/runs/$id" \
+                  --jq 'select(.status == "completed").conclusion')" && [ -n "$conclusion" ]; do
+                  sleep 60
+                done
+                result="$conclusion $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
+              fi
+              echo "$workflow, attempt $attempt: $result"
+              # A merge during a dry run can stop it, so only then try again.
+              if [[ "$result" == "success "* || "$(main_head)" == "$sha" ]]; then break; fi
+            done
+            [[ "$result" == "success "* ]] || failed+=("- $workflow: $result")
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            printf '%s\n' "These release dry runs did not pass:" "${failed[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Every release dry run passed." | tee -a "$GITHUB_STEP_SUMMARY"
