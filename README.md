@@ -239,9 +239,9 @@ evatt 0.2.0 was released on GitHub only, never on PyPI.
 
 Xero exporter 1.0.3, Workpaper Review Gate 1.4.2, Monthly Close Controls 1.9.0 and the
 ledger review gate 1.0.0 are the final PyPI releases. Their wheels hold the GitHub release's
-executables, unchanged, and no Python modules. The PyPI versions before them (up to 0.1.15,
-0.3.0, 0.2.0 and 0.2.6) are Python distributions that predate the native commands documented
-here. Later versions are not published to PyPI.
+executables, unchanged, and no Python modules, as does Monthly Close Controls 1.8.1. The
+earlier PyPI versions (up to 0.1.15, 0.3.0, 0.2.0 and 0.2.6) are Python distributions that
+predate the native commands documented here. Later versions are not published to PyPI.
 
 ## Contract
 

@@ -43,7 +43,7 @@ pub fn describe(control: Control) -> (&'static str, &'static str, &'static str) 
         ),
         Control::YtdRollforward => (
             "every review; compares figures when the prior file is the previous month-end in the same Australian financial year",
-            "for every account, prior YTD net balance plus this month's Debit less Credit equals the current YTD net balance to the cent; otherwise raises REVIEW and names ytd_rollforward under controls_not_run",
+            "for every account, prior YTD net balance plus this month's Debit less Credit equals the current YTD net balance to the cent; when the prior file is not that month-end, raises REVIEW and names ytd_rollforward under controls_not_run",
             "double-entry continuity within 1 Australian financial year, 1 July to 30 June (README 'Controls')",
         ),
         Control::AccountMetadata => (

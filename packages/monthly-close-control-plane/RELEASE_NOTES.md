@@ -3,7 +3,7 @@
 ## Added
 
 - `monthly_movement` review control: compares each account's current monthly movement (`Debit - Credit`) with the prior file's, in every `Section` except `Assets`, `Liabilities` and `Equity`, using the configured absolute and percentage variance thresholds, testing nil prior movements on the absolute threshold alone (`n/a (prior period zero)`) and raising `REVIEW` with a drafted client query when the movement rises, falls, changes sign or stops by at least those thresholds.
-- `ytd_rollforward` review control: checks, when the prior file is the previous month-end in the same Australian financial year, that every account's prior `YTDDebit - YTDCredit` plus current `Debit - Credit` equals its current `YTDDebit - YTDCredit` to the cent, drafting a client query for each account-level difference; otherwise raises a file-level `REVIEW` exception and names `ytd_rollforward` under `controls_not_run` (with `--require-control ytd_rollforward` reporting `failed`).
+- `ytd_rollforward` review control: checks, when the prior file is the previous month-end in the same Australian financial year, that every account's prior `YTDDebit - YTDCredit` plus current `Debit - Credit` equals its current `YTDDebit - YTDCredit` to the cent, drafting a client query for each account-level difference; when the prior file is not that month-end, raises a file-level `REVIEW` exception and names `ytd_rollforward` under `controls_not_run` (with `--require-control ytd_rollforward` reporting `failed`).
 - This is the project's final PyPI release. `pip install monthly-close-control-plane==1.9.0`
   installs this release's executable, unchanged, on Linux, macOS and Windows (x86_64 and
   arm64). Later versions are on GitHub Releases and crates.io.
@@ -13,7 +13,7 @@
 
 - `close-control rules list` and the MCP `rules` tool now list `monthly_movement` and `ytd_rollforward` in control order.
 - `install.sh` and `install.ps1` default to `1.9.0`.
-- `close-control mcp-serve` refuses an argument the tool does not declare and names it.
+- `close-control mcp` refuses an argument the tool does not declare and names it.
 
 # v1.8.1
 
