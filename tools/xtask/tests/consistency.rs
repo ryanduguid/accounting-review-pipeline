@@ -172,7 +172,7 @@ fn pin_set() -> BTreeSet<String> {
 
 #[test]
 fn every_release_caller_pins_a_full_commit() {
-    assert_eq!(caller_pins().len(), 4, "{:?}", caller_pins());
+    assert_eq!(caller_pins().len(), 5, "{:?}", caller_pins());
 }
 
 #[test]
@@ -187,10 +187,7 @@ fn readme_names_the_pins_the_callers_run() {
         .collect();
     assert_eq!(named, pin_set());
     for (workflow, _) in caller_pins() {
-        let component = workflow
-            .trim_start_matches("release-")
-            .trim_end_matches(".yml")
-            .trim_end_matches("-native");
+        let component = workflow.trim_start_matches("release-").trim_end_matches(".yml");
         assert!(section.contains(&format!("`{component}/v*`")), "{component}");
     }
 }
@@ -243,10 +240,7 @@ fn releasing_recipes_name_the_current_version() {
     for recipe in recipes() {
         let directory = recipe.parent().expect("parent");
         let component = directory.file_name().expect("name").to_string_lossy();
-        if !["", "-native"]
-            .iter()
-            .any(|suffix| workflows().join(format!("release-{component}{suffix}.yml")).exists())
-        {
+        if !workflows().join(format!("release-{component}.yml")).exists() {
             continue;
         }
         let text = read(&recipe);
@@ -261,7 +255,7 @@ fn releasing_recipes_name_the_current_version() {
         assert_eq!(&tag[2], version, "{component}");
         checked += 1;
     }
-    assert_eq!(checked, 4);
+    assert_eq!(checked, 5);
 }
 
 // ---- Release callers: required checks and push runs ----
@@ -269,7 +263,7 @@ fn releasing_recipes_name_the_current_version() {
 /// Component jobs from successful main-branch runs, plus aggregates that require
 /// every job in their workflow to succeed; never a skip-tolerant aggregate gate.
 /// Review the list when a component's CI contract changes.
-const REQUIRED: [(&str, &[&str]); 4] = [
+const REQUIRED: [(&str, &[&str]); 5] = [
     (
         "release-accounting-excel-toolkit.yml",
         &[
@@ -280,6 +274,18 @@ const REQUIRED: [(&str, &[&str]); 4] = [
             ".github/workflows/ci.yml: adapters/accounting-excel-toolkit / rust (windows-latest)",
             ".github/workflows/joined-conformance.yml: verify",
             ".github/workflows/codeql.yml: Analyze Python",
+            ".github/workflows/codeql.yml: codeql-gates",
+        ],
+    ),
+    (
+        "release-elizabeth-anne-alexander.yml",
+        &[
+            ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
+            ".github/workflows/ci.yml: dependency-audit",
+            ".github/workflows/ci.yml: packages/elizabeth-anne-alexander / rust (ubuntu-latest)",
+            ".github/workflows/ci.yml: packages/elizabeth-anne-alexander / rust (windows-latest)",
+            ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/codeql.yml: Analyze Rust",
             ".github/workflows/codeql.yml: codeql-gates",
         ],
     ),
@@ -309,7 +315,7 @@ const REQUIRED: [(&str, &[&str]); 4] = [
         ],
     ),
     (
-        "release-xero-trial-balance-export-native.yml",
+        "release-xero-trial-balance-export.yml",
         &[
             ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
             ".github/workflows/ci.yml: dependency-audit",
@@ -353,7 +359,7 @@ fn every_release_caller_requires_its_component_checks() {
     for (filename, expected) in REQUIRED {
         let text = read(&workflows().join(filename));
         let job = text.split_once("\n  release:\n").expect("release job").1;
-        let job = job.split_once("\n  pypi:").map_or(job, |(head, _)| head);
+        let job = job.split_once("\n  wheels:").map_or(job, |(head, _)| head);
         let mut actual = required_checks(job);
         let mut unique = actual.clone();
         unique.sort();
@@ -405,7 +411,8 @@ fn no_release_caller_builds_python() {
 // ---- Native release callers and their crates ----
 
 /// Component directory leaf and the Cargo binary its release ships.
-const NATIVE: [(&str, &str); 2] = [
+const NATIVE: [(&str, &str); 3] = [
+    ("elizabeth-anne-alexander", "elizabeth-anne-alexander"),
     ("monthly-close-control-plane", "close-control"),
     ("review-ready-gate", "review-ready"),
 ];
@@ -428,9 +435,9 @@ fn native_callers_use_the_binary_release_family() {
         let mut names: Vec<&str> = jobs.keys().map(String::as_str).collect();
         names.sort_unstable();
         let expected: &[&str] = if bundled {
-            &["bundle", "executable", "release"]
+            &["bundle", "executable", "pypi", "release", "wheels"]
         } else {
-            &["release"]
+            &["pypi", "release", "wheels"]
         };
         assert_eq!(names, expected, "{component}");
         let job = &jobs["release"];
@@ -547,8 +554,9 @@ fn native_crates_provide_what_the_binary_release_requires() {
             .get("bin")
             .and_then(toml::Value::as_array)
             .map_or(&[][..], Vec::as_slice);
+        // Cargo gives a crate without a [[bin]] one executable, named after the package.
         assert!(
-            bins.iter().any(|item| item["name"].as_str() == Some(binary)),
+            binary == component || bins.iter().any(|item| item["name"].as_str() == Some(binary)),
             "{component}: {binary}"
         );
         let toolchain = toml_file(&krate.join("rust-toolchain.toml"));
@@ -562,15 +570,14 @@ fn native_crates_provide_what_the_binary_release_requires() {
 #[test]
 fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     let component = "xero-trial-balance-export";
-    // Not release-{component}.yml: that name was the Python release's PyPI publishing identity.
-    let document = yaml_file(&workflows().join(format!("release-{component}-native.yml")));
+    let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
     assert_eq!(
         document["on"],
         json!({"push": {"tags": [format!("{component}/v*")]}, "workflow_dispatch": null})
     );
     assert_eq!(document["permissions"], json!({"contents": "read"}));
     let jobs = document["jobs"].as_object().expect("jobs");
-    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["release"]);
+    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["pypi", "release", "wheels"]);
     let job = &jobs["release"];
     let permissions = json!({"actions": "read", "attestations": "write", "contents": "write", "id-token": "write"});
     assert_eq!(job["permissions"], permissions);
@@ -608,6 +615,48 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
         assert!(bins.contains(&binary), "{binary}");
     }
     crate_documents(component, &krate, version);
+}
+
+/// PyPI trusts each caller's file name and environment, and gets one version of each
+/// project, so its jobs run for that tag alone and only the upload can mint a token.
+#[test]
+fn final_pypi_jobs_run_for_one_tag_and_only_publish() {
+    for (component, version, environment) in [
+        ("elizabeth-anne-alexander", "1.0.0", "pypi-elizabeth-anne-alexander"),
+        ("monthly-close-control-plane", "1.8.1", "pypi"),
+        ("review-ready-gate", "1.4.2", "pypi-review-ready-gate"),
+        ("xero-trial-balance-export", "1.0.3", "pypi-xero-trial-balance-export"),
+    ] {
+        let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
+        assert_eq!(
+            document["jobs"]["wheels"],
+            json!({
+                "if": format!("github.ref == 'refs/tags/{component}/v{version}'"),
+                "needs": "release",
+                "permissions": {"attestations": "read", "contents": "read"},
+                "uses": "./.github/workflows/final-pypi-wheels.yml",
+            }),
+            "{component}"
+        );
+        let publish = &document["jobs"]["pypi"];
+        assert_eq!(publish["needs"], "wheels", "{component}");
+        assert_eq!(publish["if"], Value::Null, "{component}");
+        assert_eq!(publish["permissions"], json!({"id-token": "write"}), "{component}");
+        let url = format!("https://pypi.org/p/{component}");
+        assert_eq!(publish["environment"], json!({"name": environment, "url": url}));
+        // The job holding the token checks out and builds nothing.
+        let uses: Vec<&str> = publish["steps"]
+            .as_array()
+            .expect("steps")
+            .iter()
+            .filter_map(|step| step["uses"].as_str())
+            .collect();
+        let pinned = Regex::new("^(actions/download-artifact|pypa/gh-action-pypi-publish)@[0-9a-f]{40}$").unwrap();
+        assert!(
+            uses.len() == 2 && uses.iter().all(|step| pinned.is_match(step)),
+            "{uses:?}"
+        );
+    }
 }
 
 /// ci.yml's release-preflight runs the policy's tag-time manifest check on each

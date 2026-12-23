@@ -2,14 +2,14 @@
 
 The owner approved the native route for 1.0.0: from 1.0.0 the `export-tb` and
 `xero-tb-auth` executables ship only on an immutable GitHub Release. The root caller
-[release-xero-trial-balance-export-native.yml](../../.github/workflows/release-xero-trial-balance-export-native.yml)
+[release-xero-trial-balance-export.yml](../../.github/workflows/release-xero-trial-balance-export.yml)
 calls Release Policy's `release-binary.yml`, which signs the release provenance, at a
 pinned commit on an annotated `xero-trial-balance-export/vMAJOR.MINOR.PATCH` tag.
-The caller is not named `release-xero-trial-balance-export.yml`: that file name
-was the Python release's publishing identity and must not be reused.
+That file name is the one PyPI trusts for the [final PyPI release](#final-pypi-release);
+1.0.0 to 1.0.2 came from `release-xero-trial-balance-export-native.yml`.
 The manifest keeps `publish = ["crates-io"]`, so the caller declares
 `crate-registry: crates-io`, but the workflow only checks that declaration and
-uploads nothing to crates.io or PyPI. 1.0.0 was uploaded to crates.io by hand
+uploads nothing to crates.io. 1.0.0 was uploaded to crates.io by hand
 from its signed tag with the owner's approval; a later version is uploaded the
 same way, only after the owner approves it. Each native release needs
 the owner's approval of its route, version and commit. Never build, upload or
@@ -104,7 +104,7 @@ apply step 4.
 4. Rehearse the release from `main` with a dry run:
 
     ```bash
-    gh workflow run release-xero-trial-balance-export-native.yml --repo ryanduguid/accounting-review-pipeline --ref main
+    gh workflow run release-xero-trial-balance-export.yml --repo ryanduguid/accounting-review-pipeline --ref main
     ```
 
     A manual dispatch runs the same checks, 6 target builds, admission, SBOMs
@@ -126,8 +126,8 @@ apply step 4.
 
     ```bash
     git fetch origin main
-    git tag -s xero-trial-balance-export/v1.0.2 -m "xero-trial-balance-export/v1.0.2" origin/main
-    git push origin xero-trial-balance-export/v1.0.2
+    git tag -s xero-trial-balance-export/v1.0.3 -m "xero-trial-balance-export/v1.0.3" origin/main
+    git push origin xero-trial-balance-export/v1.0.3
     ```
 
 The workflow runs `cargo test --locked` and builds both commands with
@@ -150,20 +150,45 @@ the embedded dependency lists against RustSec, then publishes 17 assets:
 If any gate fails, inspect it before touching the tag or draft. Never move,
 delete or reuse a protected release tag; cut a new version instead.
 
+## Final PyPI release
+
+1.0.3 is the last version PyPI gets. After the GitHub release is published, the
+caller's `wheels` job verifies the 6 platform archives, and
+[tools/pypi_wheel.py](../../tools/pypi_wheel.py) wraps their executables, byte
+for byte, in wheels. Its `pypi` job then publishes them. PyPI trusts exactly this
+publisher, so keep the file name and environment:
+
+| Field | Value |
+| --- | --- |
+| Repository | `ryanduguid/accounting-review-pipeline` |
+| Workflow | `release-xero-trial-balance-export.yml` |
+| Environment | `pypi-xero-trial-balance-export` |
+
+Both jobs run only for `xero-trial-balance-export/v1.0.3`; a dry run and every later tag skip
+them. Before tagging, check that the environment exists and prints
+`xero-trial-balance-export/v*`:
+
+```bash
+gh api repos/ryanduguid/accounting-review-pipeline/environments/pypi-xero-trial-balance-export/deployment-branch-policies --jq '.branch_policies[].name'
+```
+
+If the `pypi` job fails, the GitHub release stands: fix the cause and re-run the
+failed job within 7 days, whilst its wheels are kept.
+
 ## Verify a release
 
 Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=xero-trial-balance-export/v1.0.2
+tag=xero-trial-balance-export/v1.0.3
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#xero-trial-balance-export/v}"
 asset="xero-trial-balance-export-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
 release_commit="$(git ls-remote "https://github.com/$repo.git" "refs/tags/$tag^{}" | cut -f1)"
 test -n "$release_commit"
 policy_sha="$(gh api -H "Accept: application/vnd.github.raw+json" \
-  "repos/$repo/contents/.github/workflows/release-xero-trial-balance-export-native.yml?ref=$release_commit" \
+  "repos/$repo/contents/.github/workflows/release-xero-trial-balance-export.yml?ref=$release_commit" \
   | sed -n 's#.*release-policy/\.github/workflows/release-binary\.yml@\([0-9a-f]\{40\}\).*#\1#p')"
 test -n "$policy_sha"
 pins=(--repo "$repo" --source-ref "refs/tags/$tag" --source-digest "$release_commit"

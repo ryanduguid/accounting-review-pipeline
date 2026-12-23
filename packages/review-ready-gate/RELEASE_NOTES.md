@@ -1,3 +1,24 @@
+# v1.4.2
+
+`review-ready` behaves as in 1.4.1: the Rust source is unchanged.
+
+## Added
+
+- This is the project's final PyPI release. `pip install review-ready-gate==1.4.2`
+  installs this release's executable, unchanged, on Linux, macOS and Windows
+  (x86_64 and arm64). It replaces the Python 0.3.0 package, whose
+  `reviewready` module is gone. Later versions are GitHub releases only.
+  Coming from 0.3.0, a pack that was `READY` needs more before it can be again:
+  `bank_accounts` in its self-review, `bank_rec.csv` for a month-end pack, and
+  `reporting_method` and `submission_stage` for a BAS pack.
+- The manifest now allows an upload to crates.io, which is made by hand after
+  this release. Until crates.io lists the crate, it is not there.
+
+## Changed
+
+- Refreshed the package locks and licence notices, including `libc` 0.2.192
+  (#924).
+
 # v1.4.1
 
 ## Fixed

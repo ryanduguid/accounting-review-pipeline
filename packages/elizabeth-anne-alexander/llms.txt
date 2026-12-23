@@ -6,7 +6,7 @@
 - **Repository**: https://github.com/ryanduguid/accounting-review-pipeline/tree/main/packages/elizabeth-anne-alexander
 - **Distribution name**: `elizabeth-anne-alexander`
 - **CLI command**: `elizabeth-anne-alexander`
-- **Implementation**: a Rust binary from 1.0.0 (unreleased); 0.2.6 on PyPI is the last Python release
+- **Implementation**: a Rust binary from 1.0.0, released on GitHub; 0.2.6 is the last Python release and 1.0.0 the final PyPI release
 - **Domain**: Local, synthetic-data demonstration of a fixed-policy boundary for AI-assisted trial-balance review.
 - **Core principles**: Data minimisation, deterministic pre-validation, explicit model-facing and reviewer-only artefacts, and validation of recorded human review decisions.
 

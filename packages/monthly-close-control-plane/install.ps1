@@ -15,7 +15,7 @@ directory with no privilege escalation.
 
 [CmdletBinding()]
 param(
-    [string]$Version = "1.8.0",
+    [string]$Version = "1.8.1",
     [string]$InstallDir,
     [switch]$VerifyAttestation,
     [string]$SourceDigest,

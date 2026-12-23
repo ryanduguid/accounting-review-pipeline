@@ -234,6 +234,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - artifact-stem: elizabeth-anne-alexander
+            binary: elizabeth-anne-alexander
+            crate-registry: crates-io
           - artifact-stem: monthly-close-control-plane
             binary: close-control
             crate-registry: crates-io

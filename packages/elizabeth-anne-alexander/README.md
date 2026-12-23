@@ -1,10 +1,10 @@
 # Xero Ledger Review Gate
 
-| Command | Build from source | Released Python distribution |
+| Command | Build from source | Released executables |
 | --- | --- | --- |
-| `elizabeth-anne-alexander` | `cargo build --locked --release` | `elizabeth-anne-alexander` 0.2.6 on PyPI |
+| `elizabeth-anne-alexander` | `cargo build --locked --release` | [GitHub releases](https://github.com/ryanduguid/accounting-review-pipeline/releases) tagged `elizabeth-anne-alexander/v<version>`, for Linux, macOS and Windows (x86_64 and arm64) |
 
-From 1.0.0 the gate is a standalone Rust binary. Its command, subcommands, flags, exit codes and output files match 0.2.6; the `elizabeth_anne_alexander` Python import no longer exists. 1.0.0 is unreleased and has no release workflow yet, so `pip install elizabeth-anne-alexander` still installs the Python 0.2.6. [RELEASE_NOTES.md](RELEASE_NOTES.md) lists the differences from 0.2.6.
+From 1.0.0 the gate is a standalone Rust binary. Its command, subcommands, flags, exit codes and output files match 0.2.6; the `elizabeth_anne_alexander` Python import no longer exists. `pip install elizabeth-anne-alexander==1.0.0` installs the same executable and is the final PyPI release. [RELEASE_NOTES.md](RELEASE_NOTES.md) lists the differences from 0.2.6, and [RELEASING.md](RELEASING.md#verify-a-release) says how to verify a download.
 
 ```
 +----------------------------------------------------------------------+
