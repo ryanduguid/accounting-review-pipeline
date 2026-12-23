@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 15
     env:
       TOOLS: >-
-        australian-tax-calculators==2.3.3:australian-tax-calculators
+        australian-tax-calculators==2.3.5:australian-tax-calculators
     steps:
       - name: Install each pinned release from PyPI and run it
         shell: bash
@@ -37,8 +37,10 @@ jobs:
           done
           c=$bin/australian-tax-calculators
           echo '{"amount":"1100.00","gst_inclusive":true,"scope_confirmed":true,"year":"2025-26"}' | $c gst > o.txt; grep -q '"gst":"100.00","exclusive":"1000.00"' o.txt
-          echo '{"jurisdiction":"wa","contract_date":"2026-08-01","home":"built","total_value":"740000","cap_value":"740000","north_of_26th":false,"facts":{"person":true,"citizen":true,"first_home":true,"residence":true,"building_contract":true},"year":"2026-27","scope_confirmed":true}' | $c first-home-owner-grant > o.txt; grep -q '"grant":"10000.00"' o.txt
-          echo '{"jurisdiction":"wa","contract_date":"2026-08-01","home":"built","total_value":"820000","cap_value":"800000","north_of_26th":false,"facts":{"person":true,"citizen":true,"first_home":true,"residence":true,"building_contract":true},"year":"2026-27","scope_confirmed":true}' | $c first-home-owner-grant > o.txt; grep -q '"grant":"0.00"' o.txt
+          echo '{"jurisdiction":"sa","taxable_wages":"2000000.99","australian_wages":"2000000.99","group_member":false,"employed_all_year":true,"year":"2026-27","scope_confirmed":true}' | $c payroll-tax > o.txt; grep -q '"payroll_tax":"69300.00"' o.txt
+          echo '{"jurisdiction":"qld","taxable_wages":"1356789.00","australian_wages":"1789776.00","group_member":false,"employed_all_year":true,"year":"2026-27","scope_confirmed":true}' | $c payroll-tax > o.txt; grep -q '"payroll_tax":"20155.68"' o.txt
+          echo '{"jurisdiction":"nsw","taxable_wages":"204500.00","australian_wages":"3488000.00","group_member":false,"employed_all_year":true,"year":"2026-27","scope_confirmed":true}' | $c payroll-tax > o.txt; grep -q '"payroll_tax":"7310.88"' o.txt
+          echo '{"abns":["23000000004"],"as_at":"2027-02-01"}' | $c charity-check > o.txt; grep -q '"ok":true' o.txt; grep -q '"current_position":"not assessed"' o.txt
           echo 'the sample answers are right'
           SH
           case "$RUNNER_OS" in Windows) py=python ;; *) py=python3 ;; esac
