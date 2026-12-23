@@ -1,0 +1,22 @@
+name: Release-day test
+on:
+  push:
+    branches: [ryan/release-day-test-2026-12-23]
+permissions:
+  contents: read
+jobs:
+  calculators:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ryanduguid/australian-accounting
+          ref: 14e2acda1a68918cc30061c712bb4a19e8100820
+          persist-credentials: false
+      - working-directory: packages/australian-tax-calculators
+        env:
+          RELEASE_SOURCE_COMMIT: check
+        run: |
+          date
+          cargo test --locked --lib
