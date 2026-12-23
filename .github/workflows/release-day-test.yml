@@ -5,18 +5,45 @@ on:
 permissions:
   contents: read
 jobs:
-  calculators:
+  crate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: monthly-close-control-plane, version: 1.8.1, commands: close-control }
+          - { name: review-ready-gate, version: 1.4.2, commands: review-ready }
+          - { name: xero-trial-balance-export, version: 1.0.3, commands: export-tb xero-tb-auth }
+          - { name: elizabeth-anne-alexander, version: 1.0.0, commands: elizabeth-anne-alexander }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ryanduguid/australian-accounting
-          ref: 14e2acda1a68918cc30061c712bb4a19e8100820
+          ref: refs/tags/${{ matrix.name }}/v${{ matrix.version }}
           persist-credentials: false
-      - working-directory: packages/australian-tax-calculators
-        env:
-          RELEASE_SOURCE_COMMIT: check
+      - env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ matrix.version }}
+          COMMANDS: ${{ matrix.commands }}
         run: |
-          date
-          cargo test --locked --lib
+          set -euo pipefail
+          cd "packages/$NAME"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          cargo package --locked --registry crates-io
+          crate="$CARGO_TARGET_DIR/package/$NAME-$VERSION.crate"
+          echo "RESULT $NAME $VERSION sha $(sha256sum "$crate" | cut -c1-64) bytes $(stat -c %s "$crate")"
+          mkdir "$RUNNER_TEMP/unpacked" "$RUNNER_TEMP/empty"
+          tar -xzf "$crate" -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked/$NAME-$VERSION"
+          ls LICENSE NOTICE README.md
+          if [ -f data/cacert.pem ]; then
+            grep -q "$(sha256sum data/cacert.pem | cut -c1-64)" NOTICE && echo "RESULT cacert matches NOTICE"
+            ls data/certifi-LICENSE
+          fi
+          cargo install --locked --path . --root "$RUNNER_TEMP/installed"
+          cd "$RUNNER_TEMP/empty"
+          for command in $COMMANDS; do
+            "$RUNNER_TEMP/installed/bin/$command" --help > /dev/null
+            echo "RESULT $command $("$RUNNER_TEMP/installed/bin/$command" --version | head -1)"
+          done
+          [ -z "$(ls -A)" ] && echo "RESULT nothing written to the folder"
