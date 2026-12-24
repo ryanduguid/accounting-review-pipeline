@@ -4,8 +4,19 @@ usage: close-control payment-check [-h] --aba ABA --baseline BASELINE
                                    [--out-md PATH]
 
 Validate an Australian Direct Entry (ABA) batch file against a verified
-supplier bank-detail baseline, check out-of-band callback SHA-256 bindings and
-detect duplicate payments without exposing raw BSB or account numbers.
+supplier bank-detail baseline, check out-of-band callback digests and
+detect duplicate payments. The BSB and account number are masked, except for the
+last 3 characters of the account number.
+
+The baseline needs a "digest_key" of 64 lowercase hex characters from a random
+source, such as `openssl rand -hex 32`. Bank details, the ABA file and the
+callback file are digested with it, so keep the baseline private.
+
+To update files made for version 1.9.0 or earlier:
+  1. Add the digest_key to the baseline.
+  2. Replace each supplier's bank_detail_sha256 with its bsb and account_number.
+  3. Run the check. Copy destination_tuple_sha256, aba_sha256 (as batch_sha256)
+     and baseline_sha256 from its output into each callback.
 
 options:
   -h, --help            show this help message and exit
