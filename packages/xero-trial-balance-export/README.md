@@ -4,10 +4,10 @@
 
 <div align="center">
 
-[Verify](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
-[crates.io](https://crates.io/crates/xero-trial-balance-export)
-[License: AGPL-3.0-or-later](LICENSE)
-[Rust 1.99](https://www.rust-lang.org/tools/install)
+[![Verify](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
+[![crates.io](https://img.shields.io/crates/v/xero-trial-balance-export.svg?color=66023C&labelColor=000000&style=flat)](https://crates.io/crates/xero-trial-balance-export)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-66023C?labelColor=000000&style=flat)](LICENSE)
+[![Rust 1.99](https://img.shields.io/badge/Rust-1.99-66023C?logo=rust&logoColor=E5E4E2&labelColor=000000&style=flat)](https://www.rust-lang.org/tools/install)
 
 </div>
 
