@@ -16,7 +16,7 @@ use std::{
 fn usage(command: &str) -> String {
     let options = match command {
         "gate" => {
-            "gate [-h] --profile {bas,ias,month_end,year_end} --pack PACK --output OUTPUT [--review-note REVIEW_NOTE] [--document DOCUMENT] [--require-control NAME] [--tieout-tolerance TIEOUT_TOLERANCE] [--exception-ledger LEDGER] [--keyring KEYRING] [--audit-log AUDIT_LOG] [--audit-key-file FILE]"
+            "gate [-h] --profile {bas,ias,month_end,year_end} --pack PACK --output OUTPUT [--review-note REVIEW_NOTE] [--document DOCUMENT] [--require-control NAME] [--tieout-tolerance TIEOUT_TOLERANCE] [--exception-ledger LEDGER] [--keyring KEYRING] [--audit-log AUDIT_LOG] [--audit-key-file FILE] [--audit-key-env VAR] [--entity-id ID]"
         }
         "view" => "view [-h] --pack-dir PACK_DIR [--document DOCUMENT]",
         "queue" => {
@@ -86,6 +86,8 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--keyring",
                 "--audit-log",
                 "--audit-key-file",
+                "--audit-key-env",
+                "--entity-id",
             ],
             &["--profile", "--pack", "--output"],
         ),
@@ -342,6 +344,40 @@ fn source_safe(
     }
     Ok(())
 }
+/// The key and entity of the gate's audit line, settled before publication so
+/// that a run which cannot be audited publishes nothing.
+fn audit_identity(
+    args: &Arguments,
+    key_file: Option<&Path>,
+    keyring: Option<&Path>,
+    ledger_entity: Option<String>,
+) -> crate::Result<(Vec<u8>, String)> {
+    let key = if let Some(path) = key_file {
+        fs::read_to_string(path)
+            .map_err(|e| format!("cannot read --audit-key-file: {e}"))?
+            .trim_end_matches(['\r', '\n'])
+            .as_bytes()
+            .to_vec()
+    } else if let Some(name) = args.values.get("--audit-key-env") {
+        std::env::var(name)
+            .map_err(|_| format!("--audit-key-env '{name}' is not set"))?
+            .into_bytes()
+    } else if let Some(path) = keyring {
+        exceptions::VerifierKeyring::load(path)?.hmac_key
+    } else {
+        return Err("--audit-log requires --audit-key-file, --audit-key-env or --keyring".into());
+    };
+    if key.len() < 16 {
+        return Err("the audit key must be at least 16 bytes".into());
+    }
+    let entity = ledger_entity
+        .or_else(|| args.values.get("--entity-id").cloned())
+        .ok_or("--audit-log requires --exception-ledger or --entity-id")?;
+    if !exceptions::is_entity_id(&entity) {
+        return Err("the audit entity must be an ent_ opaque identifier".into());
+    }
+    Ok((key, entity))
+}
 #[expect(
     clippy::too_many_lines,
     reason = "runs the gate and reports its failures"
@@ -409,19 +445,38 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     };
+    let mut ledger_entity = None;
     if let Some(ledger_path) = &exc_ledger {
         match exceptions::validate_exception_ledger(ledger_path, keyring_path.as_deref()) {
-            Ok(extra) if !extra.is_empty() => {
-                pack.findings.extend(extra);
-                pack.status = engine::overall(&pack.findings).into();
+            Ok((entity, extra)) => {
+                ledger_entity = Some(entity);
+                if !extra.is_empty() {
+                    pack.findings.extend(extra);
+                    pack.status = engine::overall(&pack.findings).into();
+                }
             }
-            Ok(_) => {}
             Err(e) => {
                 crate::errln!("review-ready: input error: {e}");
                 return 1;
             }
         }
     }
+    let audit = audit_log_path.map(|log_path| {
+        audit_identity(
+            args,
+            audit_key_path.as_deref(),
+            keyring_path.as_deref(),
+            ledger_entity,
+        )
+        .map(|(key, entity)| (log_path, key, entity))
+    });
+    let audit = match audit.transpose() {
+        Ok(audit) => audit,
+        Err(e) => {
+            crate::errln!("review-ready: input error: {e}");
+            return 1;
+        }
+    };
     #[cfg(feature = "probe")]
     let record = !crate::probe::OMIT_PRODUCER.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "probe"))]
@@ -440,28 +495,12 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     };
-    if let Some(log_path) = &audit_log_path {
-        let key_res: Result<Vec<u8>, String> = if let Some(kp) = &audit_key_path {
-            fs::read_to_string(kp)
-                .map(|s| s.trim_end_matches(['\r', '\n']).as_bytes().to_vec())
-                .map_err(|e| format!("cannot read --audit-key-file: {e}"))
-        } else if let Some(kp) = &keyring_path {
-            exceptions::VerifierKeyring::load(kp).map(|kr| kr.hmac_key)
-        } else {
-            Err("--audit-log requires --audit-key-file or --keyring".into())
-        };
-        if let Err(e) = key_res.and_then(|key| {
-            exceptions::append_audit_log(
-                log_path,
-                &key,
-                "ent_000000000000000a",
-                "gate_runner",
-                &pack.status,
-            )
-        }) {
-            crate::errln!("review-ready: output error: {e}");
-            return 1;
-        }
+    if let Some((log_path, key, entity)) = &audit
+        && let Err(e) =
+            exceptions::append_audit_log(log_path, key, entity, "gate_runner", &pack.status)
+    {
+        crate::errln!("review-ready: output error: {e}");
+        return 1;
     }
     crate::outln!(
         "review-ready: {}; {} finding(s)",

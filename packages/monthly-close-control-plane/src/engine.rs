@@ -1578,6 +1578,12 @@ pub fn review_with_options(
     exceptions.extend(required_control_exceptions(&required_controls));
     for item in &mut exceptions {
         item.review_group = mapping.get(&item.account_id).cloned().unwrap_or_default();
+        // A reason may name an input file, and its path may hold characters
+        // that `view` refuses in a pack.
+        item.reason = item.reason.replace(
+            |c: char| pytext::control_or_format_point(c.into(), false),
+            "\u{fffd}",
+        );
     }
     let mut source_hashes = BTreeMap::from([
         ("current_trial_balance".into(), current_source.sha256),

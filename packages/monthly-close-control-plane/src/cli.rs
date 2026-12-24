@@ -1191,6 +1191,16 @@ fn req_opt<'a>(args: &'a Arguments, flag: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("missing required option {flag}"))
 }
 
+fn actor_token(args: &Arguments) -> Result<String> {
+    exceptions::load_actor_token(
+        args.0
+            .get("--actor-token-env")
+            .and_then(|v| v.last())
+            .map(String::as_str),
+        args.optional_path("--actor-token-file").as_deref(),
+    )
+}
+
 fn run_exceptions_mutate(
     ledger_path: &Path,
     action: &str,
@@ -1198,10 +1208,7 @@ fn run_exceptions_mutate(
     keyring: &exceptions::PrincipalKeyring,
 ) -> Result<(exceptions::ExceptionLedger, String, Vec<String>)> {
     let opt = |f: &str| args.0.get(f).and_then(|v| v.last()).map(String::as_str);
-    let token = exceptions::load_actor_token(
-        opt("--actor-token-env"),
-        args.optional_path("--actor-token-file").as_deref(),
-    )?;
+    let token = actor_token(args)?;
     let expected: u64 = req_opt(args, "--expected-version")?
         .parse()
         .map_err(|_| "invalid --expected-version")?;
@@ -1300,16 +1307,22 @@ fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> R
             let ent = exceptions::ExceptionLedger::load(ledger_path)
                 .ok()
                 .map(|l| l.entity_id);
-            let _ = maybe_audit_bound(
+            let actor = actor_token(args)
+                .and_then(|token| keyring.authenticate(&token))
+                .unwrap_or_else(|_| "unauthenticated".into());
+            let audited = maybe_audit_bound(
                 args,
                 Some(keyring.hmac_key()),
                 ent.as_deref(),
-                Some("unauthenticated"),
+                Some(&actor),
                 &audit_action,
                 &[],
                 "refused",
             );
-            Err(err)
+            Err(match audited {
+                Ok(()) => err,
+                Err(audit) => format!("{err}; the audit log was not written: {audit}"),
+            })
         }
     }
 }

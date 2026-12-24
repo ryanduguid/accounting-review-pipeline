@@ -195,6 +195,42 @@ fn verify_required_controls(document: &Json) -> Result<()> {
     }
     Ok(())
 }
+/// The overall status must be the one the review derives from the exceptions,
+/// or an edited status could pass off a finding as a pass.
+fn verify_status(document: &Json) -> Result<()> {
+    let exceptions = document.at("exceptions").as_array().unwrap();
+    let derived = ["BLOCKED", "REVIEW"]
+        .into_iter()
+        .find(|status| {
+            exceptions
+                .iter()
+                .any(|item| item.at("status").is_str(status))
+        })
+        .unwrap_or("PASS");
+    let stated = field(document, "overall_status");
+    if stated != derived {
+        return Err(format!(
+            "the pack's overall status is {stated}, but its exceptions make it {derived}: the pack was edited after its review, so run the review again"
+        ));
+    }
+    Ok(())
+}
+/// The review refuses control and formatting characters in its input, so a
+/// pack's rows hold none. One would add a line, or a terminal code, to the sheet.
+fn verify_row_text(item: &Json, member: &str, index: usize, fields: &[&str]) -> Result<()> {
+    for key in fields {
+        if item.at(key).as_pystr().is_some_and(|text| {
+            text.0
+                .iter()
+                .any(|&cp| pytext::control_or_format_point(cp, false))
+        }) {
+            return Err(format!(
+                "{J}: {member}[{index}].{key} contains a control or formatting character"
+            ));
+        }
+    }
+    Ok(())
+}
 fn keys(value: &Json) -> Vec<PyStr> {
     let mut keys: Vec<_> = value.keys().unwrap().into_iter().cloned().collect();
     keys.sort();
@@ -511,6 +547,7 @@ fn verify_schema(document: &Json) -> Result<()> {
                 "{J}: exceptions[{index}].status is not a pack status"
             ));
         }
+        verify_row_text(item, "exceptions", index, &EXCEPTION_FIELDS)?;
     }
     if let Some(queries) = document.get("client_queries") {
         let queries = queries
@@ -535,6 +572,7 @@ fn verify_schema(document: &Json) -> Result<()> {
                     ));
                 }
             }
+            verify_row_text(item, "client_queries", index, &QUERY_FIELDS)?;
             let id = text(item.at("query_id"));
             if id.is_empty() {
                 return Err(format!(
@@ -1601,6 +1639,7 @@ pub fn verify_payloads(payloads: &BTreeMap<String, Vec<u8>>) -> Result<VerifiedP
         &rows,
         queries.as_deref(),
     )?;
+    verify_status(&document)?;
     Ok(VerifiedPack {
         document,
         summary_text: summary.into(),
@@ -1814,6 +1853,36 @@ mod tests {
                 section(lines, heading).unwrap_err(),
                 format!("{S}: expected exactly one '## Scope' heading, found {count}")
             );
+        }
+    }
+
+    #[test]
+    fn the_overall_status_must_be_the_one_the_exceptions_give() {
+        let verified = |stated: &str, statuses: &[&str]| {
+            let exceptions = statuses
+                .iter()
+                .map(|status| Json::object([("status", Json::str(status))]))
+                .collect();
+            verify_status(&Json::object([
+                ("overall_status", Json::str(stated)),
+                ("exceptions", Json::Array(exceptions)),
+            ]))
+        };
+        for (stated, statuses) in [
+            ("PASS", &[][..]),
+            ("PASS", &["PASS"]),
+            ("REVIEW", &["PASS", "REVIEW"]),
+            ("BLOCKED", &["REVIEW", "BLOCKED"]),
+        ] {
+            assert_eq!(verified(stated, statuses), Ok(()), "{stated} {statuses:?}");
+        }
+        for (stated, statuses) in [
+            ("PASS", &["BLOCKED"][..]),
+            ("PASS", &["REVIEW"]),
+            ("REVIEW", &["BLOCKED"]),
+            ("REVIEW", &[]),
+        ] {
+            assert!(verified(stated, statuses).is_err(), "{stated} {statuses:?}");
         }
     }
 

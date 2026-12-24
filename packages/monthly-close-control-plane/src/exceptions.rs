@@ -245,12 +245,26 @@ fn req_u64(obj: &Json, key: &str) -> Result<u64> {
         .ok_or_else(|| format!("exception ledger missing non-negative integer '{key}'"))
 }
 
+/// The MAC an approval records: it covers every field of `task` but itself.
 pub fn compute_approval_mac(
     hmac_key: &[u8],
     schema_version: u64,
     entity_id: &str,
     task: &ExceptionTask,
 ) -> Result<String> {
+    approval_macs(hmac_key, schema_version, entity_id, task).map(|[current, _]| current)
+}
+
+/// The MACs that verify an approval of `task`: the current one, then the one
+/// earlier versions recorded, which omits the last 5 fields. Each payload opens
+/// with its own version, so neither MAC can stand in for the other without the
+/// key. The current payload is JSON because free text may hold any separator.
+fn approval_macs(
+    hmac_key: &[u8],
+    schema_version: u64,
+    entity_id: &str,
+    task: &ExceptionTask,
+) -> Result<[String; 2]> {
     let approved_by = task
         .approved_by_principal
         .as_deref()
@@ -259,8 +273,30 @@ pub fn compute_approval_mac(
         .approved_at
         .as_deref()
         .ok_or("cannot compute approval MAC without approved_at")?;
+    let fields = Json::Array(vec![
+        Json::Int(schema_version.into()),
+        Json::str(entity_id),
+        Json::str(&task.task_id),
+        Json::str(&task.opaque_ref),
+        Json::str(&task.preparer_principal),
+        Json::str(&task.assignee_principal),
+        opt_str_json(task.reviewer_principal.as_deref()),
+        Json::str(approved_by),
+        Json::str(task.state.as_str()),
+        Json::Int(task.version.into()),
+        Json::str(approved_at),
+        Json::str(&task.source_ref),
+        Json::str(&task.proposed_treatment),
+        Json::str(&task.rationale),
+        Json::str(&task.decision_owner),
+        Json::Bool(task.requires_review),
+    ]);
+    let current = format!(
+        "arp:exception-approval:v2\0{}",
+        pyjson::dumps(&fields, false)
+    );
     let reviewer = task.reviewer_principal.as_deref().unwrap_or("");
-    let payload = format!(
+    let earlier = format!(
         "arp:exception-approval:v1\0{schema_version}\0{entity_id}\0{}\0{}\0{}\0{}\0{reviewer}\0{approved_by}\0{}\0{}\0{approved_at}",
         task.task_id,
         task.opaque_ref,
@@ -269,7 +305,7 @@ pub fn compute_approval_mac(
         task.state.as_str(),
         task.version
     );
-    Ok(audit_log::hmac_sha256(hmac_key, payload.as_bytes()))
+    Ok([current, earlier].map(|payload| audit_log::hmac_sha256(hmac_key, payload.as_bytes())))
 }
 
 impl ExceptionTask {
@@ -651,13 +687,13 @@ fn check_done_or_pending(
 ) {
     if t.state == TaskState::Done {
         let mac_ok = t.approval_mac.as_deref().is_some_and(|mac| {
-            compute_approval_mac(
+            approval_macs(
                 keyring.hmac_key(),
                 ledger.schema_version,
                 &ledger.entity_id,
                 t,
             )
-            .is_ok_and(|exp| ct_eq(mac.as_bytes(), exp.as_bytes()))
+            .is_ok_and(|macs| macs.iter().any(|exp| ct_eq(mac.as_bytes(), exp.as_bytes())))
         });
         if !mac_ok {
             violations.push(SignoffViolation {
@@ -960,13 +996,20 @@ mod tests {
         )
         .unwrap();
         assert!(verify_signoff(&l4, &kr).is_empty());
-        let mut tampered = l4.clone();
-        tampered.tasks[0].opaque_ref = "acc_000000000000000b".into();
-        assert!(
-            verify_signoff(&tampered, &kr)
-                .iter()
-                .any(|x| x.code == "INVALID_APPROVAL_MAC")
-        );
+        let edits: [fn(&mut ExceptionTask); 6] = [
+            |t| t.opaque_ref = "acc_000000000000000b".into(),
+            |t| t.source_ref = "tb:2026-10:401".into(),
+            |t| t.proposed_treatment = "expense".into(),
+            |t| t.rationale = "immaterial".into(),
+            |t| t.decision_owner = "rev_c1".into(),
+            |t| t.requires_review = false,
+        ];
+        for edit in edits {
+            let mut tampered = l4.clone();
+            edit(&mut tampered.tasks[0]);
+            let found = verify_signoff(&tampered, &kr);
+            assert_eq!((found.len(), found[0].code), (1, "INVALID_APPROVAL_MAC"));
+        }
         let tr =
             |v, id| transition_task(&p, &kr, "prep_a1:secret-a1", v, id, TaskState::InProgress);
         let ap = |v, id| approve_task(&p, &kr, "rev_b1:secret-b1", v, id, "2026-12-07T02:00:00Z");
@@ -979,6 +1022,61 @@ mod tests {
                 && tr(l4.ledger_version, "ex_00000000000000ff").is_err()
         );
         assert!(ap(l4.ledger_version, "ex_00000000000000ff").is_err());
+    }
+
+    /// The task `review-ready` tests with the same MACs.
+    fn approved_task() -> ExceptionTask {
+        ExceptionTask {
+            preparer_principal: "prep_a".into(),
+            assignee_principal: "prep_a".into(),
+            reviewer_principal: Some("rev_b".into()),
+            source_ref: "tb:1".into(),
+            proposed_treatment: "Accrue \"caf\u{e9}\" costs".into(),
+            rationale: "Cut-off".into(),
+            decision_owner: "rev_b".into(),
+            requires_review: true,
+            approved_by_principal: Some("rev_b".into()),
+            approved_at: Some("2026-12-07T01:02:03Z".into()),
+            version: 2,
+            ..sample_done_task()
+        }
+    }
+
+    #[test]
+    fn an_approval_keeps_its_mac_and_an_earlier_one_keeps_its_cover() {
+        const CURRENT: &str = "cc5b3298b6322ef7a946c86649a0a1a9dffa84b4bdcbb357e3402d5da3d918b2";
+        const EARLIER: &str = "746badad0bb137109431c2f655822d69724e27746932d7ad95822753008e0614";
+        let keyring = PrincipalKeyring {
+            hmac_key: b"test-hmac-key-material-32-bytes!".to_vec(),
+            hashes: ["prep_a", "rev_b"]
+                .map(|id| (id.to_owned(), String::new()))
+                .into(),
+        };
+        let task = approved_task();
+        assert_eq!(
+            compute_approval_mac(keyring.hmac_key(), 1, "ent_000000000000000a", &task).unwrap(),
+            CURRENT
+        );
+        let accepted = |mac: &str, edit: fn(&mut ExceptionTask)| {
+            let mut task = ExceptionTask {
+                approval_mac: Some(mac.into()),
+                ..task.clone()
+            };
+            edit(&mut task);
+            let ledger = ExceptionLedger {
+                schema_version: 1,
+                ledger_version: 3,
+                entity_id: "ent_000000000000000a".into(),
+                tasks: vec![task],
+            };
+            verify_signoff(&ledger, &keyring).is_empty()
+        };
+        assert!(accepted(CURRENT, |_| ()) && accepted(EARLIER, |_| ()));
+        // An earlier approval never covered the treatment; a current one cannot
+        // be passed off as an earlier one to shed that cover.
+        assert!(accepted(EARLIER, |t| t.proposed_treatment = "Expense".into()));
+        assert!(!accepted(CURRENT, |t| t.proposed_treatment = "Expense".into()));
+        assert!(!accepted(EARLIER, |t| t.opaque_ref = "acc_000000000000000b".into()));
     }
 
     fn sample_done_task() -> ExceptionTask {

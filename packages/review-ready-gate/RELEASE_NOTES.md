@@ -1,5 +1,25 @@
 # v1.4.2
 
+## Unreleased
+
+These changes came after v1.4.2 and are not in that release. Install them together with
+the matching changes to `close-control`: `review-ready` 1.4.2 and earlier refuses approvals
+made by the updated `close-control exceptions`.
+
+- `gate --exception-ledger` verifies approvals that also cover the task's source reference,
+  proposed treatment, rationale, decision owner and `requires_review`, and blocks the pack
+  if any of them changed after approval. Approvals made by earlier versions of
+  `close-control` still verify, but keep their narrower cover: a change to one of those 5
+  fields in them is not found.
+- `gate --audit-log` records the exception ledger's `entity_id`, or the new `--entity-id`
+  when there is no ledger. Before, every line named the same placeholder entity. Without
+  either, the gate refuses to run.
+- The audit key must be at least 16 bytes. The key and the entity are checked before the
+  pack is written.
+- `gate` accepts `--audit-key-env`, which the v1.2.0 notes listed but the command refused.
+- In the library, `exceptions::validate_exception_ledger` returns the ledger's entity with
+  its findings.
+
 `review-ready` behaves as in 1.4.1: the Rust source is unchanged.
 
 ## Added

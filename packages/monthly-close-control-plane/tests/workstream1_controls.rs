@@ -7,7 +7,7 @@ mod child_profile;
 #[path = "support/temp.rs"]
 mod temp;
 
-use monthly_close_control_plane::{pyjson::Json, sha256};
+use monthly_close_control_plane::{audit_log::pseudonymise_principal, pyjson::Json, sha256};
 use std::fs;
 
 fn run_line(line: &str) -> std::process::Output {
@@ -173,6 +173,46 @@ fn cli_exceptions_errors_and_refusal_audit() {
         fs::read_to_string(&audit)
             .unwrap()
             .contains("\"outcome\": \"refused\"")
+    );
+}
+
+#[test]
+fn cli_exceptions_refusals_name_an_authenticated_actor() {
+    let dir = temp::TempDir::new();
+    let kr = write_keyring(&dir);
+    let ledger = dir.join("exceptions.json");
+    let audit = dir.join("audit.jsonl");
+    must_exc(&ledger, "--action init --entity-id ent_000000000000000a", 0);
+    let token = dir.join("actor.tok");
+    let refused = |secret: &str, log: &std::path::Path| {
+        fs::write(&token, secret).unwrap();
+        let out = run_line(&format!(
+            "exceptions --ledger {} --action transition --keyring {} --actor-token-file {} --expected-version 99 --task-id ex_000000000000000a --state in_review --audit-log {}",
+            ledger.display(),
+            kr.display(),
+            token.display(),
+            log.display()
+        ));
+        assert_eq!(out.status.code(), Some(1));
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let error = refused("prep_a1:wrong", &audit);
+    assert!(error.contains("authentication failed"), "{error}");
+    let error = refused("prep_a1:s-a1", &audit);
+    assert!(
+        error.contains("CAS version conflict") && !error.contains("audit log"),
+        "{error}"
+    );
+    let log = fs::read_to_string(&audit).unwrap();
+    assert_eq!(log.lines().count(), 2);
+    for (line, actor) in log.lines().zip(["unauthenticated", "prep_a1"]) {
+        let hash = pseudonymise_principal(b"test-hmac-key-material-32-bytes!", actor);
+        assert!(line.contains(&hash), "{actor}: {line}");
+    }
+    let error = refused("prep_a1:s-a1", &dir.0);
+    assert!(
+        error.contains("CAS version conflict") && error.contains("the audit log was not written"),
+        "{error}"
     );
 }
 

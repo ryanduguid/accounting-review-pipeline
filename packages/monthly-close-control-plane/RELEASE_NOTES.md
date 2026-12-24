@@ -1,5 +1,29 @@
 # v2.0.0
 
+## Unreleased
+
+These changes came after v2.0.0 and are not in that release. Install them together with
+the matching changes to `review-ready`: a `review-ready` of 1.4.2 or earlier refuses
+approvals made by this version.
+
+- `signoff` refuses to approve a close or readiness pack whose `overall_status` is
+  `BLOCKED`. Before, it read only `status`, which those packs do not have. An approval
+  already recorded for a `BLOCKED` pack now verifies as invalid (`approval_valid: false`,
+  exit `2`).
+- `exceptions` approvals now also cover the task's source reference, proposed treatment,
+  rationale, decision owner and `requires_review`, so `exceptions verify` reports a change
+  to any of them after approval. Approvals made by earlier versions still verify, but keep
+  their narrower cover: a change to one of those 5 fields in them is not reported.
+- `view` (also as an MCP tool), `queue`, `compare`, `drivers` and the binder now refuse a
+  pack whose overall status is not the one its exceptions give. Before, only `render` did.
+- The same commands refuse a pack with a control or formatting character in an exception or
+  a client query, such as a line break or a terminal code. `review` refuses these in its
+  input, but could copy one from a file path into a reason; it now writes `\ufffd` in its
+  place. If an earlier pack is refused for this, run the review again.
+- When `exceptions` refuses a change, the audit log names the principal if the actor token
+  was valid. `unauthenticated` now means that it was not. A refusal that could not be
+  written to the audit log now says so.
+
 `payment-check` refuses a baseline made for 1.9.0 or earlier, holds payments that rely
 on its callbacks, and reports its saved workpapers as `BLOCKED`. No other command changes.
 
