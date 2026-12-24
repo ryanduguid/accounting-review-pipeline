@@ -18,7 +18,8 @@ eligibility or acquittal approval. Choose a new output folder for each run.
 use, and `Cargo.lock` pins its 2 dependencies, `sha2` and, on Unix, `libc`. From 0.2.0 the Python
 script `grant_workpaper.py` is gone. The Rust command reads the same inputs and
 writes the same files, exit codes and messages, matching the script byte for byte
-apart from the reference cell beside each total (see Outputs) under
+apart from the reference cell beside each total (see Outputs) and an apostrophe in
+`workpaper.md`, which the script wrote as `&#x27;`, under
 Python 3.15 (a date outside the calendar reports the range error that version's
 `date.fromisoformat` gives). One exception: the command refuses `agreements.json`
 nested more than 10,000 levels deep (`agreements.json is nested too deeply to

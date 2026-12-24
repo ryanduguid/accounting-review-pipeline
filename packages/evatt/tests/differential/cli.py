@@ -79,7 +79,8 @@ STATES = [
     "tracked",
     "exclude",
     "outside",
-    "relative-path",
+    # On Windows the binary ignores a relative PATH entry on purpose.
+    *([] if os.name == "nt" else ["relative-path"]),
     "git-overrides",
     "missing-git",
     "map-link",
