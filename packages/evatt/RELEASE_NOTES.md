@@ -72,6 +72,11 @@ Deliberate differences:
   where the refusal is an extra one. A non-Unicode `PATHEXT` on Windows makes git
   unavailable rather than guessed at; POSIX ignores `PATHEXT`, as CPython
   does.
+- On Windows evatt looks for git only in the absolute directories on `PATH`.
+  Python 0.2.0 searched the current directory first, unless
+  `NoDefaultCurrentDirectoryInExePath` was set, and accepted relative entries.
+  evatt ignores that variable, and reports git as missing when no absolute
+  entry holds it.
 - Compatibility scope: the reference is Python evatt 0.2.0 run by a working
   CPython 3.14.8 with default interpreter settings. evatt reads these
   environment variables that CPython also reads: `PYTHONIOENCODING`,
@@ -79,8 +84,7 @@ Deliberate differences:
   `PYTHONCOERCECLOCALE`, `PYTHONUNBUFFERED`, `PYTHON_COLORS`, `NO_COLOR`,
   `FORCE_COLOR`, `TERM`, `COLUMNS` and `LINES`, plus the locale;
   `PYTHONUNBUFFERED` and the two legacy Windows variables are read with
-  CPython's integer flag rule. `PATH`, `PATHEXT` and
-  `NoDefaultCurrentDirectoryInExePath` locate git, and the git subprocess
+  CPython's integer flag rule. `PATH` and `PATHEXT` locate git, and the git subprocess
   inherits the remaining environment apart from the six `GIT_*` location
   overrides evatt removes, as the Python release's subprocess did. Settings
   that only configure the interpreter itself, such as `PYTHONHOME`,

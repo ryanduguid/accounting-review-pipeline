@@ -543,8 +543,9 @@ impl<'a> Parser<'a> {
             }
         }
         // unique_fields runs once the object is complete, before parsing continues.
-        for (i, (key, _)) in pairs.iter().enumerate() {
-            if pairs[..i].iter().any(|(earlier, _)| earlier == key) {
+        let mut seen = std::collections::HashSet::new();
+        for (key, _) in &pairs {
+            if !seen.insert(key) {
                 return Err(LoadError::Value(format!("Duplicate JSON field: {}", key.for_output())));
             }
         }
@@ -863,6 +864,14 @@ mod tests {
         ] {
             assert_eq!(err(bytes), expected);
         }
+    }
+
+    #[test]
+    fn duplicate_keys_are_found_among_many_and_the_first_repeat_is_reported() {
+        let members: Vec<String> = (0..200_000).map(|i| format!("\"k{i}\":0")).collect();
+        let text = format!("{{{}}}", members.join(","));
+        assert!(matches!(loads_bytes(text.as_bytes()), Ok(Json::Object(pairs)) if pairs.len() == 200_000));
+        assert_eq!(err(br#"{"a":1,"b":2,"b":3,"a":4}"#), "Duplicate JSON field: b");
     }
 
     #[test]

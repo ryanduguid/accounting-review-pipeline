@@ -480,8 +480,9 @@ impl<'a> Parser<'a> {
         }
         // The hook runs once the object is complete, before parsing continues.
         if self.reject_duplicates {
-            for (i, (key, _)) in pairs.iter().enumerate() {
-                if pairs[..i].iter().any(|(earlier, _)| earlier == key) {
+            let mut seen = std::collections::HashSet::new();
+            for (key, _) in &pairs {
+                if !seen.insert(key) {
                     return Err(LoadError::DuplicateKey(key.clone()));
                 }
             }
@@ -789,6 +790,17 @@ mod tests {
         ] {
             assert_eq!(float_repr(value), text);
         }
+    }
+
+    #[test]
+    fn duplicate_keys_are_found_among_many_and_the_first_repeat_is_reported() {
+        let members: Vec<String> = (0..200_000).map(|i| format!("\"k{i}\":0")).collect();
+        let text = format!("{{{}}}", members.join(","));
+        assert!(matches!(loads(&text), Ok(Json::Object(pairs)) if pairs.len() == 200_000));
+        assert_eq!(
+            loads(r#"{"a":1,"b":2,"b":3,"a":4}"#).unwrap_err(),
+            LoadError::DuplicateKey(PyStr::from("b"))
+        );
     }
 
     #[test]

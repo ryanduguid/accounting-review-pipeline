@@ -25,6 +25,11 @@ Differences from 0.2.6:
 - An unwritable stdout or stderr gives 0.2.6's exit code: `120` when buffered output cannot be flushed at exit, `1` when an unbuffered (`PYTHONUNBUFFERED`) status line cannot be written. Where 0.2.6 printed a traceback for that failure, the binary prints one `internal error:` line ending in the exception line, which names `BrokenPipeError` for a broken pipe outside Windows and `OSError` otherwise.
 
 
+## Unreleased
+
+- Checking a JSON object for duplicate keys now takes time proportional to its
+  number of keys, not to the square of it. Refusals are unchanged.
+
 # v0.2.6
 
 - `write_evaluation` stages each run's JSON files in its own temporary directory under the validated output directory. It used three fixed `.partial` paths, so one run could overwrite or remove unrelated files, or another run's staging files, at those paths. Cleanup touches only that run's directory. Output names, JSON formatting, error mapping and receipt validation are unchanged.

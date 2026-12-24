@@ -553,6 +553,27 @@ fn missing_and_undecodable_windows_pathext_keep_lookup_contracts() {
     repo.assert_unchanged(before);
 }
 
+#[cfg(windows)]
+#[test]
+fn git_is_never_taken_from_the_current_directory_on_windows() {
+    let repo = Repo::new();
+    std::fs::copy(env!("CARGO_BIN_EXE_evatt"), repo.path("git.exe")).unwrap();
+    for path in ["C:\\nope;", "C:\\nope;."] {
+        let output = repo
+            .command(&repo.normal("verify"))
+            .env("PATH", path)
+            .env_remove("NoDefaultCurrentDirectoryInExePath")
+            .output()
+            .unwrap();
+        assert_eq!(code(&output), 1, "{path}");
+        assert!(
+            stderr(&output).contains("git is not on PATH"),
+            "{path}: {}",
+            stderr(&output)
+        );
+    }
+}
+
 #[test]
 fn recursive_output_directory_conflicts_preserve_existing_artifacts() {
     let repo = Repo::new();

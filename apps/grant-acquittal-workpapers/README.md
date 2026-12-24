@@ -222,7 +222,10 @@ working directories and random staging names; Python
 tracebacks are compared by exit code only. The reference cells, which the
 script never wrote, are removed from the binary's files before comparison, and
 only when writing a file back the script's way reproduces its exact bytes, so
-every other byte must still match. The script is given the same
+every other byte must still match. The script writes an apostrophe in
+`workpaper.md` as `&\#x27;`, which Markdown displays as the text `&#x27;`; the
+binary writes the apostrophe itself, and the comparator reads the script's form
+as an apostrophe in that file only. The script is given the same
 `--ignore-file` argument declaration, so usage, help and option errors still
 compare byte for byte; no case passes the option, which the script never read,
 and `src/tests/ignore.rs` covers it instead.
