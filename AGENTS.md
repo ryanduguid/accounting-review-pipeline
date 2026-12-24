@@ -57,7 +57,7 @@ These repository-wide rules apply everywhere:
   file and status contracts with documented diagnostic differences; the source
   archive moved to 1.0.0 with these ports.
 - The owner archived the PyPI projects of 4 components on 24 December 2026, after their final
-  releases there: Monthly Close Controls 1.9.0, Workpaper Review Gate 1.4.2, the Xero exporter
+  releases there: Monthly Close Controls 2.0.0, Workpaper Review Gate 1.4.2, the Xero exporter
   1.0.3 and the Xero Ledger Review Gate 1.0.0. They take no more uploads, so no release caller
   has a PyPI job. Releases continue on GitHub.
 - The root `pyproject.toml`, `uv.lock` and `justfile` are a development entrypoint only.

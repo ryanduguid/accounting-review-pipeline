@@ -1,3 +1,31 @@
+# v2.0.0
+
+`payment-check` refuses the baselines, callback files and saved workpapers made for
+1.9.0 or earlier. No other command changes.
+
+## Security
+
+- The `payment-check` workpapers of earlier versions held plain SHA-256 digests of bank
+  details. Someone who was given one could recover a supplier's BSB and account number
+  by testing every possible number. The digests of the bank details, the ABA file and the
+  callback file now use HMAC-SHA256 with a secret, `digest_key`, held in the baseline
+  (#938). Treat a workpaper from an earlier version as if it shows the account numbers.
+- Digits in callback notes are masked in the output.
+
+## Changed
+
+- A baseline needs a `digest_key` of 64 lowercase hex characters from a random source,
+  such as `openssl rand -hex 32`. Keep the baseline private.
+- `payment-check --verify-artifact` refuses a workpaper with a field it does not know.
+- `install.sh` and `install.ps1` default to `2.0.0`.
+
+## To update your files
+
+1. Add the `digest_key` to the baseline.
+2. Replace each supplier's `bank_detail_sha256` with its `bsb` and `account_number`.
+3. Run the check. Copy `destination_tuple_sha256`, `aba_sha256` (as `batch_sha256`) and
+   `baseline_sha256` from its output into each callback.
+
 # v1.9.0
 
 ## Added
