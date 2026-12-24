@@ -9,8 +9,8 @@ mod temp;
 
 use monthly_close_control_plane::{
     payment_check::{
-        CODE_CALLBACK_VERIFIED, CODE_HOLD_BANK_DETAIL_CHANGE, compute_aba_sha256,
-        compute_destination_tuple_sha256,
+        CODE_CALLBACK_VERIFIED, CODE_HOLD_BANK_DETAIL_CHANGE, compute_destination_tuple_sha256,
+        compute_file_sha256,
     },
     pyjson::{self, Json},
     sha256,
@@ -369,7 +369,7 @@ fn cli_payment_check_callback_verified_allows_signoff() {
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
-        &compute_aba_sha256(&digest_key(), &aba_bytes),
+        &compute_file_sha256(&digest_key(), &aba_bytes),
         &sha256(&base_bytes),
     );
     let verified = run_payment_cli(&aba_path, &base_path, Some(&cb_path), &out_json);
@@ -521,7 +521,7 @@ fn cli_payment_check_as_of_rejects_expired_and_future_callbacks() {
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
-        &compute_aba_sha256(&digest_key(), &aba_bytes),
+        &compute_file_sha256(&digest_key(), &aba_bytes),
         &sha256(&base_bytes),
     );
     for (as_of, exp_cb_status) in [
@@ -599,7 +599,7 @@ fn setup_falador_cb(
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
-        &compute_aba_sha256(&digest_key(), aba_bytes),
+        &compute_file_sha256(&digest_key(), aba_bytes),
         &base_sha,
     );
     cb_path

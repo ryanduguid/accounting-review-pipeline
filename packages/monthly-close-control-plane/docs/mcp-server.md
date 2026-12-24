@@ -48,14 +48,17 @@ misspelt optional file is never left out: `bas` called with `payrol` returns
 `"payrol" is not an argument of bas.`
 
 `payment-check` masks the BSB and shows only the last 3 characters of an account
-number. Its digests of the bank details and of the ABA file use HMAC-SHA256 with
-the `digest_key` in the baseline, so an account number cannot be recovered by
-trying each one without the key. The baseline needs that key: 64 lowercase hex
+number. Its digests of the bank details, the ABA file and the callback file use
+HMAC-SHA256 with the `digest_key` in the baseline, so an account number cannot be
+recovered by trying each one without the key. The baseline needs that key: 64 lowercase hex
 characters from a random source, such as `openssl rand -hex 32`. Keep the
 baseline private and do not show it to an assistant. A callback's `batch_sha256`
 is the `aba_sha256` that `payment-check` prints, not a plain SHA-256 of the file.
-A baseline that holds a `bank_detail_sha256` from version 1.9.0 or earlier must
-be rebuilt from the bank details, because that digest has no key.
+`close-control payment-check --help` lists the steps to update files made for
+version 1.9.0 or earlier.
+
+Anyone who can add files to `DIRECTORY` and run `payment-check` can test guesses
+against the baseline, so give that access only to someone who may see bank details.
 
 ## Which files a tool may read
 
