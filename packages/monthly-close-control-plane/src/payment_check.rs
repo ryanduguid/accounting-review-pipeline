@@ -2671,7 +2671,7 @@ mod tests {
         );
         assert_no_raw_leaks(&res, &[&b1, &a1, &tb, &ta, spaced]);
         let printed = pyjson::pretty(&res.json) + &res.markdown;
-        assert!(printed.contains("was *** *** ***"), "{printed}");
+        assert!(printed.contains("was *** *** ***"));
         assert!(!printed.contains(&crate::sha256(ok_cb.as_bytes())));
         assert!(printed.contains(&compute_file_sha256(&key(), &ok_cb)));
         let tampered_aba = aba.replace("0000125000", "0000125001");
