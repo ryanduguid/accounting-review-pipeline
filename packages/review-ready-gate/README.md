@@ -32,9 +32,9 @@ Released executables for Linux, macOS and Windows (x86_64 and arm64) ship on
 
 <div align="center">
 
-[tests](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
-[Rust stable](https://www.rust-lang.org/)
-[License: AGPL-3.0-or-later](LICENSE)
+[![tests](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ryanduguid/accounting-review-pipeline/actions/workflows/ci.yml)<br>
+[![Rust stable](https://img.shields.io/badge/rust-stable-66023C?logo=rust&labelColor=000000&style=flat&logoColor=E5E4E2)](https://www.rust-lang.org/)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-66023C?labelColor=000000&style=flat)](LICENSE)
 
 </div>
 
