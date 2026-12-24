@@ -1,7 +1,7 @@
 # v2.0.0
 
-`payment-check` refuses the baselines, callback files and saved workpapers made for
-1.9.0 or earlier. No other command changes.
+`payment-check` refuses a baseline made for 1.9.0 or earlier, holds payments that rely
+on its callbacks, and reports its saved workpapers as `BLOCKED`. No other command changes.
 
 ## Security
 
@@ -11,12 +11,17 @@
   callback file now use HMAC-SHA256 with a secret, `digest_key`, held in the baseline
   (#938). Treat a workpaper from an earlier version as if it shows the account numbers.
 - Digits in callback notes are masked in the output.
+- PyPI stays at 1.9.0 without this fix. Install 2.0.0 from GitHub Releases.
 
 ## Changed
 
 - A baseline needs a `digest_key` of 64 lowercase hex characters from a random source,
   such as `openssl rand -hex 32`. Keep the baseline private.
 - `payment-check --verify-artifact` refuses a workpaper with a field it does not know.
+- The Markdown workpaper labels its digests `HMAC-SHA256`, and the digest notice and hold
+  reasons are reworded.
+- In the library, `compute_bank_detail_sha256` and `compute_destination_tuple_sha256` take
+  the `digest_key` as their first argument.
 - `install.sh` and `install.ps1` default to `2.0.0`.
 
 ## To update your files
@@ -25,6 +30,7 @@
 2. Replace each supplier's `bank_detail_sha256` with its `bsb` and `account_number`.
 3. Run the check. Copy `destination_tuple_sha256`, `aba_sha256` (as `batch_sha256`) and
    `baseline_sha256` from its output into each callback.
+4. Run the check again with the updated callbacks and save a new workpaper.
 
 # v1.9.0
 
