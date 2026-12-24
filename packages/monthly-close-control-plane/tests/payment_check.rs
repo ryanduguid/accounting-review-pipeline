@@ -9,7 +9,8 @@ mod temp;
 
 use monthly_close_control_plane::{
     payment_check::{
-        CODE_CALLBACK_VERIFIED, CODE_HOLD_BANK_DETAIL_CHANGE, compute_destination_tuple_sha256,
+        CODE_CALLBACK_VERIFIED, CODE_HOLD_BANK_DETAIL_CHANGE, compute_aba_sha256,
+        compute_destination_tuple_sha256,
     },
     pyjson::{self, Json},
     sha256,
@@ -86,6 +87,7 @@ fn write_baseline_refs(path: &Path, entries: &[(&str, &str, &str, Option<&str>)]
         pyjson::dumps(
             &Json::object([
                 ("schema_version", Json::int(1)),
+                ("digest_key", Json::str(&digest_key())),
                 ("suppliers", Json::Array(arr)),
             ]),
             true,
@@ -199,6 +201,10 @@ fn cli_payment_check_title_only_forces_review() {
     let title_only = run_payment_cli(&aba_p, &base_p, None, &out_j);
     assert_eq!(title_only.status.code(), Some(2), "{title_only:?}");
     assert!(String::from_utf8_lossy(&title_only.stdout).contains("MUTABLE_ACCOUNT_TITLE_WARNING"));
+}
+
+fn digest_key() -> String {
+    "ab".repeat(32)
 }
 
 fn signoff_record(journal: &Path, art: &Path, ev: &str, status: &str) -> Output {
@@ -352,6 +358,7 @@ fn cli_payment_check_callback_verified_allows_signoff() {
     let (aba_path, base_path, out_json, aba_bytes, secrets) = setup_changed_fixture(&dir);
     let cb_path = dir.join("cb.json");
     let tuple_sha = compute_destination_tuple_sha256(
+        &digest_key(),
         "falador freight pty ltd",
         &secrets[1],
         &secrets[2],
@@ -362,7 +369,7 @@ fn cli_payment_check_callback_verified_allows_signoff() {
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
-        &sha256(aba_bytes.as_bytes()),
+        &compute_aba_sha256(&digest_key(), &aba_bytes),
         &sha256(&base_bytes),
     );
     let verified = run_payment_cli(&aba_path, &base_path, Some(&cb_path), &out_json);
@@ -503,6 +510,7 @@ fn cli_payment_check_as_of_rejects_expired_and_future_callbacks() {
     let (aba_path, base_path, out_json, aba_bytes, secrets) = setup_changed_fixture(&dir);
     let cb_path = dir.join("cb.json");
     let tuple_sha = compute_destination_tuple_sha256(
+        &digest_key(),
         "falador freight pty ltd",
         &secrets[1],
         &secrets[2],
@@ -513,7 +521,7 @@ fn cli_payment_check_as_of_rejects_expired_and_future_callbacks() {
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
-        &sha256(aba_bytes.as_bytes()),
+        &compute_aba_sha256(&digest_key(), &aba_bytes),
         &sha256(&base_bytes),
     );
     for (as_of, exp_cb_status) in [
@@ -580,6 +588,7 @@ fn setup_falador_cb(
 ) -> std::path::PathBuf {
     let cb_path = dir.join("cb.json");
     let tuple_sha = compute_destination_tuple_sha256(
+        &digest_key(),
         "falador freight pty ltd",
         &secrets[1],
         &secrets[2],
@@ -590,7 +599,7 @@ fn setup_falador_cb(
         &cb_path,
         "falador freight pty ltd",
         &tuple_sha,
-        &sha256(aba_bytes.as_bytes()),
+        &compute_aba_sha256(&digest_key(), aba_bytes),
         &base_sha,
     );
     cb_path

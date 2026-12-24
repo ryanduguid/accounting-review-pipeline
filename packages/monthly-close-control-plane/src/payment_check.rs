@@ -8,11 +8,14 @@
 //!
 //! Security boundary: raw BSBs and full bank account numbers are NEVER emitted
 //! in JSON reports, Markdown workpapers, stdout, stderr or error messages.
-//! SHA-256 hashes prove evidence integrity only, not payment authorisation or
+//! Digests of bank details and of the ABA file are HMAC-SHA256 under the baseline's
+//! `digest_key`, so they cannot be reversed by trying each account number.
+//! Digests prove evidence integrity only, not payment authorisation or
 //! bank-account ownership; this command never auto-releases or posts payments.
 
 use crate::{
     Result,
+    audit_log::hmac_sha256,
     clearing_tieout::{format_cents, read_input_no_follow, resolve_output_paths, write_atomic},
     isodate,
     pyjson::{self, Json},
@@ -193,16 +196,29 @@ pub fn mask_account(acct: &str) -> String {
     }
 }
 
-pub fn compute_bank_detail_sha256(bsb: &str, account_number: &str) -> String {
+/// HMAC-SHA256 of the ABA file under the baseline's `digest_key`.
+///
+/// A plain digest of a file with few payments can be reversed by trying account numbers.
+pub fn compute_aba_sha256(digest_key: &str, aba_raw: &str) -> String {
+    hmac_sha256(digest_key.as_bytes(), aba_raw.as_bytes())
+}
+
+/// HMAC-SHA256 of a BSB and account number under the baseline's `digest_key`.
+pub fn compute_bank_detail_sha256(digest_key: &str, bsb: &str, account_number: &str) -> String {
     let payload = Json::object([
         ("schema", Json::str("arp.bank_detail.v1")),
         ("bsb", Json::str(bsb)),
         ("account_number", Json::str(account_number)),
     ]);
-    crate::sha256(pyjson::dumps(&payload, true).as_bytes())
+    hmac_sha256(
+        digest_key.as_bytes(),
+        pyjson::dumps(&payload, true).as_bytes(),
+    )
 }
 
+/// HMAC-SHA256 of a payee and its bank details under the baseline's `digest_key`.
 pub fn compute_destination_tuple_sha256(
+    digest_key: &str,
     payee_key: &str,
     bsb: &str,
     account_number: &str,
@@ -215,7 +231,10 @@ pub fn compute_destination_tuple_sha256(
         ("account_number", Json::str(account_number)),
         ("account_title", Json::str(account_title)),
     ]);
-    crate::sha256(pyjson::dumps(&payload, true).as_bytes())
+    hmac_sha256(
+        digest_key.as_bytes(),
+        pyjson::dumps(&payload, true).as_bytes(),
+    )
 }
 
 fn is_valid_bsb_hyphen(s: &str) -> bool {
@@ -501,13 +520,24 @@ fn parse_detail_parts(line: &str, line_no: usize) -> Result<DetailParts> {
     })
 }
 
-fn parse_detail(line: &str, line_no: usize, record_index: usize) -> Result<AbaDetail> {
+fn parse_detail(
+    digest_key: &str,
+    line: &str,
+    line_no: usize,
+    record_index: usize,
+) -> Result<AbaDetail> {
     let p = parse_detail_parts(line, line_no)?;
     let payee_key = normalise_payee_key(&p.account_title);
-    let bank_detail_sha256 = compute_bank_detail_sha256(&p.bsb, &p.account_number);
-    let destination_tuple_sha256 =
-        compute_destination_tuple_sha256(&payee_key, &p.bsb, &p.account_number, &p.account_title);
-    let trace_bank_detail_sha256 = compute_bank_detail_sha256(&p.trace_bsb, &p.trace_account);
+    let bank_detail_sha256 = compute_bank_detail_sha256(digest_key, &p.bsb, &p.account_number);
+    let destination_tuple_sha256 = compute_destination_tuple_sha256(
+        digest_key,
+        &payee_key,
+        &p.bsb,
+        &p.account_number,
+        &p.account_title,
+    );
+    let trace_bank_detail_sha256 =
+        compute_bank_detail_sha256(digest_key, &p.trace_bsb, &p.trace_account);
     Ok(AbaDetail {
         line_number: line_no,
         record_index,
@@ -588,13 +618,13 @@ fn verify_trailer_totals(
     ))
 }
 
-fn parse_aba(raw: &str) -> Result<AbaFile> {
+fn parse_aba(digest_key: &str, raw: &str) -> Result<AbaFile> {
     let lines = split_aba_lines(raw)?;
     let header = parse_header(lines[0])?;
     let last_idx = lines.len() - 1;
     let mut details = Vec::with_capacity(last_idx - 1);
     for (idx, line) in lines[1..last_idx].iter().enumerate() {
-        details.push(parse_detail(line, idx + 2, idx + 1)?);
+        details.push(parse_detail(digest_key, line, idx + 2, idx + 1)?);
     }
     let trailer = parse_trailer(lines[last_idx], lines.len())?;
     let (
@@ -666,14 +696,18 @@ fn resolve_baseline_key(entry: &Json, idx: usize) -> Result<String> {
     }
 }
 
-fn resolve_baseline_tuple(entry: &Json, label: &str) -> Result<(Option<String>, Vec<String>)> {
+fn resolve_baseline_tuple(
+    digest_key: &str,
+    entry: &Json,
+    label: &str,
+) -> Result<(Option<String>, Vec<String>)> {
     let raw_bsb = opt_nonempty_str(entry, "bsb", label)?;
     let raw_acct = opt_nonempty_str(entry, "account_number", label)?;
     match (raw_bsb, raw_acct) {
         (Some(b), Some(a)) => {
             let bsb = normalise_baseline_bsb(&b).map_err(|e| format!("{label}: {e}"))?;
             let acct = validate_account_str(&a, label)?;
-            let hash = compute_bank_detail_sha256(&bsb, &acct);
+            let hash = compute_bank_detail_sha256(digest_key, &bsb, &acct);
             let compact_bsb = bsb.replace('-', "");
             Ok((Some(hash), vec![bsb, compact_bsb, acct]))
         }
@@ -700,7 +734,7 @@ fn resolve_supplier_ref(entry: &Json, label: &str) -> Result<Option<String>> {
     }
 }
 
-fn resolve_baseline_entry(entry: &Json, idx: usize) -> Result<BaselineEntry> {
+fn resolve_baseline_entry(digest_key: &str, entry: &Json, idx: usize) -> Result<BaselineEntry> {
     let label = format!("baseline supplier {idx}");
     let raw_hash = opt_nonempty_str(entry, "bank_detail_sha256", &label)?;
     if let Some(h) = raw_hash.as_deref()
@@ -710,7 +744,7 @@ fn resolve_baseline_entry(entry: &Json, idx: usize) -> Result<BaselineEntry> {
             "{label}: bank_detail_sha256 must be 64 lowercase hex characters"
         ));
     }
-    let (tuple_hash, raw_tokens) = resolve_baseline_tuple(entry, &label)?;
+    let (tuple_hash, raw_tokens) = resolve_baseline_tuple(digest_key, entry, &label)?;
     let bank_detail_sha256 = match (raw_hash, tuple_hash) {
         (Some(h), Some(t)) if h != t => {
             return Err(format!(
@@ -735,9 +769,20 @@ fn resolve_baseline_entry(entry: &Json, idx: usize) -> Result<BaselineEntry> {
     })
 }
 
-fn parse_baseline(raw: &str) -> Result<BTreeMap<String, BaselineEntry>> {
+struct Baseline {
+    digest_key: String,
+    suppliers: BTreeMap<String, BaselineEntry>,
+}
+
+fn parse_baseline(raw: &str) -> Result<Baseline> {
     let doc = pyjson::loads(raw).map_err(|_| "invalid payment-check baseline JSON")?;
     check_schema_v1(&doc, "baseline")?;
+    let digest_key = opt_nonempty_str(&doc, "digest_key", "baseline")?
+        .filter(|key| is_sha256_hex(key))
+        .ok_or(
+            "baseline needs a 'digest_key' of 64 lowercase hex characters from a random \
+             source, such as `openssl rand -hex 32`",
+        )?;
     let suppliers = doc
         .get("suppliers")
         .and_then(Json::as_array)
@@ -749,7 +794,7 @@ fn parse_baseline(raw: &str) -> Result<BTreeMap<String, BaselineEntry>> {
             return Err(format!("baseline supplier {idx} must be a JSON object"));
         }
         let key = resolve_baseline_key(entry, idx)?;
-        let item = resolve_baseline_entry(entry, idx)?;
+        let item = resolve_baseline_entry(&digest_key, entry, idx)?;
         if let Some(sref) = &item.supplier_ref
             && !seen_refs.insert(sref.clone())
         {
@@ -759,7 +804,10 @@ fn parse_baseline(raw: &str) -> Result<BTreeMap<String, BaselineEntry>> {
             return Err(format!("baseline repeats payee_key at index {idx}"));
         }
     }
-    Ok(map)
+    Ok(Baseline {
+        digest_key,
+        suppliers: map,
+    })
 }
 
 fn is_safe_token(raw: &str) -> bool {
@@ -1953,14 +2001,17 @@ pub fn run_from_strs(
     as_of: Option<&str>,
 ) -> Result<PaymentCheckOutput> {
     redact::begin();
-    let aba = parse_aba(aba_raw)?;
-    let baseline = parse_baseline(baseline_raw)?;
+    let Baseline {
+        digest_key,
+        suppliers: baseline,
+    } = parse_baseline(baseline_raw)?;
+    let aba = parse_aba(&digest_key, aba_raw)?;
     let callbacks = callbacks_raw
         .map(parse_callbacks)
         .transpose()?
         .unwrap_or_default();
     let (as_of_utc_secs, as_of_utc) = resolve_as_of_utc(as_of)?;
-    let aba_sha256 = crate::sha256(aba_raw.as_bytes());
+    let aba_sha256 = compute_aba_sha256(&digest_key, aba_raw);
     let baseline_sha256 = crate::sha256(baseline_raw.as_bytes());
     let callbacks_sha256 = callbacks_raw.map(|s| crate::sha256(s.as_bytes()));
     let secrets = collect_sensitive_tokens(&aba, &baseline);
@@ -2060,13 +2111,11 @@ fn recompute_artifact_digests(doc: &Json) -> Result<(&'static str, String, Strin
 
 fn check_callbacks_fresh(
     doc: &Json,
-    aba_raw: &str,
+    batch_ord: i32,
     cb_raw: &str,
     as_of_utc_secs: i64,
 ) -> Result<bool> {
-    let aba = parse_aba(aba_raw)?;
     let callbacks = parse_callbacks(cb_raw)?;
-    let batch_ord = isodate::ordinal(aba.header.processing_date);
     let records = doc
         .get("records")
         .and_then(Json::as_array)
@@ -2132,22 +2181,19 @@ fn artifact_verify_status(
 
 struct LiveVerifyInputs<'a> {
     doc: &'a Json,
+    batch_date_ord: i32,
     aba_raw: &'a str,
     baseline_raw: &'a str,
     callbacks_raw: Option<&'a str>,
 }
 
-fn check_input_digests(
-    doc: &Json,
-    aba_raw: &str,
-    baseline_raw: &str,
-    callbacks_raw: Option<&str>,
-) -> (bool, bool, bool) {
+fn check_input_digests(inp: &LiveVerifyInputs<'_>, digest_key: &str) -> (bool, bool, bool) {
+    let doc = inp.doc;
     let (live_aba, live_base) = (
-        crate::sha256(aba_raw.as_bytes()),
-        crate::sha256(baseline_raw.as_bytes()),
+        compute_aba_sha256(digest_key, inp.aba_raw),
+        crate::sha256(inp.baseline_raw.as_bytes()),
     );
-    let live_cb = callbacks_raw.map(|s| crate::sha256(s.as_bytes()));
+    let live_cb = inp.callbacks_raw.map(|s| crate::sha256(s.as_bytes()));
     let aba_match = doc.get("aba_sha256").is_some_and(|v| v.is_str(&live_aba));
     let base_match = doc
         .get("baseline_sha256")
@@ -2177,7 +2223,7 @@ fn check_live_snapshot(
     let live_eval_matches =
         live_body_sha == doc_body_sha && live_now.json.at("status").is_str(payment_status);
     let callbacks_fresh = match inp.callbacks_raw {
-        Some(cb_raw) => check_callbacks_fresh(inp.doc, inp.aba_raw, cb_raw, as_of_utc_secs)?,
+        Some(cb_raw) => check_callbacks_fresh(inp.doc, inp.batch_date_ord, cb_raw, as_of_utc_secs)?,
         None => true,
     };
     let art_as_of = inp
@@ -2268,19 +2314,21 @@ fn verify_artifact_from_strs(
     check_schema_v1(&doc, "artifact")?;
     let (payment_status, expected_res, doc_body_sha) = recompute_artifact_digests(&doc)?;
     let (as_of_utc_secs, verify_as_of_utc) = resolve_as_of_utc(as_of)?;
-    let secrets = collect_sensitive_tokens(&parse_aba(aba_raw)?, &parse_baseline(baseline_raw)?);
+    let baseline = parse_baseline(baseline_raw)?;
+    let aba = parse_aba(&baseline.digest_key, aba_raw)?;
+    let secrets = collect_sensitive_tokens(&aba, &baseline.suppliers);
     let verify_as_of_scrubbed = scrub_text(&verify_as_of_utc, &secrets);
-    let (aba_match, base_match, cb_match) =
-        check_input_digests(&doc, aba_raw, baseline_raw, callbacks_raw);
     let res_match = doc
         .get("result_sha256")
         .is_some_and(|v| v.is_str(&expected_res));
     let inp = LiveVerifyInputs {
         doc: &doc,
+        batch_date_ord: isodate::ordinal(aba.header.processing_date),
         aba_raw,
         baseline_raw,
         callbacks_raw,
     };
+    let (aba_match, base_match, cb_match) = check_input_digests(&inp, &baseline.digest_key);
     let sha_ok = aba_match && base_match && cb_match;
     let (art_ok, live_eval_matches, callbacks_fresh) = evaluate_artifact_live(
         &inp,
@@ -2353,6 +2401,15 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
     use std::fs;
+
+    fn key() -> String {
+        "ab".repeat(32)
+    }
+
+    fn lumbridge_tuple(bsb: &str, account: &str) -> String {
+        let (key, title) = (key(), "LUMBRIDGE CIVIL PTY LTD");
+        compute_destination_tuple_sha256(&key, "lumbridge civil pty ltd", bsb, account, title)
+    }
 
     fn syn_bsb(p1: &str, p2: &str) -> String {
         format!("{p1}-{p2}")
@@ -2436,6 +2493,7 @@ mod tests {
         pyjson::dumps(
             &Json::object([
                 ("schema_version", Json::int(1)),
+                ("digest_key", Json::str(&key())),
                 ("suppliers", Json::Array(arr)),
             ]),
             true,
@@ -2521,7 +2579,7 @@ mod tests {
             trl_line(40_000, 50_000, 10_000, 2),
         ]
         .join("\r\n");
-        let alt_h = compute_bank_detail_sha256(&syn_bsb("062", "009"), &a1);
+        let alt_h = compute_bank_detail_sha256(&key(), &syn_bsb("062", "009"), &a1);
         let sup = Json::object([
             ("payee_key", Json::str("lumbridge civil pty ltd")),
             ("bank_detail_sha256", Json::str(&alt_h)),
@@ -2529,6 +2587,7 @@ mod tests {
         let base = pyjson::dumps(
             &Json::object([
                 ("schema_version", Json::int(1)),
+                ("digest_key", Json::str(&key())),
                 ("suppliers", Json::Array(vec![sup])),
             ]),
             true,
@@ -2571,14 +2630,9 @@ mod tests {
     fn callback_verification_downgrades_hold_and_invalidates_on_change() {
         let (aba, b1, a1, tb, ta) = sample_aba();
         let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
-        let tuple_sha = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let tuple_sha = lumbridge_tuple(&b1, &a1);
         let (aba_sha, base_sha) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(base.as_bytes()),
         );
         let mut entry = cb_item(
@@ -2634,14 +2688,9 @@ mod tests {
     fn callback_rejects_bad_metadata_and_authoritative_revocation() {
         let (aba, b1, a1, _, _) = sample_aba();
         let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
-        let t = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let t = lumbridge_tuple(&b1, &a1);
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(base.as_bytes()),
         );
         let w = ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z");
@@ -2672,14 +2721,9 @@ mod tests {
     fn callback_rejects_expired_and_future_timestamps() {
         let (aba, b1, a1, _, _) = sample_aba();
         let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
-        let t = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let t = lumbridge_tuple(&b1, &a1);
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(base.as_bytes()),
         );
         let past = ("2026-12-08T10:00:00Z", "2026-12-08T12:00:00Z");
@@ -2711,14 +2755,9 @@ mod tests {
     fn callback_rejects_conflicts_and_hash_mismatches() {
         let (aba, b1, a1, _, _) = sample_aba();
         let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
-        let t = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let t = lumbridge_tuple(&b1, &a1);
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(base.as_bytes()),
         );
         let w = ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z");
@@ -2907,7 +2946,7 @@ mod tests {
                 .at("status")
                 .is_str("PASS")
         );
-        let h1 = compute_bank_detail_sha256(&b1, &a1);
+        let h1 = compute_bank_detail_sha256(&key(), &b1, &a1);
         let sup = Json::object([
             ("payee_key", Json::str("lumbridge civil pty ltd")),
             ("account_title", Json::str("LUMBRIDGE CIVIL PTY LTD")),
@@ -2919,6 +2958,7 @@ mod tests {
         let match_both = pyjson::dumps(
             &Json::object([
                 ("schema_version", Json::int(1)),
+                ("digest_key", Json::str(&key())),
                 ("suppliers", Json::Array(vec![sup])),
             ]),
             true,
@@ -2927,9 +2967,76 @@ mod tests {
     }
 
     #[test]
+    fn a_baseline_without_a_random_key_is_refused() {
+        let (aba, b1, a1, _, _) = sample_aba();
+        let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+        for bad in ["ab".into(), "xy".repeat(32), key().to_uppercase()] {
+            let err = run_from_strs(&aba, &base.replace(&key(), &bad), None, None).unwrap_err();
+            assert!(err.contains("'digest_key' of 64 lowercase hex"), "{err}");
+        }
+        let err = run_from_strs(&aba, r#"{"schema_version":1,"suppliers":[]}"#, None, None);
+        assert!(err.unwrap_err().contains("openssl rand -hex 32"));
+    }
+
+    /// Without the key, nothing printed can be matched by trying account numbers.
+    #[test]
+    fn no_digest_can_be_rebuilt_without_the_key() {
+        let (aba, b1, a1, tb, ta) = sample_aba();
+        let base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
+        let as_of = Some("2026-12-09T12:00:00Z");
+        let out = run_from_strs(&aba, &base, None, as_of).unwrap();
+        let printed = pyjson::pretty(&out.json) + &out.markdown;
+        let bank = |bsb: &str, account: &str| {
+            pyjson::dumps(
+                &Json::object([
+                    ("schema", Json::str("arp.bank_detail.v1")),
+                    ("bsb", Json::str(bsb)),
+                    ("account_number", Json::str(account)),
+                ]),
+                true,
+            )
+        };
+        let tuple = pyjson::dumps(
+            &Json::object([
+                ("schema", Json::str("arp.destination_tuple.v1")),
+                ("payee_key", Json::str("lumbridge civil pty ltd")),
+                ("bsb", Json::str(&b1)),
+                ("account_number", Json::str(&a1)),
+                ("account_title", Json::str("LUMBRIDGE CIVIL PTY LTD")),
+            ]),
+            true,
+        );
+        for known in [&aba, &bank(&b1, &a1), &bank(&tb, &ta), &tuple] {
+            assert!(
+                !printed.contains(&crate::sha256(known.as_bytes())),
+                "{known}"
+            );
+            assert!(printed.contains(&hmac_sha256(key().as_bytes(), known.as_bytes())));
+        }
+        assert!(!printed.contains(&key()));
+
+        // The same details under another key give other digests.
+        let other = run_from_strs(&aba, &base.replace(&key(), &"cd".repeat(32)), None, as_of);
+        let other = other.unwrap().json;
+        assert_ne!(
+            pyjson::pretty(other.at("aba_sha256")),
+            pyjson::pretty(out.json.at("aba_sha256"))
+        );
+        for field in [
+            "bank_detail_sha256",
+            "destination_tuple_sha256",
+            "trace_bank_detail_sha256",
+        ] {
+            let first =
+                |doc: &Json| pyjson::pretty(doc.at("records").as_array().unwrap()[0].at(field));
+            assert_ne!(first(&other), first(&out.json), "{field}");
+        }
+    }
+
+    #[test]
     fn rejects_malformed_baseline_and_callback_schemas() {
         let (aba, b1, a1, _, _) = sample_aba();
-        let h1 = compute_bank_detail_sha256(&b1, &a1);
+        let h1 = compute_bank_detail_sha256(&key(), &b1, &a1);
         for bad_base in [
             "not json",
             r#"{"schema_version":2,"suppliers":[]}"#,
@@ -2962,7 +3069,10 @@ mod tests {
                 r#"{{"schema_version":1,"suppliers":[{{"payee_key":"a","bank_detail_sha256":"{h1}","supplier_ref":"S1"}},{{"payee_key":"b","bank_detail_sha256":"{h1}","supplier_ref":"s1"}}]}}"#
             ),
         ] {
+            // Give each a key, so that it is refused for its own fault.
+            let bad_base = &bad_base.replacen('{', &format!(r#"{{"digest_key":"{}","#, key()), 1);
             let err = run_from_strs(&aba, bad_base, None, None).expect_err("bad base");
+            assert!(!err.contains("digest_key"), "{err}");
             assert!(!err.contains(&b1) && !err.contains(&a1), "{err}");
         }
         let valid_base = mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &b1, &a1)]);
@@ -3172,14 +3282,9 @@ mod tests {
             ("Lumbridge Civil Pty Ltd", &b2, "Ab42"),
             ("Varrock Unseen", &b2, "Zc8812"),
         ]);
-        let t = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let t = lumbridge_tuple(&b1, &a1);
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(base.as_bytes()),
         );
         let mut entry = cb_item(
@@ -3228,6 +3333,7 @@ mod tests {
         pyjson::dumps(
             &Json::object([
                 ("schema_version", Json::int(1)),
+                ("digest_key", Json::str(&key())),
                 ("suppliers", Json::Array(vec![obj])),
             ]),
             true,
@@ -3294,14 +3400,9 @@ mod tests {
                 Some("SUP-2"),
             ),
         ]);
-        let t = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let t = lumbridge_tuple(&b1, &a1);
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(ref_base.as_bytes()),
         );
         let w = ("2026-12-09T10:00:00Z", "2026-12-10T10:00:00Z");
@@ -3350,13 +3451,14 @@ mod tests {
         );
         let aba = [hdr_line("091226"), d, trl_line(100, 100, 0, 1)].join("\n");
         let t = compute_destination_tuple_sha256(
+            &key(),
             "unknown new supplier",
             b1,
             a1,
             "UNKNOWN NEW SUPPLIER",
         );
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(ref_base.as_bytes()),
         );
         let mut e = cb_item(
@@ -3421,13 +3523,14 @@ mod tests {
             ("Varrock Reel", &syn_bsb("064", "000"), "01"),
         ]);
         let t = compute_destination_tuple_sha256(
+            &key(),
             "lumbridge civil pty ltd",
             &b1,
             "12-3456",
             "LUMBRIDGE CIVIL PTY LTD",
         );
         let (b, bh) = (
-            crate::sha256(aba_h.as_bytes()),
+            compute_aba_sha256(&key(), &aba_h),
             crate::sha256(base_h.as_bytes()),
         );
         let entry = cb_item(
@@ -3575,14 +3678,9 @@ mod tests {
         let (aba, b1, a1, _, _) = sample_aba();
         let alt_base =
             mk_baseline_tuple(&[("Lumbridge Civil Pty Ltd", &syn_bsb("063", "000"), &a1)]);
-        let t = compute_destination_tuple_sha256(
-            "lumbridge civil pty ltd",
-            &b1,
-            &a1,
-            "LUMBRIDGE CIVIL PTY LTD",
-        );
+        let t = lumbridge_tuple(&b1, &a1);
         let (b, bh) = (
-            crate::sha256(aba.as_bytes()),
+            compute_aba_sha256(&key(), &aba),
             crate::sha256(alt_base.as_bytes()),
         );
         let cb = mk_callbacks(vec![cb_item(
@@ -3649,7 +3747,7 @@ mod tests {
                 Json::str("verified"),
             )])]),
         );
-        assert!(check_callbacks_fresh(&crafted, &aba, &cb, 0).is_err());
+        assert!(check_callbacks_fresh(&crafted, 0, &cb, 0).is_err());
         for bad in [
             "bad",
             r#"{"schema_version":1}"#,

@@ -175,6 +175,7 @@ fn payment_check_and_query_digest_run_read_only() {
     .unwrap();
     let baseline = Json::object([
         ("schema_version", Json::int(1)),
+        ("digest_key", Json::str(&"ab".repeat(32))),
         (
             "suppliers",
             Json::Array(vec![Json::object([

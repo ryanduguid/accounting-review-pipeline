@@ -47,11 +47,15 @@ The server refuses an argument the tool does not declare and names it, so a
 misspelt optional file is never left out: `bas` called with `payrol` returns
 `"payrol" is not an argument of bas.`
 
-Treat `payment-check` output as bank details and do not share it. It masks the
-BSB and account number, but its `bank_detail_sha256` and
-`trace_bank_detail_sha256` digests are unsalted, so anyone who knows the BSB can
-recover the account number by trying each possible number. An assistant that
-calls the tool receives those digests.
+`payment-check` masks the BSB and shows only the last 3 characters of an account
+number. Its digests of the bank details and of the ABA file use HMAC-SHA256 with
+the `digest_key` in the baseline, so an account number cannot be recovered by
+trying each one without the key. The baseline needs that key: 64 lowercase hex
+characters from a random source, such as `openssl rand -hex 32`. Keep the
+baseline private and do not show it to an assistant. A callback's `batch_sha256`
+is the `aba_sha256` that `payment-check` prints, not a plain SHA-256 of the file.
+A baseline that holds a `bank_detail_sha256` from version 1.9.0 or earlier must
+be rebuilt from the bank details, because that digest has no key.
 
 ## Which files a tool may read
 
