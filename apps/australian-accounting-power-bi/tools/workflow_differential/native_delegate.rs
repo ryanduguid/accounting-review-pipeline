@@ -88,7 +88,7 @@ fn run() -> Result<i32> {
     if first == "--version" && args.len() == 1 {
         // The rehearsal records the real producer's version, so the fixture follows each release.
         let version = match mode.as_str() {
-            "wrong-version" => "2.0.0".to_owned(),
+            "wrong-version" => "999.0.0".to_owned(),
             _ => fs::read_to_string(directory.join(format!("version-{command}")))?,
         };
         println!("{command} {version}");

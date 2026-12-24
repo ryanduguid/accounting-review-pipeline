@@ -103,11 +103,11 @@ In Claude Code, add this repository as a plugin marketplace and install the `clo
 /plugin install close-review@accounting-review-pipeline
 ```
 
-The skill runs the installed `close-control` on files you name, checks the pack with `close-control view` and answers only from `close-review-pack.json` and `exceptions.csv`. It runs no server, uses no network, never approves or posts anything and stops on an exit code it does not recognise. The plugin holds the skill only and does not install `close-control`: download that executable from the release asset for your platform, today `monthly-close-control-plane/v1.9.0`, verify it as below and put it on your PATH. Without it, the skill stops and points you here. For another agent, copy [`packages/monthly-close-control-plane/skills/close-review`](packages/monthly-close-control-plane/skills/close-review/SKILL.md) into its skills directory instead.
+The skill runs the installed `close-control` on files you name, checks the pack with `close-control view` and answers only from `close-review-pack.json` and `exceptions.csv`. It runs no server, uses no network, never approves or posts anything and stops on an exit code it does not recognise. The plugin holds the skill only and does not install `close-control`: download that executable from the release asset for your platform, today `monthly-close-control-plane/v2.0.0`, verify it as below and put it on your PATH. Without it, the skill stops and points you here. For another agent, copy [`packages/monthly-close-control-plane/skills/close-review`](packages/monthly-close-control-plane/skills/close-review/SKILL.md) into its skills directory instead.
 
 Two ready-made prompts drive the skill before a BAS is prepared: [are the balance sheet accounts reconciled?](docs/prompts/bas-reconciliation-readiness.md) and [is the period's GST ready?](docs/prompts/bas-gst-readiness.md). Each names the files to supply and asks for open items from the verified pack, never BAS labels or a journal.
 
-Download `close-control` (Monthly Close Controls) or `review-ready` (Workpaper Review Gate) from its component's [GitHub Release](https://github.com/ryanduguid/accounting-review-pipeline/releases), tagged `monthly-close-control-plane/v<version>` or `review-ready-gate/v<version>`. The latest releases are `monthly-close-control-plane/v1.9.0` and `review-ready-gate/v1.4.2`; changes under an unreleased heading in the [Monthly Close Controls](packages/monthly-close-control-plane/RELEASE_NOTES.md) or [Workpaper Review Gate](packages/review-ready-gate/RELEASE_NOTES.md) release notes are not in them, so build from source for those. Each release holds one executable for each of 6 native targets:
+Download `close-control` (Monthly Close Controls) or `review-ready` (Workpaper Review Gate) from its component's [GitHub Release](https://github.com/ryanduguid/accounting-review-pipeline/releases), tagged `monthly-close-control-plane/v<version>` or `review-ready-gate/v<version>`. The latest releases are `monthly-close-control-plane/v2.0.0` and `review-ready-gate/v1.4.2`; changes under an unreleased heading in the [Monthly Close Controls](packages/monthly-close-control-plane/RELEASE_NOTES.md) or [Workpaper Review Gate](packages/review-ready-gate/RELEASE_NOTES.md) release notes are not in them, so build from source for those. Each release holds one executable for each of 6 native targets:
 
 | Command | Linux (`x86_64` / `aarch64` musl) | macOS (`x86_64` / `aarch64`) | Windows (`x86_64` / `aarch64`) |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ Get-Content packages\monthly-close-control-plane\install.ps1 | Out-Host -Paging
 .\packages\monthly-close-control-plane\install.ps1
 ```
 
-Each installer downloads the pinned `monthly-close-control-plane/v1.9.0` release archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation.
+Each installer downloads the pinned `monthly-close-control-plane/v2.0.0` release archive and `SHA256SUMS` (never `latest`), verifies the archive's SHA-256 digest before inspecting archive entries and extracting `close-control`, and installs into `~/.local/bin` (Unix) or `%LOCALAPPDATA%\Programs\close-control\bin` (Windows) with no privilege escalation.
 
 From `monthly-close-control-plane/v1.7.0`, each release tag ships the installers, so you can also download the script directly from a pinned release tag (`https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/monthly-close-control-plane/v<version>/packages/monthly-close-control-plane/install.sh` or `install.ps1`), inspect it and then run it. Earlier tags do not contain them. Always download from a pinned release tag; never fetch mutable `main` or pipe straight into a shell.
 
@@ -184,7 +184,7 @@ The canonical GitHub repository is
 |---|---|---|---|---|
 | Xero Trial Balance Export | `packages/xero-trial-balance-export/` | native Rust commands `export-tb` and `xero-tb-auth`; the only OAuth, Xero and network producer | 1.0.3 | 1.0.3, native, GitHub release, PyPI and crates.io |
 | Workpaper Review Gate | `packages/review-ready-gate/` | native Rust command `review-ready`; Python runtime and import API removed | 1.4.2 | 1.4.2, native, GitHub release, PyPI and crates.io |
-| Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 1.9.0 | 1.9.0, native, GitHub release, PyPI and crates.io |
+| Monthly Close Controls | `packages/monthly-close-control-plane/` | native Rust command `close-control`; Python runtime and import API removed | 2.0.0 | 2.0.0, native, GitHub release; 1.9.0 on PyPI and crates.io |
 | Xero Ledger Review Gate | `packages/elizabeth-anne-alexander/` | native Rust command `elizabeth-anne-alexander`; Python runtime and import API removed | 1.0.0 | 1.0.0, native, GitHub release, PyPI and crates.io |
 | Accounting Excel Toolkit | `adapters/accounting-excel-toolkit/` | source-archive adapter `accounting-excel-toolkit` (Power Query and VBA) | 1.1.0 | 1.1.0, GitHub release archive |
 | Australian Accounting Power BI | `apps/australian-accounting-power-bi/` | PBIP reference application | 1.0.0 | none |

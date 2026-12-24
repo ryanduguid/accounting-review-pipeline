@@ -17,6 +17,7 @@ To update files made for version 1.9.0 or earlier:
   2. Replace each supplier's bank_detail_sha256 with its bsb and account_number.
   3. Run the check. Copy destination_tuple_sha256, aba_sha256 (as batch_sha256)
      and baseline_sha256 from its output into each callback.
+  4. Run the check again with the updated callbacks and save a new workpaper.
 
 options:
   -h, --help            show this help message and exit

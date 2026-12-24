@@ -11,7 +11,7 @@
 
 set -eu
 
-DEFAULT_VERSION="1.9.0"
+DEFAULT_VERSION="2.0.0"
 REPO="ryanduguid/accounting-review-pipeline"
 TAG_PREFIX="monthly-close-control-plane"
 ASSET_STEM="monthly-close-control-plane"
