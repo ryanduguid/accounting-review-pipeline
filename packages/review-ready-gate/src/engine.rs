@@ -174,10 +174,6 @@ fn required_control_names(names: &[String]) -> Result<Vec<String>> {
 
 /// `review_pack`, with a `NOT_READY` finding for each named control that was
 /// skipped or failed, including one the engagement profile does not have.
-#[expect(
-    clippy::too_many_lines,
-    reason = "runs the readiness checks on one pack"
-)]
 pub fn review_requiring(
     profile: &str,
     pack_dir: &Path,
@@ -187,6 +183,32 @@ pub fn review_requiring(
     required_controls: &[String],
 ) -> Result<ReadinessPack> {
     crate::redact::begin();
+    review_with_ledger(
+        profile,
+        pack_dir,
+        acknowledgement_path,
+        tolerance,
+        document_paths,
+        required_controls,
+        None,
+    )
+}
+
+/// `review_requiring`, with the exception ledger's findings. The caller starts
+/// the redaction run before it reads the ledger, so both share its markers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "runs the readiness checks on one pack"
+)]
+pub(crate) fn review_with_ledger(
+    profile: &str,
+    pack_dir: &Path,
+    acknowledgement_path: Option<&Path>,
+    tolerance: Decimal,
+    document_paths: &[PathBuf],
+    required_controls: &[String],
+    exception_ledger: Option<crate::exceptions::LedgerReview>,
+) -> Result<ReadinessPack> {
     let required_names = required_control_names(required_controls)?;
     if !tolerance.is_finite() || tolerance < Decimal::zero() {
         return Err("tie-out tolerance must be a finite non-negative decimal.".into());
@@ -371,6 +393,10 @@ pub fn review_requiring(
         );
         findings.extend(extra);
         evidence.extend(sources);
+    }
+    if let Some(ledger) = exception_ledger {
+        findings.extend(ledger.findings);
+        evidence.push(ledger.source);
     }
     if let Some(prior) = &loaded.prior_findings {
         let open: BTreeSet<_> = prior

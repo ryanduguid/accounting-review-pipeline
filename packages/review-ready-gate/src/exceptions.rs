@@ -7,9 +7,9 @@
 
 use crate::{
     Result,
-    models::Finding,
+    models::{Finding, SourceEvidence},
     pyjson::{self, Json},
-    pytext,
+    pypath, pytext, redact,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -147,6 +147,8 @@ struct LedgerCtx<'a> {
 
 struct ParsedTask {
     task_id: String,
+    /// What a finding calls the task: an ID that is not opaque may name a person.
+    label: String,
     opaque_ref: String,
     state: String,
     preparer: String,
@@ -164,15 +166,21 @@ struct ParsedTask {
 }
 
 impl ParsedTask {
-    fn from_json(item: &Json) -> Result<Self> {
+    fn from_json(item: &Json, number: usize) -> Result<Self> {
         let requires_review = match item.get("requires_review") {
             Some(Json::Bool(b)) => *b,
             _ => return Err("exception ledger task missing boolean 'requires_review'".into()),
         };
+        let task_id = req_str(item, "task_id")?;
         Ok(Self {
-            task_id: req_str(item, "task_id")?,
+            label: if is_opaque_id(&task_id) {
+                task_id.clone()
+            } else {
+                format!("number {number}")
+            },
+            task_id,
             opaque_ref: req_str(item, "opaque_ref")?,
-            state: req_str(item, "state")?,
+            state: redact::credentials(&req_str(item, "state")?),
             preparer: req_str(item, "preparer_principal")?,
             assignee: req_str(item, "assignee_principal")?,
             reviewer: opt_str(item, "reviewer_principal")?,
@@ -246,7 +254,7 @@ fn verify_done_task(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: &mut Vec<Find
     let Some(kr) = ctx.keyring else {
         findings.push(blocked(
             "KEYRING_REQUIRED",
-            format!("Task {} is done without --keyring.", t.task_id),
+            format!("Task {} is done without --keyring.", t.label),
             "Supply --keyring to verify approval_mac.",
         ));
         return;
@@ -256,7 +264,7 @@ fn verify_done_task(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: &mut Vec<Find
             "INVALID_APPROVAL_MAC",
             format!(
                 "Task {} has missing or invalid HMAC-SHA256 approval MAC.",
-                t.task_id
+                t.label
             ),
             "Re-approve the task with a valid keyring.",
         ));
@@ -267,7 +275,7 @@ fn verify_done_task(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: &mut Vec<Find
             "REVIEWER_MISMATCH",
             format!(
                 "Task {} approver does not match assigned reviewer.",
-                t.task_id
+                t.label
             ),
             "Require sign-off from the assigned independent reviewer.",
         ));
@@ -286,7 +294,7 @@ fn check_sod(t: &ParsedTask, findings: &mut Vec<Finding>) {
     if sod_bad {
         findings.push(blocked(
             "SEGREGATION_OF_DUTIES_VIOLATION",
-            format!("Task {} violates segregation of duties.", t.task_id),
+            format!("Task {} violates segregation of duties.", t.label),
             "Assign distinct preparer and reviewer principals.",
         ));
     }
@@ -312,7 +320,7 @@ fn check_task_principals_and_sod(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: 
             "UNREGISTERED_PRINCIPAL",
             format!(
                 "Task {} references an empty or unregistered principal.",
-                t.task_id
+                t.label
             ),
             "Use registered keyring principals.",
         ));
@@ -324,7 +332,7 @@ fn check_task_principals_and_sod(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: 
             "EXCEPTION_SIGN_OFF_MISSING",
             format!(
                 "Task {} is '{}' without independent sign-off.",
-                t.task_id, t.state
+                t.label, t.state
             ),
             "Complete independent reviewer sign-off.",
         ));
@@ -336,7 +344,7 @@ fn check_task_principals_and_sod(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: 
     {
         findings.push(blocked(
             "INVALID_APPROVAL_MAC",
-            format!("Task {} holds approval fields but is not done.", t.task_id),
+            format!("Task {} holds approval fields but is not done.", t.label),
             "Restore the approved ledger, or approve the task again.",
         ));
     }
@@ -346,10 +354,11 @@ fn check_task_principals_and_sod(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: 
 fn check_task(
     ctx: &LedgerCtx<'_>,
     item: &Json,
+    number: usize,
     seen: &mut BTreeSet<String>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
-    let t = ParsedTask::from_json(item)?;
+    let t = ParsedTask::from_json(item, number)?;
     if !is_opaque_id(&t.task_id) || !is_opaque_id(&t.opaque_ref) {
         findings.push(blocked(
             "INVALID_OPAQUE_REF",
@@ -360,14 +369,14 @@ fn check_task(
     if !seen.insert(t.task_id.clone()) {
         findings.push(blocked(
             "DUPLICATE_TASK_ID",
-            format!("Duplicate task_id {}.", t.task_id),
+            format!("Duplicate task_id {}.", t.label),
             "Deduplicate task_id entries.",
         ));
     }
     if !VALID_STATES.contains(&t.state.as_str()) {
         findings.push(blocked(
             "INVALID_TASK_STATE",
-            format!("Task {} has invalid state '{}'.", t.task_id, t.state),
+            format!("Task {} has invalid state '{}'.", t.label, t.state),
             "Use a valid TaskState.",
         ));
     }
@@ -376,7 +385,7 @@ fn check_task(
             "LEDGER_VERSION_INCONSISTENT",
             format!(
                 "Task {} version {} exceeds ledger_version.",
-                t.task_id, t.version
+                t.label, t.version
             ),
             "Regenerate ledger cleanly.",
         ));
@@ -387,20 +396,24 @@ fn check_task(
 
 /// The findings on the ledger that hold its pack.
 pub fn validate_exception_ledger(path: &Path, keyring_path: Option<&Path>) -> Result<Vec<Finding>> {
-    exception_ledger_findings(path, keyring_path).map(|(_, findings)| findings)
+    review_ledger(path, keyring_path).map(|ledger| ledger.findings)
 }
 
-/// The ledger's entity and the findings that hold its pack.
-pub(crate) fn exception_ledger_findings(
-    path: &Path,
-    keyring_path: Option<&Path>,
-) -> Result<(String, Vec<Finding>)> {
+/// A checked ledger: its entity, its digest and the findings that hold its pack.
+pub(crate) struct LedgerReview {
+    pub entity: String,
+    pub source: SourceEvidence,
+    pub findings: Vec<Finding>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks one ledger's header, then each task"
+)]
+pub(crate) fn review_ledger(path: &Path, keyring_path: Option<&Path>) -> Result<LedgerReview> {
     let raw = fs::read_to_string(path).map_err(|e| format!("cannot read exception ledger: {e}"))?;
     let doc = pyjson::loads(&raw).map_err(|e| format!("invalid exception ledger JSON: {e:?}"))?;
-    let keyring = match keyring_path {
-        Some(p) => Some(VerifierKeyring::load(p)?),
-        None => None,
-    };
+    let keyring = keyring_path.map(VerifierKeyring::load).transpose()?;
     let schema_version = req_u64(&doc, "schema_version")?;
     let ledger_version = req_u64(&doc, "ledger_version")?;
     let entity_id = req_str(&doc, "entity_id")?;
@@ -437,10 +450,18 @@ pub(crate) fn exception_ledger_findings(
         keyring: keyring.as_ref(),
     };
     let mut seen = BTreeSet::new();
-    for item in tasks {
-        check_task(&ctx, item, &mut seen, &mut findings)?;
+    for (index, item) in tasks.iter().enumerate() {
+        check_task(&ctx, item, index + 1, &mut seen, &mut findings)?;
     }
-    Ok((entity_id, findings))
+    Ok(LedgerReview {
+        entity: entity_id,
+        source: SourceEvidence {
+            slot: "exception_ledger".into(),
+            filename: pypath::decode_os(path.file_name().unwrap_or_default()),
+            sha256: crate::sha256(raw.as_bytes()),
+        },
+        findings,
+    })
 }
 
 const HEX_PREFIXES: &[&str] = &[
@@ -594,9 +615,9 @@ mod tests {
             assert!(TASK.contains(from), "{from}");
             let path = dir.join("ledger.json");
             fs::write(&path, TASK.replace(from, to).replace("MAC", mac)).unwrap();
-            let (entity, findings) = exception_ledger_findings(&path, Some(&kr)).unwrap();
-            assert_eq!(entity, "ent_000000000000000a");
-            findings.into_iter().map(|f| f.code).collect()
+            let ledger = review_ledger(&path, Some(&kr)).unwrap();
+            assert_eq!(ledger.entity, "ent_000000000000000a");
+            ledger.findings.into_iter().map(|f| f.code).collect()
         };
         assert!(codes(CURRENT, "", "").is_empty());
         assert!(codes(EARLIER, "", "").is_empty());

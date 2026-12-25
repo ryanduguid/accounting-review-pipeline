@@ -4,6 +4,16 @@
   out-of-period finding from `close-control health-check`.
 - A `prior_findings.csv` with a header and no rows is listed under 'Controls not run', as the
   README says. Before, the summary said that every control ran. The status is unchanged.
+- `compare` gives `NOT_COMPARABLE` for a finding on a required file that the later run found
+  missing or empty. Before, it gave `NOT_RAISED`, as if the file had been checked.
+- A pack made with `--exception-ledger` lists the ledger's file name and SHA-256 in its source
+  evidence. `compare` gives `NOT_COMPARABLE` for a ledger finding when the later pack lists no
+  ledger, which includes every pack made before this version.
+- A ledger finding that was `OPEN` in `prior_findings.csv` is marked `repeat`, as others are.
+- A finding on a ledger task whose ID is not an opaque identifier gives the task's position in
+  the ledger, and a credential in a task's state is replaced. Before, both were copied to the
+  pack.
+
 # v1.5.0
 
 Dated 25 December 2026. Install together with `monthly-close-control-plane` 2.1.0:
