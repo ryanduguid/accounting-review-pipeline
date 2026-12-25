@@ -127,6 +127,10 @@ fn scope_changes(previous: &Json, current: &Json) -> Vec<&'static str> {
         (None, None) => {}
         _ => changes.push("equity_control_coverage"),
     }
+    let contacts = |doc: &Json| doc.at("source_sha256").get("contacts").is_some();
+    if contacts(previous) != contacts(current) {
+        changes.push("contact_register_coverage");
+    }
     if !pyjson::py_eq(
         previous.at("current_report_dates"),
         current.at("current_report_dates"),
@@ -529,6 +533,32 @@ mod tests {
         assert_eq!(
             scope_changes(&previous, &pack("2026-09-30", "2026-10-31", "b")),
             vec!["gst_mapping"]
+        );
+    }
+
+    #[test]
+    fn a_contacts_file_left_out_is_a_scope_change() {
+        let pack = |prior: &str, current: &str, sources: Json| {
+            Json::object([
+                ("controls_not_run", Json::Array(vec![])),
+                ("source_sha256", sources),
+                ("exceptions", Json::Array(vec![])),
+                (
+                    "current_report_dates",
+                    Json::Array(vec![Json::str(current)]),
+                ),
+                ("prior_report_dates", Json::Array(vec![Json::str(prior)])),
+                ("overall_status", Json::str("PASS")),
+            ])
+        };
+        let contacts = |digest: &str| Json::object([("contacts", Json::str(digest))]);
+        let previous = pack("2026-08-31", "2026-09-30", contacts("a"));
+        let current = |sources| pack("2026-09-30", "2026-10-31", sources);
+        // The register changes every month, so only its absence is a scope change.
+        assert!(scope_changes(&previous, &current(contacts("b"))).is_empty());
+        assert_eq!(
+            scope_changes(&previous, &current(Json::object([]))),
+            vec!["contact_register_coverage"]
         );
     }
 

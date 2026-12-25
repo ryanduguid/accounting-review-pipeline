@@ -24,6 +24,9 @@
 - `query-digest` refuses a workpaper whose own status is not `PASS` but which lists no
   query. Before, a `BLOCKED` workpaper with an empty list gave a `PASS` digest.
 - `overdue` refuses a register with no invoices. Before, it gave `PASS`.
+- `compare` names `contact_register_coverage` under `scope_changes` when only 1 of the runs
+  had a contacts file, so a contact finding missing from the other is `NOT_COMPARABLE`.
+  Before, it was `NOT_RAISED`.
 
 # v2.1.0
 
