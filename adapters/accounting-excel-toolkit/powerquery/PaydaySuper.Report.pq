@@ -79,21 +79,26 @@ let
                             ExtraValues = ExtraValues.Error
                         ]
                     ),
-                parsed = if parsedAttempt[HasError] then
-                    error Error.Record(
-                        "PaydaySuper.Report",
-                        "Malformed report row",
-                        "CSV record " & Text.From(recordNumber) & " is not valid CSV."
-                    )
-                    else parsedAttempt[Value],
-                rowCount = Table.RowCount(parsed),
-                width = if rowCount = 1 then Table.ColumnCount(parsed) else
-                    error Error.Record(
-                        "PaydaySuper.Report",
-                        "Malformed report row",
-                        "CSV record " & Text.From(recordNumber) &
-                            " did not parse as exactly one record."
-                    )
+                width = if quoteCount = 0 and recordText <> "" then
+                    1 + Text.Length(recordText) - Text.Length(Text.Replace(recordText, ",", ""))
+                    else
+                        let
+                            parsed = if parsedAttempt[HasError] then
+                                error Error.Record(
+                                    "PaydaySuper.Report",
+                                    "Malformed report row",
+                                    "CSV record " & Text.From(recordNumber) & " is not valid CSV."
+                                )
+                                else parsedAttempt[Value],
+                            rowCount = Table.RowCount(parsed)
+                        in
+                            if rowCount = 1 then Table.ColumnCount(parsed) else
+                                error Error.Record(
+                                    "PaydaySuper.Report",
+                                    "Malformed report row",
+                                    "CSV record " & Text.From(recordNumber) &
+                                        " did not parse as exactly one record."
+                                )
             in
                 [RecordNumber = recordNumber, Width = width],
         HeaderRecord = if
@@ -170,7 +175,7 @@ let
             ),
         // Ignore producer additions only after all named contract fields exist.
         Projected = Table.SelectColumns(HeadersChecked, RequiredHeaders, MissingField.Error),
-        Indexed = Table.AddIndexColumn(Projected, "__source_index", 0, 1, Int64.Type),
+        Indexed = Table.Buffer(Table.AddIndexColumn(Projected, "__source_index", 0, 1, Int64.Type)),
         TerminalBlankFields = List.RemoveItems(RequiredHeaders, {"employee_id", "notes"}),
         IsBlank = (value as any) as logical =>
             value = null or Text.Trim(Text.From(value)) = "",
@@ -182,13 +187,14 @@ let
                 )),
         NoteRows = Table.SelectRows(Indexed, each IsTerminalNoteCandidate(_)),
         NoteCount = Table.RowCount(NoteRows),
+        IndexedRowCount = Table.RowCount(Indexed),
         TerminalNote = if NoteCount = 0 then
             error Error.Record(
                 "PaydaySuper.Report",
                 "Missing terminal NOTE provenance",
                 "The producer report must end with one full-shape employee_id = NOTE provenance record."
             )
-            else if NoteCount <> 1 or NoteRows{0}[__source_index] <> Table.RowCount(Indexed) - 1 then
+            else if NoteCount <> 1 or NoteRows{0}[__source_index] <> IndexedRowCount - 1 then
             error Error.Record(
                 "PaydaySuper.Report",
                 "Malformed report row",
@@ -218,17 +224,10 @@ let
                 "Missing contribution rows",
                 "Contribution validation produced an impossible state."
             ),
-        MandatoryDataFields = {"row", "employee_id", "qe_day", "pathway", "verdict"},
         MalformedRows = Table.SelectRows(
             DataPresent,
-            each
-                let current = _ in
-                    List.AnyTrue(List.Transform(
-                        MandatoryDataFields,
-                        (column as text) as logical =>
-                            let value = Record.Field(current, column) in
-                                value = null or Text.Trim(Text.From(value)) = ""
-                    ))
+            each IsBlank([row]) or IsBlank([employee_id]) or IsBlank([qe_day])
+                or IsBlank([pathway]) or IsBlank([verdict])
         ),
         DataChecked = if Table.RowCount(MalformedRows) = 0 then DataPresent else
             error Error.Record(
@@ -248,8 +247,10 @@ let
                 raw = if value = null then "" else Text.Trim(Text.From(value)),
                 // The producer emits ordinary decimal text. Refuse precision loss
                 // before Currency.From can round a fifth fractional digit.
-                fraction = if Text.Contains(raw, ".") then Text.AfterDelimiter(raw, ".") else "",
-                validScale = not Text.Contains(Text.Lower(raw), "e") and Text.Length(fraction) <= 4,
+                dotPos = Text.PositionOf(raw, "."),
+                validScale = (dotPos < 0 or Text.Length(raw) - dotPos <= 5)
+                    and not Text.Contains(raw, "e")
+                    and not Text.Contains(raw, "E"),
                 parsed = if raw = "" then [HasError = false, Value = null]
                     else if not validScale then [HasError = true]
                     else try Currency.From(raw, "en-AU")
@@ -261,14 +262,12 @@ let
                         "Column " & column & " must be blank or an en-AU fixed decimal with at most four decimal places."
                     )
                 else parsed[Value],
-        AmountTyped = List.Accumulate(
-            AmountHeaders,
+        AmountTyped = Table.TransformColumns(
             TextTyped,
-            (state as table, column as text) as table =>
-                Table.TransformColumns(
-                    state,
-                    {{column, each ParseAmount(_, column), Currency.Type}}
-                )
+            List.Transform(
+                AmountHeaders,
+                (column as text) => {column, each ParseAmount(_, column), Currency.Type}
+            )
         ),
         // Force producer amount validation before a caller can count or join
         // the table without touching each amount column.

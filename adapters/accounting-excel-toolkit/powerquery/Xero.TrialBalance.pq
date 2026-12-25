@@ -83,7 +83,8 @@ let
                 Text.FromBinary(fileBinary, TextEncoding.Utf8),
                 {Character.FromNumber(65279)}
             ),
-            recordTable = Table.SelectRows(
+            QuoteCharacter = Character.FromNumber(34),
+            recordTable = Table.Buffer(Table.SelectRows(
                 Table.AddIndexColumn(
                     Table.FromList(
                         Lines.FromText(csvText, QuoteStyle.Csv, false),
@@ -100,28 +101,31 @@ let
                 // A blank line separates the export's sections and carries no
                 // fields to check.
                 each Text.Trim([RecordText]) <> ""
-            ),
+            )),
             recordWidth = (recordText as text, recordNumber as number) as number =>
-                let
-                    attempt = try Csv.Document(
-                        Text.ToBinary(recordText, TextEncoding.Utf8),
-                        [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]
-                    ),
-                    parsed = if attempt[HasError] then
-                        error Error.Record(
+                if not Text.Contains(recordText, QuoteCharacter) then
+                    1 + Text.Length(recordText) - Text.Length(Text.Replace(recordText, ",", ""))
+                else
+                    let
+                        attempt = try Csv.Document(
+                            Text.ToBinary(recordText, TextEncoding.Utf8),
+                            [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]
+                        ),
+                        parsed = if attempt[HasError] then
+                            error Error.Record(
+                                "Xero.TrialBalance",
+                                "Malformed export row",
+                                "CSV record " & Text.From(recordNumber) & " is not valid CSV."
+                            )
+                            else attempt[Value]
+                    in
+                        if Table.RowCount(parsed) = 1 then Table.ColumnCount(parsed)
+                        else error Error.Record(
                             "Xero.TrialBalance",
                             "Malformed export row",
-                            "CSV record " & Text.From(recordNumber) & " is not valid CSV."
-                        )
-                        else attempt[Value]
-                in
-                    if Table.RowCount(parsed) = 1 then Table.ColumnCount(parsed)
-                    else error Error.Record(
-                        "Xero.TrialBalance",
-                        "Malformed export row",
-                        "CSV record " & Text.From(recordNumber)
-                            & " did not parse as exactly one record."
-                    ),
+                            "CSV record " & Text.From(recordNumber)
+                                & " did not parse as exactly one record."
+                        ),
             isHeaderRecord = (recordText as text) as logical =>
                 Text.StartsWith(Text.TrimStart(recordText), firstField & ",")
                     or Text.Trim(recordText) = firstField,
