@@ -210,10 +210,10 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl --proto '=https' --proto-redir '=https' -sSLO "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          curl --proto '=https' --proto-redir '=https' -fsSLO --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
           echo "${SHELLCHECK_SHA256}  shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" | sha256sum --check
           tar -xJf "shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          curl --proto '=https' --proto-redir '=https' -sSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl --proto '=https' --proto-redir '=https' -fsSLO --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           echo "${ACTIONLINT_SHA256}  actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" | sha256sum --check
           tar -xzf "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" actionlint
       - name: Shellcheck the tracked shell scripts
@@ -269,6 +269,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Restore the xtask build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        with:
+          workspaces: tools/xtask
+          shared-key: xtask-stable
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Every run tests the selector, the CA bundle record and the repository's
       # release, register and plugin consistency before selecting.
       - name: Verify path selection, the CA bundle record and repository consistency
@@ -402,6 +410,7 @@ jobs:
         working-directory: .
         env:
           PACKAGE_DIR: ${{ matrix.package_dir }}
+          EVENT_NAME: ${{ github.event_name }}
           CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
           CI_HEAD: ${{ github.sha }}
         run: |
@@ -438,19 +447,33 @@ jobs:
           esac
           export CI_PATHS
           RUSTUP_TOOLCHAIN=stable cargo run --locked --quiet --manifest-path tools/xtask/Cargo.toml -- select-paths >> "$GITHUB_OUTPUT"
-      - name: Build the independent Power BI producers before instrumentation
+      - name: Restore the independent Power BI producers cache
+        id: pbi-producers-cache
         if: matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pbi-producers
+          key: pbi-producers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/review-ready-gate/Cargo.toml', 'packages/review-ready-gate/Cargo.lock', 'packages/review-ready-gate/rust-toolchain.toml', 'packages/review-ready-gate/src/**', 'packages/monthly-close-control-plane/Cargo.toml', 'packages/monthly-close-control-plane/Cargo.lock', 'packages/monthly-close-control-plane/rust-toolchain.toml', 'packages/monthly-close-control-plane/src/**', 'packages/monthly-close-control-plane/examples/current_trial_balance.csv', 'packages/monthly-close-control-plane/examples/prior_trial_balance.csv', 'packages/monthly-close-control-plane/examples/account_mapping.csv', 'packages/monthly-close-control-plane/examples/subledger_balances.csv', 'packages/monthly-close-control-plane/examples/review_note.json') }}-v1
+      - name: Build the independent Power BI producers before instrumentation
+        if: matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true' && steps.pbi-producers-cache.outputs.cache-hit != 'true'
         run: |
-          cargo build --locked --release --manifest-path ../../packages/review-ready-gate/Cargo.toml --bin review-ready --target-dir "$RUNNER_TEMP/pbi-producer-targets"
-          cargo build --locked --release --manifest-path ../../packages/monthly-close-control-plane/Cargo.toml --bin close-control --target-dir "$RUNNER_TEMP/pbi-producer-targets"
+          env -u GITHUB_SHA cargo build --locked --release --manifest-path ../../packages/review-ready-gate/Cargo.toml --bin review-ready --target-dir "$RUNNER_TEMP/pbi-producer-targets"
+          env -u GITHUB_SHA cargo build --locked --release --manifest-path ../../packages/monthly-close-control-plane/Cargo.toml --bin close-control --target-dir "$RUNNER_TEMP/pbi-producer-targets"
           suffix=
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
-          mkdir "$RUNNER_TEMP/pbi-producers"
+          mkdir -p "$RUNNER_TEMP/pbi-producers"
           cp "$RUNNER_TEMP/pbi-producer-targets/release/review-ready$suffix" "$RUNNER_TEMP/pbi-producers/"
           cp "$RUNNER_TEMP/pbi-producer-targets/release/close-control$suffix" "$RUNNER_TEMP/pbi-producers/"
+      - name: Save the independent Power BI producers cache
+        if: matrix.package_dir == 'apps/australian-accounting-power-bi' && steps.windows-parity.outputs.run == 'true' && steps.pbi-producers-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pbi-producers
+          key: ${{ steps.pbi-producers-cache.outputs.cache-primary-key }}
       - name: prepare coverage for tests and external commands
         env:
           PACKAGE_DIR: ${{ matrix.package_dir }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # These binaries return normally and flush exit profiles.
           continuous=false
@@ -484,6 +507,12 @@ jobs:
           printf 'export ARP_CHILD_LLVM_PROFILE_FILE=%q\n' "$LLVM_PROFILE_FILE" >> "$RUNNER_TEMP/coverage-env.sh"
           # Keep symbols in instrumented release builds even when Cargo.toml strips release binaries.
           printf 'export CARGO_PROFILE_RELEASE_STRIP=none\n' >> "$RUNNER_TEMP/coverage-env.sh"
+          # Pull requests skip full LTO consistently across every instrumented release step;
+          # main pushes, schedules and releases keep LTO=true and codegen-units=1.
+          if [ "${EVENT_NAME:-}" = pull_request ]; then
+            printf 'export CARGO_PROFILE_RELEASE_LTO=false\n' >> "$RUNNER_TEMP/coverage-env.sh"
+            printf 'export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16\n' >> "$RUNNER_TEMP/coverage-env.sh"
+          fi
           cargo llvm-cov clean --workspace
       - name: test with line coverage
         run: |

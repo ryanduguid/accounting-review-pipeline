@@ -1043,6 +1043,36 @@ fn stale_equity_metadata_or_missing_accounts_block_without_calculated_balances()
     }
 }
 
+#[test]
+fn equity_text_with_control_characters_is_replaced_and_the_pack_still_opens() {
+    let temp = equity_fixture();
+    let mut config = equity_config(&temp, "2027-01-31", "2027-02-28");
+    config.equity_currency = Some("AUD\u{1b}[2J".into());
+    config.equity_currency_evidence = Some("Fabricated\u{ad} export".into());
+    let mut schedule = equity_schedule(&config, "2027-01-31", "2027-02-28");
+    let mut movement = equity_movement();
+    movement.set("description", Json::str("Fabricated\u{200b}capital"));
+    schedule.set("movements", Json::Array(vec![movement]));
+    save_schedule(&config, &schedule);
+    let output = TempDir::new();
+    let directory = output.join("pack");
+    write_pack(&config, &directory);
+    let pack = viewer::verify_pack(&directory).unwrap();
+    let result = pack.document.at("equity_reconciliation");
+    assert!(result.at("currency").is_str("AUD\u{fffd}[2J"));
+    assert!(
+        result
+            .at("currency_evidence")
+            .is_str("Fabricated\u{fffd} export")
+    );
+    let movements = result.at("movements").as_array().unwrap();
+    assert!(
+        movements[0]
+            .at("description")
+            .is_str("Fabricated\u{fffd}capital")
+    );
+}
+
 fn assert_equity_blocked(result: &Json, issue: &str) {
     assert!(result.at("status").is_str("BLOCKED"));
     assert!(result.at("accounts").as_array().unwrap().is_empty());

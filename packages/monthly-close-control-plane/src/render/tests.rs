@@ -182,31 +182,6 @@ fn final_only_for_a_pass_and_draft_otherwise() {
         rendered(&passed, "client", "FINAL")
             .ends_with("\n\nThere are no questions for this period.\n")
     );
-    let pack = |stated: &str, statuses: &[&str]| {
-        let exceptions = statuses
-            .iter()
-            .map(|status| Json::object([("status", Json::str(status))]))
-            .collect();
-        Json::object([
-            ("overall_status", Json::str(stated)),
-            ("exceptions", Json::Array(exceptions)),
-        ])
-    };
-    assert_eq!(stamp(&pack("PASS", &[])), Ok("FINAL"));
-    assert_eq!(stamp(&pack("PASS", &["PASS"])), Ok("FINAL"));
-    assert_eq!(stamp(&pack("REVIEW", &["PASS", "REVIEW"])), Ok("DRAFT"));
-    assert_eq!(stamp(&pack("BLOCKED", &["REVIEW", "BLOCKED"])), Ok("DRAFT"));
-    for (stated, statuses) in [
-        ("PASS", &["BLOCKED"][..]),
-        ("PASS", &["REVIEW"]),
-        ("REVIEW", &["BLOCKED"]),
-        ("REVIEW", &[]),
-    ] {
-        assert!(
-            stamp(&pack(stated, statuses)).is_err(),
-            "{stated} {statuses:?}"
-        );
-    }
 }
 
 #[test]
@@ -542,7 +517,7 @@ fn a_changed_calculation_evidence_file_renders_for_both_audiences() {
     let extra = ["--calculation-evidence", evidence.to_str().unwrap()];
     let pack = review(&temp, "changed", "Bank", &extra);
     let document = viewer::verify_pack(&pack).unwrap().document;
-    let stamp = stamp(&document).unwrap();
+    let stamp = stamp(&document);
     assert!(rendered(&pack, "internal", stamp).contains("does not match the calculation block"));
     rendered(&pack, "client", stamp);
 }
@@ -624,7 +599,7 @@ fn every_pack_shape_the_review_writes_renders() {
         let (code, _, error) = cli(&args);
         assert!(code == 0 || code == 2, "{name}: {error}");
         let document = viewer::verify_pack(&pack).unwrap().document;
-        let stamp = stamp(&document).unwrap();
+        let stamp = stamp(&document);
         assert!(
             rendered(&pack, "internal", stamp).contains(section),
             "{name}"
@@ -634,7 +609,7 @@ fn every_pack_shape_the_review_writes_renders() {
 }
 
 #[test]
-fn a_status_edited_to_pass_renders_nothing() {
+fn a_status_edited_to_pass_shows_and_renders_nothing() {
     let temp = TempDir::new();
     let pack = review(&temp, "edited", "Bank cheque", &[]);
     for (name, from, to) in [
@@ -654,7 +629,16 @@ fn a_status_edited_to_pass_renders_nothing() {
         assert!(text.contains(from), "{text}");
         fs::write(&path, text.replace(from, to)).unwrap();
     }
-    assert_eq!(cli(&["view", "--pack-dir", pack.to_str().unwrap()]).0, 0);
+    let shown = pack.to_str().unwrap();
+    for args in [
+        &["view", "--pack-dir", shown][..],
+        &["queue", "--pack-dir", shown, "--status", "PASS"],
+    ] {
+        let (code, out, error) = cli(args);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.is_empty(), "{out}");
+        assert!(error.contains("its exceptions make it REVIEW"), "{error}");
+    }
     for audience in AUDIENCES {
         let output = temp.join(audience);
         let (code, _, error) = render_cli(&pack, audience, &output);

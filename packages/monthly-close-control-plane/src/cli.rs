@@ -1191,6 +1191,16 @@ fn req_opt<'a>(args: &'a Arguments, flag: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("missing required option {flag}"))
 }
 
+fn actor_token(args: &Arguments) -> Result<String> {
+    exceptions::load_actor_token(
+        args.0
+            .get("--actor-token-env")
+            .and_then(|v| v.last())
+            .map(String::as_str),
+        args.optional_path("--actor-token-file").as_deref(),
+    )
+}
+
 fn run_exceptions_mutate(
     ledger_path: &Path,
     action: &str,
@@ -1198,10 +1208,7 @@ fn run_exceptions_mutate(
     keyring: &exceptions::PrincipalKeyring,
 ) -> Result<(exceptions::ExceptionLedger, String, Vec<String>)> {
     let opt = |f: &str| args.0.get(f).and_then(|v| v.last()).map(String::as_str);
-    let token = exceptions::load_actor_token(
-        opt("--actor-token-env"),
-        args.optional_path("--actor-token-file").as_deref(),
-    )?;
+    let token = actor_token(args)?;
     let expected: u64 = req_opt(args, "--expected-version")?
         .parse()
         .map_err(|_| "invalid --expected-version")?;
@@ -1279,9 +1286,38 @@ fn verify_exceptions_doc(
     (doc, code)
 }
 
+/// `err`, once the audit log holds the refusal or the error says why it does not.
+fn refuse_exceptions(
+    ledger_path: &Path,
+    args: &Arguments,
+    key: Option<&[u8]>,
+    actor: Option<&str>,
+    audit_action: &str,
+    err: String,
+) -> String {
+    let ent = exceptions::ExceptionLedger::load(ledger_path)
+        .ok()
+        .map(|l| l.entity_id);
+    match maybe_audit_bound(
+        args,
+        key,
+        ent.as_deref(),
+        actor,
+        audit_action,
+        &[],
+        "refused",
+    ) {
+        Ok(()) => err,
+        Err(audit) => format!("{err}; the audit log was not written: {audit}"),
+    }
+}
+
 fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> Result<i32> {
     let audit_action = format!("exceptions_{action}");
-    let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
+    let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring")).map_err(|err| {
+        let actor = Some("unauthenticated");
+        refuse_exceptions(ledger_path, args, None, actor, &audit_action, err)
+    })?;
     match run_exceptions_mutate(ledger_path, action, args, &keyring) {
         Ok((ledger, actor, rec_ids)) => {
             maybe_audit_bound(
@@ -1297,19 +1333,17 @@ fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> R
             Ok(0)
         }
         Err(err) => {
-            let ent = exceptions::ExceptionLedger::load(ledger_path)
-                .ok()
-                .map(|l| l.entity_id);
-            let _ = maybe_audit_bound(
+            let actor = actor_token(args)
+                .and_then(|token| keyring.authenticate(&token))
+                .unwrap_or_else(|_| "unauthenticated".into());
+            Err(refuse_exceptions(
+                ledger_path,
                 args,
                 Some(keyring.hmac_key()),
-                ent.as_deref(),
-                Some("unauthenticated"),
+                Some(&actor),
                 &audit_action,
-                &[],
-                "refused",
-            );
-            Err(err)
+                err,
+            ))
         }
     }
 }
@@ -1320,7 +1354,18 @@ fn run_exceptions(args: &Arguments) -> Result<i32> {
     let audit_action = format!("exceptions_{action}");
     match action {
         "init" => {
-            let ledger = exceptions::init_ledger(&ledger_path, req_opt(args, "--entity-id")?)?;
+            let ledger = req_opt(args, "--entity-id")
+                .and_then(|entity| exceptions::init_ledger(&ledger_path, entity))
+                .map_err(|err| {
+                    refuse_exceptions(
+                        &ledger_path,
+                        args,
+                        None,
+                        Some("unauthenticated"),
+                        &audit_action,
+                        err,
+                    )
+                })?;
             maybe_audit_bound(
                 args,
                 None,

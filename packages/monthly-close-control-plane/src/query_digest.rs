@@ -97,47 +97,7 @@ const ITEM_KEYS: &[&str] = &[
     "evidence_requested",
 ];
 
-const DISALLOWED_PII_FIELDS: &[&str] = &[
-    "tfn",
-    "tax_file_number",
-    "taxfilenumber",
-    "date_of_birth",
-    "dateofbirth",
-    "dob",
-    "birth_date",
-    "birthdate",
-    "bank_account",
-    "bankaccount",
-    "account_number",
-    "accountnumber",
-    "bsb",
-    "bsb_number",
-    "medicare",
-    "medicare_number",
-    "passport",
-    "driver_licence",
-    "drivers_licence",
-    "drivers_license",
-    "email",
-    "phone",
-    "mobile",
-    "address",
-    "street_address",
-    "residential_address",
-    "name",
-    "full_name",
-    "first_name",
-    "last_name",
-    "given_name",
-    "family_name",
-    "surname",
-    "client_name",
-    "entity_name",
-    "legal_name",
-    "trading_name",
-    "person_name",
-    "director_name",
-    "trustee_name",
+const EXTRA_DISALLOWED_PII_FIELDS: &[&str] = &[
     "payee_name",
     "employee_name",
     "contact_name",
@@ -420,7 +380,9 @@ fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
                     .to_utf8()
                     .ok_or("query-digest input key contains invalid UTF-8 surrogate")?;
                 let norm = key.to_ascii_lowercase().replace(['-', ' '], "_");
-                if DISALLOWED_PII_FIELDS.contains(&norm.as_str()) {
+                if super::entity_register::DISALLOWED_PII_FIELDS.contains(&norm.as_str())
+                    || EXTRA_DISALLOWED_PII_FIELDS.contains(&norm.as_str())
+                {
                     return Err("disallowed PII field rejected".into());
                 }
                 screen_token_string(&key, "object key")?;

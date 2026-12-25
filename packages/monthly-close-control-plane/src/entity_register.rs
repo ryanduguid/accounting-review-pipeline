@@ -54,7 +54,7 @@ const ENTITY_KEYS: &[&str] = &[
     "group_id",
 ];
 
-const DISALLOWED_PII_FIELDS: &[&str] = &[
+pub(crate) const DISALLOWED_PII_FIELDS: &[&str] = &[
     "tfn",
     "tax_file_number",
     "taxfilenumber",

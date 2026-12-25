@@ -1,3 +1,29 @@
+# v1.5.0
+
+Dated 25 December 2026. Install together with `monthly-close-control-plane` 2.1.0:
+`review-ready` 1.4.2 and earlier refuses approvals made by `close-control` 2.1.0.
+
+- `gate --exception-ledger` verifies approvals that also cover the task's source reference,
+  proposed treatment, rationale, decision owner and `requires_review`, and blocks the pack
+  if any of them changed whilst the task is `done`. It also blocks the pack if a task that
+  is not `done` holds an approver, approval time or MAC. Approvals made by earlier versions
+  of `close-control` still verify, but keep their narrower cover: a change to one of those 5
+  fields in them is not found.
+- An approval covers its own task, not the ledger. The gate does not find a task that was
+  deleted, or one whose approval was removed whole and whose state was set to `skipped`
+  with no review or treatment. Keep a copy of the ledger to compare.
+- `view`, `queue` and `compare` refuse a pack with a control or formatting character, such
+  as a line break or a terminal code, in any of its text. Only the reviewer's comment may
+  hold line breaks and tabs. `gate` could copy such a character from an exception ledger
+  into a reason; it now writes `\ufffd` in its place. If an earlier pack is refused for
+  this, run the gate again.
+- `gate --audit-log` records the exception ledger's `entity_id`, or the new `--entity-id`
+  when there is no ledger. Before, every line named the same placeholder entity. Without
+  either, the gate refuses to run.
+- The audit key must be at least 16 bytes. The key and the entity are checked before the
+  pack is written.
+- `gate` accepts `--audit-key-env`, which the v1.2.0 notes listed but the command refused.
+
 # v1.4.2
 
 `review-ready` behaves as in 1.4.1: the Rust source is unchanged.

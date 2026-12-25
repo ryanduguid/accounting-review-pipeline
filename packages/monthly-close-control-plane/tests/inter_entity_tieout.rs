@@ -2,33 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
+#[path = "support/temp.rs"]
+mod temp;
+
 use std::{
     fs,
-    path::PathBuf,
     process::{Command, Output},
-    sync::atomic::{AtomicUsize, Ordering},
 };
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "mccp-inter-entity-tieout-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use temp::TempDir;
 
 fn run_cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_close-control"))
@@ -48,7 +29,7 @@ fn cli_inter_entity_tieout_help_and_pass() {
     );
 
     let dir = TempDir::new();
-    let pass_in = dir.0.join("pass.json");
+    let pass_in = dir.join("pass.json");
     let fp = "a".repeat(64);
     fs::write(
         &pass_in,
@@ -62,8 +43,8 @@ fn cli_inter_entity_tieout_help_and_pass() {
         ),
     )
     .unwrap();
-    let out_json = dir.0.join("out.json");
-    let out_md = dir.0.join("out.md");
+    let out_json = dir.join("out.json");
+    let out_md = dir.join("out.md");
     let pass = run_cli(&[
         "inter-entity-tieout",
         "--input",
@@ -88,7 +69,7 @@ fn cli_inter_entity_tieout_help_and_pass() {
 #[test]
 fn cli_inter_entity_tieout_review_and_error() {
     let dir = TempDir::new();
-    let rev_in = dir.0.join("review.json");
+    let rev_in = dir.join("review.json");
     let fp = "b".repeat(64);
     fs::write(
         &rev_in,
@@ -113,7 +94,7 @@ fn cli_inter_entity_tieout_review_and_error() {
     let err = run_cli(&[
         "inter-entity-tieout",
         "--input",
-        dir.0.join("missing.json").to_str().unwrap(),
+        dir.join("missing.json").to_str().unwrap(),
     ]);
     assert_eq!(err.status.code(), Some(1), "{err:?}");
 }
@@ -121,9 +102,9 @@ fn cli_inter_entity_tieout_review_and_error() {
 #[test]
 fn cli_inter_entity_tieout_multi_account_trust_vs_company() {
     let dir = TempDir::new();
-    let input = dir.0.join("multi.json");
-    let out_json = dir.0.join("multi-out.json");
-    let out_md = dir.0.join("multi-out.md");
+    let input = dir.join("multi.json");
+    let out_json = dir.join("multi-out.json");
+    let out_md = dir.join("multi-out.md");
     let fp = "c".repeat(64);
     fs::write(
         &input,

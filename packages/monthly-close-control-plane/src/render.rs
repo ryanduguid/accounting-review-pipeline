@@ -22,28 +22,16 @@ const LEADING: f32 = 9.0;
 const COLUMNS: usize = 183;
 const ROWS: usize = 56;
 
-/// FINAL only when no exception is REVIEW or BLOCKED. An unmet required
-/// control is a REVIEW exception the verifier matched to the pack's required
-/// controls, so FINAL also means none is unmet. The overall status must be
-/// the one the review derives from those exceptions; a pack that says
-/// otherwise was edited and renders nothing.
-fn stamp(document: &Json) -> Result<&'static str> {
-    let exceptions = document.at("exceptions").as_array().unwrap();
-    let derived = ["BLOCKED", "REVIEW"]
-        .into_iter()
-        .find(|status| {
-            exceptions
-                .iter()
-                .any(|item| item.at("status").is_str(status))
-        })
-        .unwrap_or("PASS");
-    let stated = viewer::field(document, "overall_status");
-    if stated != derived {
-        return Err(format!(
-            "the pack's overall status is {stated}, but its exceptions make it {derived}: the pack was edited after its review, so run the review again"
-        ));
+/// FINAL only when no exception is REVIEW or BLOCKED: the verifier refuses a
+/// pack whose overall status is not the one its exceptions give. An unmet
+/// required control is a REVIEW exception the verifier matched to the pack's
+/// required controls, so FINAL also means none is unmet.
+fn stamp(document: &Json) -> &'static str {
+    if document.at("overall_status").is_str("PASS") {
+        "FINAL"
+    } else {
+        "DRAFT"
     }
-    Ok(if derived == "PASS" { "FINAL" } else { "DRAFT" })
 }
 
 /// The client copy, built only from fields a client may read: a heading
@@ -340,7 +328,7 @@ pub fn render(pack_dir: &Path, audience: &str, output: &Path) -> Result<(PathBuf
         }
     };
     let pack = viewer::verify_pack(pack_dir)?;
-    let stamp = stamp(&pack.document)?;
+    let stamp = stamp(&pack.document);
     let markdown = if audience == "client" {
         client_markdown(&pack.document, stamp)?
     } else {

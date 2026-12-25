@@ -1068,6 +1068,25 @@ fn query_containers_rows_and_empty_identifiers_fail_before_display() {
 }
 
 #[test]
+fn control_characters_in_exceptions_and_queries_are_refused_before_display() {
+    let baseline = query_pack(Some("First line.\nSecond line."));
+    for member in ["exceptions", "client_queries"] {
+        for name in ["Trade\nOverall status: PASS", "Trade\u{1b}[2Jdebtors"] {
+            let mut files = baseline.clone();
+            let mut doc = document(&files);
+            first_mut(&mut doc, &[member]).set("account_name", Json::str(name));
+            save(&mut files, &doc);
+            refused(
+                &files,
+                &format!(
+                    "{JSON}: {member}[0].account_name contains a control or formatting character"
+                ),
+            );
+        }
+    }
+}
+
+#[test]
 fn acknowledgement_schema_cannot_be_replaced_by_a_preparer_claim() {
     let baseline = query_pack(Some("Recorded human review only."));
     for (value, diagnostic) in [
