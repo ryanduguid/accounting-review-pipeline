@@ -37,7 +37,8 @@
 - A timestamp such as `2026-12-07T+1:+2:+3Z` is refused by `signoff` and by every audit log,
   and a period such as `2026-+5` by `query-digest`. Before, both were accepted.
 - `compare` names `contact_register_coverage` under `scope_changes` when only 1 of the runs
-  had a contacts file, so a contact finding missing from the other is `NOT_COMPARABLE`.
+  had a contacts file, and `calculation_evidence_coverage` when they had evidence for
+  different calculations. A finding missing from the later run is then `NOT_COMPARABLE`.
   Before, it was `NOT_RAISED`.
 
 # v2.1.0

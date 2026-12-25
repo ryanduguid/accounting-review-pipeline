@@ -127,9 +127,19 @@ fn scope_changes(previous: &Json, current: &Json) -> Vec<&'static str> {
         (None, None) => {}
         _ => changes.push("equity_control_coverage"),
     }
-    let contacts = |doc: &Json| doc.at("source_sha256").get("contacts").is_some();
-    if contacts(previous) != contacts(current) {
-        changes.push("contact_register_coverage");
+    // Leaving out one of these files does not always change controls_not_run.
+    for (role, change) in [
+        ("contacts", "contact_register_coverage"),
+        ("calculation_evidence:", "calculation_evidence_coverage"),
+    ] {
+        let supplied = |doc: &Json| -> BTreeSet<String> {
+            let sources = doc.at("source_sha256").as_object().unwrap();
+            let labels = sources.iter().map(|(label, _)| label.os_text());
+            labels.filter(|label| label.starts_with(role)).collect()
+        };
+        if supplied(previous) != supplied(current) {
+            changes.push(change);
+        }
     }
     if !pyjson::py_eq(
         previous.at("current_report_dates"),
@@ -537,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn a_contacts_file_left_out_is_a_scope_change() {
+    fn a_contacts_or_evidence_file_left_out_is_a_scope_change() {
         let pack = |prior: &str, current: &str, sources: Json| {
             Json::object([
                 ("controls_not_run", Json::Array(vec![])),
@@ -551,15 +561,20 @@ mod tests {
                 ("overall_status", Json::str("PASS")),
             ])
         };
-        let contacts = |digest: &str| Json::object([("contacts", Json::str(digest))]);
-        let previous = pack("2026-08-31", "2026-09-30", contacts("a"));
-        let current = |sources| pack("2026-09-30", "2026-10-31", sources);
-        // The register changes every month, so only its absence is a scope change.
-        assert!(scope_changes(&previous, &current(contacts("b"))).is_empty());
-        assert_eq!(
-            scope_changes(&previous, &current(Json::object([]))),
-            vec!["contact_register_coverage"]
-        );
+        for (label, change) in [
+            ("contacts", "contact_register_coverage"),
+            ("calculation_evidence:levy", "calculation_evidence_coverage"),
+        ] {
+            let source = |digest: &str| Json::object([(label, Json::str(digest))]);
+            let previous = pack("2026-08-31", "2026-09-30", source("a"));
+            let current = |sources| pack("2026-09-30", "2026-10-31", sources);
+            // Both files change every month, so only an absence is a scope change.
+            assert!(scope_changes(&previous, &current(source("b"))).is_empty());
+            assert_eq!(
+                scope_changes(&previous, &current(Json::object([]))),
+                vec![change]
+            );
+        }
     }
 
     #[test]
