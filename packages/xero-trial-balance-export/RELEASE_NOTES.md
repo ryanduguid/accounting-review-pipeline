@@ -26,6 +26,10 @@
 
 # Unreleased
 
+- The check that Git ignores the output no longer follows an inherited `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE` or similar variable. Before, a run started from
+  a Git hook could read another repository's rules or index and write an export into
+  a checkout that does not ignore it.
 - Checking a JSON object for duplicate keys now takes time proportional to its
   number of keys, not to the square of it. Refusals are unchanged.
 

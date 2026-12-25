@@ -155,6 +155,16 @@ fn enclosing_checkout(directory: &Path) -> Result<Option<PathBuf>> {
     }
 }
 
+/// The variables that point Git at a repository other than the checkout asked about.
+const GIT_LOCATIONS: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
 fn ignored(checkout: &Path, target: &Path) -> Result<bool> {
     // `require_ignored_output`, the only caller, finds `checkout` above the output's
     // folder and builds every target in that folder.
@@ -168,6 +178,9 @@ fn ignored(checkout: &Path, target: &Path) -> Result<bool> {
         .current_dir(checkout)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for name in GIT_LOCATIONS {
+        command.env_remove(name);
+    }
     // The test hook refuses before git starts, so no process outlives the test's folder.
     #[cfg(test)]
     let spawned = crate::faults::check("spawn_git", checkout).and_then(|()| command.spawn());
@@ -500,6 +513,59 @@ mod tests {
             entries.len(),
             3,
             "the preflight wrote output or staging files"
+        );
+    }
+
+    #[test]
+    fn git_guard_ignores_inherited_repository_locations() {
+        // Rerun in a child whose environment names another repository, as a Git hook's
+        // does. That repository ignores CSV files and its index tracks none.
+        const CHILD: &str = "XERO_TB_GIT_ENVIRONMENT_CHILD";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            for name in ["unignored.csv", "tracked.csv"] {
+                let refused =
+                    require_ignored_output(&root.join(name), false, false, false).unwrap_err();
+                assert!(
+                    refused.stderr.contains(&format!("would write {name} ")),
+                    "{}",
+                    refused.stderr
+                );
+            }
+            return;
+        }
+        let scratch = crate::testing::Scratch::new();
+        let [root, other] = ["checkout", "other"].map(|name| scratch.0.join(name));
+        let git = |directory: &Path, args: &[&str]| {
+            let mut command = Command::new("git");
+            command.arg("-C").arg(directory).args(args);
+            for name in GIT_LOCATIONS {
+                command.env_remove(name);
+            }
+            assert!(command.status().unwrap().success(), "git {args:?}");
+        };
+        for directory in [&root, &other] {
+            std::fs::create_dir(directory).unwrap();
+            git(directory, &["init", "--quiet"]);
+        }
+        std::fs::write(root.join(".gitignore"), "tracked.csv\n*.csv.tmp\n").unwrap();
+        std::fs::write(root.join("tracked.csv"), "fabricated\n").unwrap();
+        git(&root, &["add", "--force", "tracked.csv"]);
+        std::fs::write(other.join(".git/info/exclude"), "*.csv\n*.csv.tmp\n").unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "paths::tests::git_guard_ignores_inherited_repository_locations",
+            ])
+            .env(CHILD, &root)
+            .env("GIT_DIR", other.join(".git"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 
