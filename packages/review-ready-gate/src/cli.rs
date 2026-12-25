@@ -431,7 +431,6 @@ fn gate(args: &Arguments) -> i32 {
         || Decimal::parse("0.01").unwrap(),
         |text| parse_tolerance(text).unwrap(),
     );
-    crate::redact::begin();
     let ledger = exc_ledger
         .as_deref()
         .map(|path| exceptions::review_ledger(path, keyring_path.as_deref()));

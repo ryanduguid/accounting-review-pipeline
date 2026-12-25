@@ -182,7 +182,6 @@ pub fn review_requiring(
     document_paths: &[PathBuf],
     required_controls: &[String],
 ) -> Result<ReadinessPack> {
-    crate::redact::begin();
     review_with_ledger(
         profile,
         pack_dir,
@@ -194,8 +193,7 @@ pub fn review_requiring(
     )
 }
 
-/// `review_requiring`, with the exception ledger's findings. The caller starts
-/// the redaction run before it reads the ledger, so both share its markers.
+/// `review_requiring`, with the exception ledger's findings.
 #[expect(
     clippy::too_many_lines,
     reason = "runs the readiness checks on one pack"
@@ -209,6 +207,7 @@ pub(crate) fn review_with_ledger(
     required_controls: &[String],
     exception_ledger: Option<crate::exceptions::LedgerReview>,
 ) -> Result<ReadinessPack> {
+    crate::redact::begin();
     let required_names = required_control_names(required_controls)?;
     if !tolerance.is_finite() || tolerance < Decimal::zero() {
         return Err("tie-out tolerance must be a finite non-negative decimal.".into());

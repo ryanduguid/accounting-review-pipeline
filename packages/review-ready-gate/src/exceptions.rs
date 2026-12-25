@@ -9,7 +9,6 @@ use crate::{
     Result,
     models::{Finding, SourceEvidence},
     pyjson::{self, Json},
-    pypath, pytext, redact,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -28,6 +27,8 @@ const VALID_STATES: [&str; 6] = [
     "done",
     "skipped",
 ];
+/// Stands in for any other state, whose text may name a person.
+const UNKNOWN_STATE: &str = "unknown";
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> String {
     let mut k = [0u8; 64];
@@ -128,13 +129,8 @@ fn req_u64(obj: &Json, key: &str) -> Result<u64> {
         .ok_or_else(|| format!("exception ledger missing non-negative integer '{key}'"))
 }
 
-/// A finding on the ledger. Its reason may quote the ledger, whose text may
-/// hold characters that `view` refuses in a pack.
+/// A finding on the ledger. Its reason quotes no ledger text but an opaque ID.
 fn blocked(code: &str, reason: String, action: &str) -> Finding {
-    let reason = reason.replace(
-        |c: char| pytext::control_or_format(c.encode_utf8(&mut [0; 4]), false),
-        "\u{fffd}",
-    );
     Finding::new(code, "BLOCKED", "exception_ledger", reason, action)
 }
 
@@ -171,7 +167,7 @@ impl ParsedTask {
             Some(Json::Bool(b)) => *b,
             _ => return Err("exception ledger task missing boolean 'requires_review'".into()),
         };
-        let task_id = req_str(item, "task_id")?;
+        let (task_id, state) = (req_str(item, "task_id")?, req_str(item, "state")?);
         Ok(Self {
             label: if is_opaque_id(&task_id) {
                 task_id.clone()
@@ -180,7 +176,11 @@ impl ParsedTask {
             },
             task_id,
             opaque_ref: req_str(item, "opaque_ref")?,
-            state: redact::credentials(&req_str(item, "state")?),
+            state: if VALID_STATES.contains(&state.as_str()) {
+                state
+            } else {
+                UNKNOWN_STATE.into()
+            },
             preparer: req_str(item, "preparer_principal")?,
             assignee: req_str(item, "assignee_principal")?,
             reviewer: opt_str(item, "reviewer_principal")?,
@@ -373,10 +373,10 @@ fn check_task(
             "Deduplicate task_id entries.",
         ));
     }
-    if !VALID_STATES.contains(&t.state.as_str()) {
+    if t.state == UNKNOWN_STATE {
         findings.push(blocked(
             "INVALID_TASK_STATE",
-            format!("Task {} has invalid state '{}'.", t.label, t.state),
+            format!("Task {} has a state the ledger does not define.", t.label),
             "Use a valid TaskState.",
         ));
     }
@@ -457,7 +457,8 @@ pub(crate) fn review_ledger(path: &Path, keyring_path: Option<&Path>) -> Result<
         entity: entity_id,
         source: SourceEvidence {
             slot: "exception_ledger".into(),
-            filename: pypath::decode_os(path.file_name().unwrap_or_default()),
+            // The operator chose the file's own name, which may name a client.
+            filename: "exception_ledger".into(),
             sha256: crate::sha256(raw.as_bytes()),
         },
         findings,
@@ -679,7 +680,7 @@ mod tests {
         )
         .unwrap();
         let findings = validate_exception_ledger(&path, Some(&kr)).unwrap();
-        assert!(findings[0].reason.ends_with("invalid state 'x\u{fffd}'."));
+        assert!(findings[0].reason.ends_with("does not define."));
     }
 
     #[test]

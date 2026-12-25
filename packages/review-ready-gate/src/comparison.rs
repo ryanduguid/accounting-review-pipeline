@@ -268,19 +268,11 @@ fn source_changes(previous: &Json, current: &Json) -> Vec<Json> {
         })
         .collect()
 }
-/// The slots `pack` did not check: each skipped control, each required file that
-/// was missing or empty, which is a finding instead, and the exception ledger
-/// when the pack lists none.
+/// The slots `pack` did not check, with the exception ledger if it lists none.
 fn slots_not_run(pack: &Json) -> BTreeSet<PyStr> {
     let slot = |item: &Json| item.at("slot").as_pystr().unwrap().clone();
     let skipped = pack.get("controls_not_run").and_then(Json::as_array);
     let mut slots: BTreeSet<_> = skipped.into_iter().flatten().map(slot).collect();
-    let findings = pack.at("findings").as_array().unwrap();
-    let absent = findings.iter().filter(|finding| {
-        let code = finding.at("code");
-        code.is_str("MISSING_ARTEFACT") || code.is_str("EMPTY_ARTEFACT")
-    });
-    slots.extend(absent.map(slot));
     let sources = pack.get("source_sha256");
     if sources
         .and_then(|sources| sources.get("exception_ledger"))
@@ -296,6 +288,10 @@ fn finding_changes(previous: &Json, current: &Json, unmatched: &BTreeSet<String>
     let thresholds_changed = thresholds_differ(previous, current);
     let coverage = current.get("controls_not_run");
     let not_run = slots_not_run(current);
+    // Some controls read 2 files, so a file it lacked leaves any of them in doubt.
+    let lacked_a_file = after
+        .keys()
+        .any(|(code, _)| code.is("MISSING_ARTEFACT") || code.is("EMPTY_ARTEFACT"));
     let unmatched: BTreeSet<_> = unmatched
         .iter()
         .map(|slot| PyStr::from(slot.as_str()))
@@ -309,6 +305,7 @@ fn finding_changes(previous: &Json, current: &Json, unmatched: &BTreeSet<String>
                 (None, _) => "NEW",
                 (_, None)
                     if !thresholds_changed
+                        && !lacked_a_file
                         && coverage.is_some()
                         && !not_run.contains(slot)
                         && !unmatched.contains(slot) =>
@@ -498,8 +495,13 @@ mod tests {
     }
 
     #[test]
-    fn a_finding_on_a_file_the_later_run_lacked_is_not_comparable() {
-        let finding = |code, slot| {
+    fn no_finding_is_cleared_by_a_run_that_lacked_a_file() {
+        let finding = |code: &str| {
+            let slot = if code == "RULE" {
+                "bank_rec"
+            } else {
+                "trial_balance"
+            };
             Json::object([
                 ("code", Json::str(code)),
                 ("slot", Json::str(slot)),
@@ -509,9 +511,12 @@ mod tests {
                 ("reviewer_action", Json::str("Review source")),
             ])
         };
-        let pack = |items| {
+        let pack = |codes: &[&str]| {
             Json::object([
-                ("findings", Json::Array(items)),
+                (
+                    "findings",
+                    Json::Array(codes.iter().copied().map(finding).collect()),
+                ),
                 ("controls_not_run", Json::Array(Vec::new())),
                 (
                     "thresholds",
@@ -519,26 +524,15 @@ mod tests {
                 ),
             ])
         };
-        let slots = ["bank_rec", "open_items", "trial_balance"];
-        let previous = pack(slots.map(|slot| finding("RULE", slot)).to_vec());
-        let current = pack(vec![
-            finding("MISSING_ARTEFACT", "trial_balance"),
-            finding("EMPTY_ARTEFACT", "bank_rec"),
-        ]);
-        let changes: Vec<_> = finding_changes(&previous, &current, &BTreeSet::new())
-            .iter()
-            .filter(|item| item.at("code").is_str("RULE"))
-            .map(|item| (text(item.at("slot")), text(item.at("change"))))
-            .collect();
-        let expected = ["NOT_COMPARABLE", "NOT_RAISED", "NOT_COMPARABLE"];
-        assert_eq!(
-            changes,
-            slots
-                .iter()
-                .zip(expected)
-                .map(|(slot, change)| ((*slot).to_owned(), change.to_owned()))
-                .collect::<Vec<_>>()
-        );
+        for (later, change) in [
+            ("OTHER_RULE", "NOT_RAISED"),
+            ("MISSING_ARTEFACT", "NOT_COMPARABLE"),
+            ("EMPTY_ARTEFACT", "NOT_COMPARABLE"),
+        ] {
+            let changes = finding_changes(&pack(&["RULE"]), &pack(&[later]), &BTreeSet::new());
+            let rule = changes.iter().find(|item| item.at("code").is_str("RULE"));
+            assert!(rule.unwrap().at("change").is_str(change), "{later}");
+        }
     }
 
     #[test]

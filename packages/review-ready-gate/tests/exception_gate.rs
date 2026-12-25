@@ -251,7 +251,7 @@ fn gate_reports_errors_and_passes_clean_ledger() {
 
 /// A ledger of 1 task that nobody has signed.
 fn write_open_ledger(tmp: &TempDir, task_id: &str, state: &str) -> PathBuf {
-    let path = tmp.0.join("open.json");
+    let path = tmp.0.join("Fabricated `Varrock` ledger.json");
     fs::write(&path, format!(r#"{{"schema_version":1,"ledger_version":1,"entity_id":"ent_00000000000000c1","tasks":[{{"task_id":"{task_id}","opaque_ref":"evd_000000000000000a","state":"{state}","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"","decision_owner":"rev_b","requires_review":true,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#)).unwrap();
     path
 }
@@ -313,7 +313,7 @@ fn a_pack_records_its_ledger_so_a_later_run_without_one_is_not_comparable() {
         text.contains("This finding was OPEN on the prior pack."),
         "{text}"
     );
-    assert!(!pack_text(&outputs[2]).contains("open.json"));
+    assert!(!pack_text(&outputs[2]).contains(&digest));
     for (current, change) in [(&outputs[1], "NOT_RAISED"), (&outputs[2], "NOT_COMPARABLE")] {
         let shown = compared(&outputs[0], current);
         assert!(
@@ -324,7 +324,7 @@ fn a_pack_records_its_ledger_so_a_later_run_without_one_is_not_comparable() {
 }
 
 #[test]
-fn ledger_text_reaches_a_pack_redacted_or_not_at_all() {
+fn no_ledger_text_but_an_opaque_id_reaches_a_pack() {
     let tmp = TempDir::new();
     let ledger = write_open_ledger(&tmp, "Fabricated Varrock Pty Ltd", "password=hunter2secret");
     let output = tmp.0.join("out");
@@ -339,10 +339,9 @@ fn ledger_text_reaches_a_pack_redacted_or_not_at_all() {
         "{text}"
     );
     assert!(
-        text.contains("Task number 1 has invalid state 'password=[REDACTED credential 1]'."),
+        text.contains("Task number 1 has a state the ledger does not define."),
         "{text}"
     );
-    assert!(text.contains("\"redacted_credentials\": 1"), "{text}");
     let view = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
         .args(["view", "--pack-dir"])
         .arg(&output)
