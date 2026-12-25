@@ -671,6 +671,10 @@ fn parse_input_doc(raw: &str) -> Result<ParsedInputDoc> {
                 .into(),
         );
     }
+    let status = pick_consistent_alias(&doc, &["status", "overall_status"], "status")?;
+    if items.is_empty() && status.is_some_and(|s| !s.eq_ignore_ascii_case("PASS")) {
+        return Err("workpaper status is not PASS, but it lists no query".into());
+    }
     Ok(ParsedInputDoc {
         doc,
         root_scope,
@@ -1761,5 +1765,28 @@ mod tests {
                 "",
             ),
         ]);
+    }
+
+    #[test]
+    fn a_workpaper_that_did_not_pass_must_list_a_query() {
+        let digest =
+            |fields: &str| run_from_inputs(&[&format!(r#"{{"schema_version":1,{fields}}}"#)]);
+        for (key, status) in [
+            ("status", "BLOCKED"),
+            ("overall_status", "review"),
+            ("status", "DRAFT_READY"),
+        ] {
+            assert_eq!(
+                digest(&format!(r#""{key}":"{status}","queries":[]"#)).err(),
+                Some("workpaper status is not PASS, but it lists no query".to_owned())
+            );
+        }
+        for fields in [
+            r#""status":"PASS","queries":[]"#,
+            r#""queries":[]"#,
+            r#""entity_id":"ENT-001","tenant_id":"TNT-001","period":"2026-Q4","source_control":"bas","status":"REVIEW","queries":[{"query_id":"Q-001","status":"closed","question":"confirm the lodged figure"}]"#,
+        ] {
+            assert!(digest(fields).unwrap().json.at("status").is_str("PASS"));
+        }
     }
 }

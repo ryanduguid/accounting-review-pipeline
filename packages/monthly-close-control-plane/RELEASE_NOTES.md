@@ -21,6 +21,8 @@
 - `bas --bank-reconciliation` replaces a credential in the reconciliation's text and refuses
   a control or formatting character, as `bas` does for its ledger and tax-code map. Before,
   a password typed in a `reference` was copied to the workpaper.
+- `query-digest` refuses a workpaper whose own status is not `PASS` but which lists no
+  query. Before, a `BLOCKED` workpaper with an empty list gave a `PASS` digest.
 - `overdue` refuses a register with no invoices. Before, it gave `PASS`.
 
 # v2.1.0
