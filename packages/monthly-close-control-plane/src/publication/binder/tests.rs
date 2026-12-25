@@ -256,34 +256,12 @@ fn manifest_verification_rejects_every_tampered_shape() {
     );
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn manifest_entries_pack_and_audit_mismatch_paths_are_rejected() {
-    let make_manifest =
-        |entries_arr: &Json, status: &str, src_sha: &str, audit_head: Option<&str>| {
-            let digest = sha256(pyjson::canonical(entries_arr).as_bytes());
-            let mut m = Json::object([
-                ("schema", Json::str(MANIFEST_SCHEMA)),
-                ("pack_status", Json::str(status)),
-                (
-                    "source_sha256",
-                    Json::object([("current", Json::str(src_sha))]),
-                ),
-                ("entries", entries_arr.clone()),
-                ("manifest_entries_sha256", Json::str(&digest)),
-            ]);
-            if let Some(h) = audit_head {
-                m.set("audit_chain_head_sha256", Json::str(h));
-            }
-            pyjson::pretty_utf8(&m).unwrap().into_bytes()
-        };
-
-    let src_sha = "a".repeat(64);
+fn sample_pack_files(src_sha: &str) -> BTreeMap<String, Vec<u8>> {
     let pack = crate::engine::CloseReviewPack {
         status: crate::models::Status::Pass,
         current_report_dates: vec!["2026-08-31".into()],
         prior_report_dates: vec!["2026-07-31".into()],
-        source_hashes: [("current".to_owned(), src_sha.clone())]
+        source_hashes: [("current".to_owned(), src_sha.to_owned())]
             .into_iter()
             .collect(),
         absolute_threshold: crate::decimal::Decimal::parse("1000").unwrap(),
@@ -307,6 +285,33 @@ fn manifest_entries_pack_and_audit_mismatch_paths_are_rejected() {
     for (name, data) in PACK_NAMES.into_iter().zip(rendered) {
         files.insert(name.to_owned(), data);
     }
+    files
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn manifest_entries_pack_and_audit_mismatch_paths_are_rejected() {
+    let make_manifest =
+        |entries_arr: &Json, status: &str, src_sha: &str, audit_head: Option<&str>| {
+            let digest = sha256(pyjson::canonical(entries_arr).as_bytes());
+            let mut m = Json::object([
+                ("schema", Json::str(MANIFEST_SCHEMA)),
+                ("pack_status", Json::str(status)),
+                (
+                    "source_sha256",
+                    Json::object([("current", Json::str(src_sha))]),
+                ),
+                ("entries", entries_arr.clone()),
+                ("manifest_entries_sha256", Json::str(&digest)),
+            ]);
+            if let Some(h) = audit_head {
+                m.set("audit_chain_head_sha256", Json::str(h));
+            }
+            pyjson::pretty_utf8(&m).unwrap().into_bytes()
+        };
+
+    let src_sha = "a".repeat(64);
+    let files = sample_pack_files(&src_sha);
     let entry_obj = |p: &str, data: &[u8]| {
         Json::object([
             ("path", Json::str(p)),
@@ -543,34 +548,7 @@ fn manifest_entries_pack_and_audit_mismatch_paths_are_rejected() {
 #[allow(clippy::too_many_lines)]
 fn self_consistent_rebuilt_zip_is_rejected_against_original_anchor() {
     let src_sha = "a".repeat(64);
-    let pack = crate::engine::CloseReviewPack {
-        status: crate::models::Status::Pass,
-        current_report_dates: vec!["2026-08-31".into()],
-        prior_report_dates: vec!["2026-07-31".into()],
-        source_hashes: [("current".to_owned(), src_sha.clone())]
-            .into_iter()
-            .collect(),
-        absolute_threshold: crate::decimal::Decimal::parse("1000").unwrap(),
-        percentage_threshold: crate::decimal::Decimal::parse("0.10").unwrap(),
-        reconciliation_tolerance: crate::decimal::Decimal::parse("0.01").unwrap(),
-        gst_tolerance: None,
-        exceptions: Vec::new(),
-        acknowledgement: None,
-        calculation_evidence: Vec::new(),
-        required_calculations: Vec::new(),
-        required_controls: Vec::new(),
-        controls_not_run: Vec::new(),
-        relied_on: BTreeSet::new(),
-        equity_reconciliation: None,
-        producer: None,
-        redacted_credentials: 0,
-        review_sample: None,
-    };
-    let rendered = crate::report::rendered(&pack).unwrap();
-    let mut files = BTreeMap::new();
-    for (name, data) in PACK_NAMES.into_iter().zip(rendered) {
-        files.insert(name.to_owned(), data);
-    }
+    let mut files = sample_pack_files(&src_sha);
     let chain = build_audit_chain(&[AuditEventInput {
         timestamp: "2026-08-31T10:00:00Z".into(),
         actor: "RD".into(),

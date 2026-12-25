@@ -6,32 +6,6 @@ use std::io;
 pub use crate::pypath::{decode_os, display, encode_os, text as path_text};
 use crate::pytext;
 
-/// `str(Path(raw) / name)` for a plain file name: `os.path.join(raw, name)`, then parsed.
-pub fn join(raw: &str, name: &str) -> String {
-    if !cfg!(windows) {
-        let joined = if raw.is_empty() || raw.ends_with('/') {
-            format!("{raw}{name}")
-        } else {
-            format!("{raw}/{name}")
-        };
-        return display(&joined);
-    }
-    let raw = raw.replace('/', "\\");
-    let (drive, root, path) = crate::pypath::splitroot(&raw);
-    let mut path = path.to_string();
-    if !path.is_empty() && !path.ends_with('\\') {
-        path.push('\\');
-    }
-    path.push_str(name);
-    // ntpath.join adds a separator between a UNC drive and a relative path.
-    let joined = if root.is_empty() && !drive.is_empty() && !drive.ends_with([':', '\\']) {
-        format!("{drive}\\{path}")
-    } else {
-        format!("{drive}{root}{path}")
-    };
-    display(&joined)
-}
-
 fn quoted(path: &str) -> String {
     pytext::repr_os(path)
 }
@@ -93,19 +67,16 @@ mod tests {
     #[test]
     fn paths_print_like_pathlib() {
         assert_eq!(display("in//./x/"), "in/x");
-        assert_eq!(join("in/", "agreements.json"), "in/agreements.json");
-        assert_eq!(join(".", "x"), "x");
         assert_eq!(display(""), ".");
         // Roots, from Python 3.15's pathlib on Linux.
-        for (raw, shown, joined) in [
-            ("/", "/", "/agreements.json"),
-            ("//", "//", "//agreements.json"),
-            ("///", "/", "/agreements.json"),
-            ("//x/./y", "//x/y", "//x/y/agreements.json"),
-            ("..", "..", "../agreements.json"),
+        for (raw, shown) in [
+            ("/", "/"),
+            ("//", "//"),
+            ("///", "/"),
+            ("//x/./y", "//x/y"),
+            ("..", ".."),
         ] {
             assert_eq!(display(raw), shown, "{raw}");
-            assert_eq!(join(raw, "agreements.json"), joined, "{raw}");
         }
     }
 
@@ -146,24 +117,19 @@ mod windows_tests {
     #[test]
     fn paths_print_like_pathlib() {
         // From Python 3.15's pathlib on Windows.
-        for (raw, shown, joined) in [
-            ("/", r"\", r"\agreements.json"),
-            ("C:", "C:", "C:agreements.json"),
-            ("C:/", r"C:\", r"C:\agreements.json"),
-            ("C:x", "C:x", r"C:x\agreements.json"),
-            ("//server/share", r"\\server\share\", r"\\server\share\agreements.json"),
-            ("//server", r"\\server", r"\\server\agreements.json\"),
-            (
-                r"\\?\UNC\server\share",
-                r"\\?\UNC\server\share\",
-                r"\\?\UNC\server\share\agreements.json",
-            ),
-            ("./C:review", r".\C:review", r".\C:review\agreements.json"),
-            ("a/", "a", r"a\agreements.json"),
-            ("/a//b/.", r"\a\b", r"\a\b\agreements.json"),
+        for (raw, shown) in [
+            ("/", r"\"),
+            ("C:", "C:"),
+            ("C:/", r"C:\"),
+            ("C:x", "C:x"),
+            ("//server/share", r"\\server\share\"),
+            ("//server", r"\\server"),
+            (r"\\?\UNC\server\share", r"\\?\UNC\server\share\"),
+            ("./C:review", r".\C:review"),
+            ("a/", "a"),
+            ("/a//b/.", r"\a\b"),
         ] {
             assert_eq!(display(raw), shown, "{raw}");
-            assert_eq!(join(raw, "agreements.json"), joined, "{raw}");
         }
     }
 
