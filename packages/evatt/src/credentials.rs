@@ -72,13 +72,6 @@ pub fn begin() {
     NUMBERS.with(|numbers| numbers.borrow_mut().clear());
 }
 
-/// Whether `text` is exactly one marker.
-pub fn is_marker(text: &str) -> bool {
-    text.strip_prefix(MARKER)
-        .and_then(|rest| rest.strip_suffix(']'))
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// The marker for `secret`, numbered by its first appearance in the run.
 fn marker(secret: &str) -> String {
     REDACTED.with(|count| count.set(count.get() + 1));
@@ -322,32 +315,6 @@ fn pem_keys(text: &str) -> Traced {
     }
     out.copy(text, cursor, text.len());
     out
-}
-
-/// Whether `text` is an accounting system's identifier, kept as written in an
-/// identifier column: a GUID, perhaps in braces, or hexadecimal digits, alone
-/// or after a prefix of up to 8 letters and `_`, `-`, `.` or `:` that is not
-/// a secret's key name, `key` or `bearer`.
-pub fn identifier(text: &str) -> bool {
-    let bare = text
-        .strip_prefix('{')
-        .and_then(|inner| inner.strip_suffix('}'))
-        .unwrap_or(text);
-    let id = |text: &str| guid(text) || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit()));
-    id(bare)
-        || bare.split_once(['_', '-', '.', ':']).is_some_and(|(prefix, rest)| {
-            prefix.len() <= 8
-                && prefix.bytes().all(|b| b.is_ascii_alphabetic())
-                && !secret_key(prefix)
-                && !["key", "bearer"].iter().any(|word| prefix.eq_ignore_ascii_case(word))
-                && id(rest)
-        })
-}
-
-/// Whether a column or member named `field` joins rows within and across
-/// runs: a name ending in `ID` or `_id`, or the tenant.
-pub fn joins(field: &str) -> bool {
-    field.ends_with("ID") || field.ends_with("_id") || field.eq_ignore_ascii_case("tenant")
 }
 
 fn guid(text: &str) -> bool {
