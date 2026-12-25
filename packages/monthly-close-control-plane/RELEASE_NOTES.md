@@ -1,3 +1,34 @@
+# v2.1.0
+
+Dated 25 December 2026. Install together with `review-ready-gate` 1.5.0: a
+`review-ready` of 1.4.2 or earlier refuses approvals made by this version.
+
+- `signoff` refuses to approve a close or readiness pack whose `overall_status` is
+  `BLOCKED`, or any JSON artefact with a `BLOCKED` row in its `exceptions` or `findings`,
+  whatever status it states. Before, it read only `status`, which those packs do not have.
+  An approval already recorded for such an artefact now verifies as invalid
+  (`approval_valid: false`, exit `2`).
+- `exceptions` approvals now also cover the task's source reference, proposed treatment,
+  rationale, decision owner and `requires_review`, so `exceptions verify` reports a change
+  to any of them whilst the task is `done`. It also reports an approver, approval time or
+  MAC on a task that is not `done`. Approvals made by earlier versions still verify, but
+  keep their narrower cover: a change to one of those 5 fields in them is not reported.
+- An approval covers its own task, not the ledger. `exceptions verify` does not find a task
+  that was deleted, or one whose approval was removed whole and whose state was set to
+  `skipped` with no review or treatment. Keep a copy of the ledger to compare.
+- `view` (also as an MCP tool), `queue`, `compare`, `drivers` and the binder now refuse a
+  pack whose overall status is not the one its exceptions give. Before, only `render` did.
+- The same commands and `render` refuse a pack with a control or formatting character, such
+  as a line break or a terminal code, in any of its text. Only the reviewer's comment may
+  hold line breaks and tabs. `review` could write such a character to a reason, from a file
+  path, or to the equity section, from the schedule or the currency declarations; it now
+  writes `\ufffd` in its place. If an earlier pack is refused for this, run the review
+  again.
+- When `exceptions` refuses a change, the audit log names the principal if the actor token
+  was valid. `unauthenticated` now means that it was not. A refusal is also logged when the
+  keyring cannot be read, if there is an audit key, and when `init` fails. A refusal that
+  could not be written to the audit log now says so.
+
 # v2.0.0
 
 `payment-check` refuses a baseline made for 1.9.0 or earlier, holds payments that rely
@@ -31,38 +62,6 @@ on its callbacks, and reports its saved workpapers as `BLOCKED`. No other comman
 3. Run the check. Copy `destination_tuple_sha256`, `aba_sha256` (as `batch_sha256`) and
    `baseline_sha256` from its output into each callback.
 4. Run the check again with the updated callbacks and save a new workpaper.
-
-# Unreleased
-
-These changes came after v2.0.0 and are not in that release. Install them together with
-the matching changes to `review-ready`: a `review-ready` of 1.4.2 or earlier refuses
-approvals made by this version.
-
-- `signoff` refuses to approve a close or readiness pack whose `overall_status` is
-  `BLOCKED`, or any JSON artefact with a `BLOCKED` row in its `exceptions` or `findings`,
-  whatever status it states. Before, it read only `status`, which those packs do not have.
-  An approval already recorded for such an artefact now verifies as invalid
-  (`approval_valid: false`, exit `2`).
-- `exceptions` approvals now also cover the task's source reference, proposed treatment,
-  rationale, decision owner and `requires_review`, so `exceptions verify` reports a change
-  to any of them whilst the task is `done`. It also reports an approver, approval time or
-  MAC on a task that is not `done`. Approvals made by earlier versions still verify, but
-  keep their narrower cover: a change to one of those 5 fields in them is not reported.
-- An approval covers its own task, not the ledger. `exceptions verify` does not find a task
-  that was deleted, or one whose approval was removed whole and whose state was set to
-  `skipped` with no review or treatment. Keep a copy of the ledger to compare.
-- `view` (also as an MCP tool), `queue`, `compare`, `drivers` and the binder now refuse a
-  pack whose overall status is not the one its exceptions give. Before, only `render` did.
-- The same commands and `render` refuse a pack with a control or formatting character, such
-  as a line break or a terminal code, in any of its text. Only the reviewer's comment may
-  hold line breaks and tabs. `review` could write such a character to a reason, from a file
-  path, or to the equity section, from the schedule or the currency declarations; it now
-  writes `\ufffd` in its place. If an earlier pack is refused for this, run the review
-  again.
-- When `exceptions` refuses a change, the audit log names the principal if the actor token
-  was valid. `unauthenticated` now means that it was not. A refusal is also logged when the
-  keyring cannot be read, if there is an audit key, and when `init` fails. A refusal that
-  could not be written to the audit log now says so.
 
 # v1.9.0
 
