@@ -11,8 +11,10 @@
   ledger, which includes every pack made before this version.
 - A ledger finding that was `OPEN` in `prior_findings.csv` is marked `repeat`, as others are.
 - A finding on a ledger task whose ID is not an opaque identifier gives the task's position in
-  the ledger, and a credential in a task's state is replaced. Before, both were copied to the
-  pack.
+  the ledger, and a state the ledger does not define is not quoted. Before, both were copied
+  to the pack.
+- `--audit-log` refuses an existing file that is not an audit log, such as the ledger. Before,
+  it added a line to the file.
 
 # v1.5.0
 

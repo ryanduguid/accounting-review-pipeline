@@ -359,8 +359,47 @@ fn an_exceptions_change_that_cannot_be_audited_is_not_made() {
         "{create} --audit-log {a} --timestamp 2026-12-07T1:2:3Z"
     ));
     refused(&format!("{create} --audit-log {}", no_folder.display()));
+    refused(&format!("{create} --audit-log {l}"));
+    refused(&format!(
+        "--action verify --keyring {} --audit-log {l}",
+        kr.display()
+    ));
     assert_eq!(fs::read(&ledger).unwrap(), before);
     must_exc(&ledger, &format!("{create} --audit-log {a}"), 0);
+}
+
+#[test]
+fn an_edited_task_the_audit_log_would_refuse_is_not_changed() {
+    let dir = temp::TempDir::new();
+    let (ledger, audit) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
+    let (kr, token) = (write_keyring(&dir), dir.join("actor.tok"));
+    for (state, change) in [
+        ("to_do", "--action transition --state in_review"),
+        ("in_review", "--action approve"),
+    ] {
+        for (task_id, opaque_ref) in [
+            ("ex_000000000000000a", "Fabricated-Varrock"),
+            ("Fabricated-Varrock", "acc_000000000000000a"),
+        ] {
+            let text = format!(
+                r#"{{"schema_version":1,"ledger_version":1,"entity_id":"ent_000000000000000a","tasks":[{{"task_id":"{task_id}","opaque_ref":"{opaque_ref}","state":"{state}","preparer_principal":"prep_a1","assignee_principal":"prep_a1","reviewer_principal":"rev_b1","source_ref":"tb:1","proposed_treatment":"","rationale":"","decision_owner":"rev_b1","requires_review":true,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#
+            );
+            fs::write(&ledger, &text).unwrap();
+            let secret = ["prep_a1:s-a1", "rev_b1:s-b1"][usize::from(state == "in_review")];
+            fs::write(&token, secret).unwrap();
+            let out = run_line(&format!(
+                "exceptions --ledger {} {change} --keyring {} --actor-token-file {} --expected-version 1 --task-id {task_id} --audit-log {}",
+                ledger.display(),
+                kr.display(),
+                token.display(),
+                audit.display()
+            ));
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(fs::read_to_string(&ledger).unwrap(), text, "{change}");
+        }
+    }
+    let log = fs::read_to_string(&audit).unwrap();
+    assert_eq!(log.matches("\"outcome\": \"refused\"").count(), 4, "{log}");
 }
 
 #[test]

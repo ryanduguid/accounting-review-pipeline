@@ -349,3 +349,27 @@ fn no_ledger_text_but_an_opaque_id_reaches_a_pack() {
         .unwrap();
     assert_eq!(view.status.code(), Some(0), "{view:?}");
 }
+
+#[test]
+fn an_audit_log_that_is_another_file_is_refused_and_left_as_it_was() {
+    let tmp = TempDir::new();
+    let ledger = write_open_ledger(&tmp, "ex_000000000000000a", "to_do");
+    let before = fs::read(&ledger).unwrap();
+    let (path, output) = (ledger.to_str().unwrap(), tmp.0.join("out"));
+    let run = run_gate(
+        output.clone(),
+        &[
+            "--exception-ledger",
+            path,
+            "--audit-log",
+            path,
+            "--audit-key-env",
+            "RRG_TEST_AUDIT_KEY",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    let error = String::from_utf8(run.stderr).unwrap();
+    assert!(error.contains("not an audit log"), "{error}");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    assert!(!output.exists());
+}

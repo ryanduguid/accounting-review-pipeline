@@ -13,8 +13,10 @@
   ledger task may name such a finding, which needs the `review-ready-gate` released with
   this version.
 - `exceptions --audit-log` checks the audit key, `--timestamp`, `--actor-id` and the log file
-  before it changes the ledger. Before, a mistake in one of them exited 1 with the ledger
-  changed and no audit line.
+  before it changes the ledger, and refuses to change a task whose edited IDs an audit line
+  cannot hold. Before, each of these exited 1 with the ledger changed and no audit line.
+- `--audit-log` refuses an existing file that is not an audit log, such as the ledger or an
+  input. Before, it added a line to the file.
 - `signoff` refuses to approve a JSON pack that starts with a byte-order mark, such as one
   saved again from Windows PowerShell, under any file name. Before, without a `.json` name
   its blocking holds were not read.

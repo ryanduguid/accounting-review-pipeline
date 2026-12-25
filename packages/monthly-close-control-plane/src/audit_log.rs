@@ -14,7 +14,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -276,8 +276,24 @@ fn io_err(e: std::io::Error) -> String {
     format!("audit log I/O error: {e}")
 }
 
+/// Refuses to append to a file that holds something else, such as the ledger. A
+/// log that may be written but not read is taken on trust.
+fn check_log(path: &Path) -> Result<()> {
+    let mut start = Vec::new();
+    let read = path.is_file()
+        && File::open(path).is_ok_and(|file| file.take(16).read_to_end(&mut start).is_ok());
+    let start = String::from_utf8_lossy(&start);
+    let start = start.trim_start_matches('\u{feff}');
+    let known = ["timestamp,", "{\"timestamp\""];
+    if read && !start.is_empty() && !known.iter().any(|head| start.starts_with(head)) {
+        return Err("the --audit-log file is not an audit log; nothing was added to it".into());
+    }
+    Ok(())
+}
+
 /// The log open to append to, created if there is none.
 pub fn open(path: &Path) -> Result<File> {
+    check_log(path)?;
     OpenOptions::new()
         .create(true)
         .append(true)

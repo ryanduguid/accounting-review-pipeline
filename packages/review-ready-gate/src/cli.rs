@@ -458,6 +458,7 @@ fn gate(args: &Arguments) -> i32 {
         }
     };
     let audit = audit_log_path.map(|log_path| {
+        exceptions::check_log(&log_path)?;
         audit_identity(
             args,
             audit_key_path.as_deref(),

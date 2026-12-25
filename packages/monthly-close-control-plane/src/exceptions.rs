@@ -539,6 +539,21 @@ pub fn create_task(
     Ok(ledger)
 }
 
+/// The named task, if its IDs are ones an audit line can hold.
+fn task_to_change<'a>(
+    ledger: &'a mut ExceptionLedger,
+    task_id: &str,
+) -> Result<&'a mut ExceptionTask> {
+    let task = ledger
+        .tasks
+        .iter_mut()
+        .find(|t| t.task_id == task_id)
+        .ok_or_else(|| format!("task '{task_id}' not found"))?;
+    audit_log::validate_opaque_token(&task.task_id, "task_id")?;
+    audit_log::validate_opaque_token(&task.opaque_ref, "opaque_ref")?;
+    Ok(task)
+}
+
 fn transition_allowed(actor: &str, task: &ExceptionTask, to: TaskState) -> Result<()> {
     let ok = match (task.state, to) {
         (
@@ -597,11 +612,7 @@ pub fn transition_task(
             expected_version, ledger.ledger_version
         ));
     }
-    let task = ledger
-        .tasks
-        .iter_mut()
-        .find(|t| t.task_id == task_id)
-        .ok_or_else(|| format!("task '{task_id}' not found"))?;
+    let task = task_to_change(&mut ledger, task_id)?;
     transition_allowed(&actor, task, next_state)?;
     task.version = task.version.checked_add(1).ok_or("task version overflow")?;
     task.state = next_state;
@@ -655,11 +666,7 @@ pub fn approve_task(
         ));
     }
     let (schema_ver, entity_id) = (ledger.schema_version, ledger.entity_id.clone());
-    let task = ledger
-        .tasks
-        .iter_mut()
-        .find(|t| t.task_id == task_id)
-        .ok_or_else(|| format!("task '{task_id}' not found"))?;
+    let task = task_to_change(&mut ledger, task_id)?;
     verify_approver(task, &reviewer)?;
     task.state = TaskState::Done;
     task.approved_by_principal = Some(reviewer);
