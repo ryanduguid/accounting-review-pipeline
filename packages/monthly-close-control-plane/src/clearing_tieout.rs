@@ -190,21 +190,29 @@ pub struct ClearingTieoutOutput {
     pub markdown: String,
 }
 
-fn to_utf8_str(v: &Json) -> Option<String> {
+pub(crate) fn to_utf8_str(v: &Json) -> Option<String> {
     v.as_pystr().and_then(pyjson::PyStr::to_utf8)
 }
 
-fn req_str(obj: &Json, key: &str) -> Result<String> {
+pub(crate) fn req_str_for(obj: &Json, key: &str, scope: &str) -> Result<String> {
     obj.get(key)
         .and_then(to_utf8_str)
-        .ok_or_else(|| format!("clearing-tieout input missing string '{key}'"))
+        .ok_or_else(|| format!("{scope} input missing string '{key}'"))
 }
 
-fn req_i64(obj: &Json, key: &str) -> Result<i64> {
+pub(crate) fn req_i64_for(obj: &Json, key: &str, scope: &str) -> Result<i64> {
     obj.get(key)
         .and_then(Json::as_plain_int)
         .and_then(ToPrimitive::to_i64)
-        .ok_or_else(|| format!("clearing-tieout input missing i64 integer '{key}'"))
+        .ok_or_else(|| format!("{scope} input missing i64 integer '{key}'"))
+}
+
+fn req_str(obj: &Json, key: &str) -> Result<String> {
+    req_str_for(obj, key, "clearing-tieout")
+}
+
+fn req_i64(obj: &Json, key: &str) -> Result<i64> {
+    req_i64_for(obj, key, "clearing-tieout")
 }
 
 fn opt_i64(obj: &Json, key: &str) -> Result<Option<i64>> {

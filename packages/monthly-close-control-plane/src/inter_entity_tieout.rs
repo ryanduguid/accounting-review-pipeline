@@ -10,8 +10,8 @@
 use crate::{
     Result, audit_log,
     clearing_tieout::{
-        format_cents, has_digit_run_pii, is_item_id_segment, read_input_no_follow,
-        resolve_output_paths, validate_account_code, write_atomic,
+        format_cents, has_digit_run_pii, is_item_id_segment, read_input_no_follow, req_i64_for,
+        req_str_for, resolve_output_paths, to_utf8_str, validate_account_code, write_atomic,
     },
     isodate::{self, Date},
     pyjson,
@@ -158,24 +158,12 @@ pub struct InterEntityTieoutOutput {
     pub markdown: String,
 }
 
-fn to_utf8_str(v: &Json) -> Option<String> {
-    match v {
-        Json::Str(s) => s.to_utf8(),
-        _ => None,
-    }
-}
-
 fn req_str(obj: &Json, key: &str) -> Result<String> {
-    obj.get(key)
-        .and_then(to_utf8_str)
-        .ok_or_else(|| format!("inter-entity-tieout input missing string '{key}'"))
+    req_str_for(obj, key, "inter-entity-tieout")
 }
 
 fn req_i64(obj: &Json, key: &str) -> Result<i64> {
-    obj.get(key)
-        .and_then(Json::as_plain_int)
-        .and_then(ToPrimitive::to_i64)
-        .ok_or_else(|| format!("inter-entity-tieout input missing i64 integer '{key}'"))
+    req_i64_for(obj, key, "inter-entity-tieout")
 }
 
 fn opt_bool(obj: &Json, key: &str) -> Result<bool> {
