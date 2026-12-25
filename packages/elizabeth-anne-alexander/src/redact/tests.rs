@@ -324,3 +324,47 @@ fn a_later_pass_never_cuts_an_earlier_marker() {
         }
     }
 }
+
+#[test]
+fn fast_paths_cover_percent_hex_entropy_and_length_bounds() {
+    assert_eq!(percent_decoded("plain text").1, None);
+    assert!(percent_decoded("100% done").1.is_some());
+    assert_eq!(
+        String::from_utf8(percent_decoded("%70%61%73%73=a1b2c3").0.into_owned()).unwrap(),
+        "pass=a1b2c3"
+    );
+
+    let aws = ["AK", "IA", "Q7XR", "DW3M", "FB2L", "ZK5T"].concat();
+    let provider = format!("gh{}_{}", "p", "ab12".repeat(5));
+    let hex32 = ["9f86d081", "884c7d65", "9a2feaa0", "c55ad015"].concat();
+    let hex_groups = ["9f86d081", "884c7d65", "9a2feaa0", "c55ad015"].join("-");
+    let hex_with_prefix_group = format!("ab-{hex32}");
+    let hex_mixed_group_hyphen = format!("{}-{}", "a1".repeat(16), "1".repeat(8));
+    let hex_split_mixed = format!("{}-{}", "a".repeat(32), "1".repeat(8));
+    let guid_text = ["8d1a8f4e", "1b2c", "4d3e", "9f40", "123456789abc"].join("-");
+    let entropy_digits = "a1B2c3D4".repeat(4);
+    let entropy_cased = "aB".repeat(16);
+    let non_alnum = "!".repeat(32);
+
+    assert!(!hex("short"));
+    assert!(!hex(&format!("{}{}{}", "1a".repeat(8), "!", "2b".repeat(8))));
+    assert!(hex(&hex32));
+    assert!(hex(&hex_groups));
+    assert!(hex(&hex_with_prefix_group));
+    assert!(hex(&hex_mixed_group_hyphen));
+    assert!(hex(&hex_split_mixed));
+    assert!(!hex(&guid_text));
+
+    assert!(!shaped("short", true));
+    assert!(shaped(&aws, false));
+    assert!(shaped(&provider, false));
+    assert!(!shaped(&"a".repeat(24), false));
+    assert!(!shaped(&"a".repeat(24), true));
+    assert!(!shaped(&hex32, false));
+    assert!(shaped(&hex32, true));
+    assert!(shaped(&entropy_digits, true));
+    assert!(shaped(&entropy_cased, true));
+    assert!(!shaped(&non_alnum, true));
+    assert!(!shaped(&guid_text, true));
+    assert!(!entropy_shaped(b""));
+}
