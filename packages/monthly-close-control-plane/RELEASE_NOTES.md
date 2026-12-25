@@ -11,6 +11,13 @@
 - `signoff` refuses to approve a JSON pack that starts with a byte-order mark, such as one
   saved again from Windows PowerShell, under any file name. Before, without a `.json` name
   its blocking holds were not read.
+- `inter-entity-tieout` screens each of a private company's loan accounts for Division 7A
+  exposure. Before, it screened their sum, so a loan the company made in one account was
+  not reported when the company owed as much in another. The exposure names each account's
+  balances.
+- `inter-entity-tieout` refuses a field it does not read, as `entity-register` does. Before,
+  a misspelt `is_upe_balance`, or a `currency` on one account, was ignored and the tie-out
+  could still pass. Remove any extra fields from existing inputs.
 - `overdue` refuses a register with no invoices. Before, it gave `PASS`.
 
 # v2.1.0
