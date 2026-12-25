@@ -613,9 +613,9 @@ mod tests {
             assert_eq!(codes(CURRENT, from, to), ["INVALID_APPROVAL_MAC"], "{to}");
             assert!(codes(EARLIER, from, to).is_empty(), "{to}");
         }
-        let account = ("acc_000000000000000a", "acc_000000000000000b");
+        let line_ref = ("acc_000000000000000a", "acc_000000000000000b");
         for mac in [CURRENT, EARLIER] {
-            assert_eq!(codes(mac, account.0, account.1), ["INVALID_APPROVAL_MAC"]);
+            assert_eq!(codes(mac, line_ref.0, line_ref.1), ["INVALID_APPROVAL_MAC"]);
         }
     }
 
