@@ -377,11 +377,6 @@ fn sampled_account_key(item: &Json) -> Result<(String, String)> {
                 "{J}: review_sample.selected_accounts.{key} must be a UTF-8 string"
             ));
         };
-        if pytext::control_or_format(&value, false) {
-            return Err(format!(
-                "{J}: review_sample.selected_accounts.{key} contains a control or formatting character"
-            ));
-        }
         if SAMPLED_REQUIRED_FIELDS.contains(&key)
             && (value.is_empty() || pytext::strip(&value) != value)
         {
