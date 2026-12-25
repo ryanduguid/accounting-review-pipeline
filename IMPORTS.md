@@ -109,10 +109,9 @@ the landed commit with byte-identical twins, `787db4590e725cfd37104c8a9dd9e75f7f
 commits unreachable from every branch and tag. GitHub refuses a reusable-workflow call at an
 unreachable commit before any job starts, which is how the `review-ready-gate/v0.1.4` tag
 produced no release. Every active root release caller now pins a policy commit that descends
-from the squash-landed Python 3.14 migration: 3 pin v0.15.1's `3c9de7b`, and the Monthly
-Close Controls caller pins `1345c16`. That commit verifies v0.17.0's downloads, which is what
-lets a caller attach extra release assets. Earlier releases
-pinned `a601f1d`, `0f7ca4c`, `ca5492b`, `d7039ef`, `c804e3f`, `e645c9a`, `c86cd15` and `1058bbf`. The reusable workflows remain reachable at those immutable commits.
+from the squash-landed Python 3.14 migration: all 5 pin `434f8fa`. That commit verifies
+v0.20.0's downloads and includes the extra-asset support introduced earlier. Earlier releases
+pinned `a601f1d`, `0f7ca4c`, `ca5492b`, `d7039ef`, `c804e3f`, `e645c9a`, `c86cd15`, `1058bbf`, `3c9de7b` and `1345c16`. The reusable workflows remain reachable at those immutable commits.
 `tools/xtask/tests/consistency.rs` holds the README and the release recipes to whatever the
 callers pin today.
 

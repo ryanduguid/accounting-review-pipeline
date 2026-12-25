@@ -451,6 +451,7 @@ struct Agreement<'a> {
 /// first refusal and the order of findings are unchanged.
 struct Workings<'a> {
     grants: &'a [(String, Agreement<'a>)],
+    grant_index: HashMap<&'a str, usize>,
     findings: Vec<Json>,
     sources: HashMap<&'a str, LedgerSource<'a>>,
     totals: Totals,
@@ -471,8 +472,14 @@ struct Workings<'a> {
 
 fn calculate(input: &Sources) -> Result<Json> {
     let grants = agreements(input.agreements)?;
+    let grant_index = grants
+        .iter()
+        .enumerate()
+        .map(|(index, (id, _))| (id.as_str(), index))
+        .collect();
     let mut work = Workings {
         grants: &grants,
+        grant_index,
         findings: Vec::new(),
         sources: HashMap::with_capacity(input.ledger.len()),
         totals: Totals::default(),
@@ -580,7 +587,7 @@ fn blank(text: &str) -> bool {
 
 impl<'a> Workings<'a> {
     fn grant(&self, id: &str) -> Option<Agreement<'a>> {
-        self.grants.iter().find(|(g, _)| g == id).map(|(_, g)| *g)
+        self.grant_index.get(id).map(|&index| self.grants[index].1)
     }
 
     fn ledger(&mut self, ledger: &'a [Record], ignored: &'a [Record], start: Date, end: Date) -> Result<()> {
