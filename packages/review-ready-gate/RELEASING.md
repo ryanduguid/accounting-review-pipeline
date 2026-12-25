@@ -57,8 +57,8 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     git fetch origin main
-    git tag -a review-ready-gate/v1.4.2 -m "review-ready-gate/v1.4.2" origin/main
-    git push origin review-ready-gate/v1.4.2
+    git tag -a review-ready-gate/v1.5.0 -m "review-ready-gate/v1.5.0" origin/main
+    git push origin review-ready-gate/v1.5.0
     ```
 
 The workflow runs `cargo test --locked` and builds `review-ready` with
@@ -154,7 +154,7 @@ Download an explicit tag and target, never `latest`. The signer digest comes
 from the caller at the tagged commit, so the recipe stays right when the pin moves:
 
 ```bash
-tag=review-ready-gate/v1.4.2
+tag=review-ready-gate/v1.5.0
 repo=ryanduguid/accounting-review-pipeline
 version="${tag#review-ready-gate/v}"
 asset="review-ready-gate-${version}-x86_64-unknown-linux-musl.tar.gz"  # or -x86_64-pc-windows-msvc.zip
