@@ -9,7 +9,7 @@ use super::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::Read,
     path::Path,
@@ -199,28 +199,43 @@ fn first_date(data: &[u8]) -> Result<String> {
     Ok(ledger::field(rows.first().ok_or("Missing trial-balance rows.")?, "ReportDate")?.to_owned())
 }
 
+type AccountKey<'a> = (&'a str, &'a str);
+type PeriodRows<'a> = BTreeMap<&'a str, &'a Row>;
+
+fn group_period_rows<'a>(population: &PeriodRows<'a>, period: &str) -> Result<HashMap<AccountKey<'a>, PeriodRows<'a>>> {
+    let period_month = period.get(..7);
+    let mut by_account: HashMap<AccountKey<'a>, PeriodRows<'a>> = HashMap::new();
+    for (&id, &row) in population {
+        let tenant = ledger::field(row, "Tenant")?;
+        let account_id = ledger::field(row, "AccountID")?;
+        if ledger::field(row, "Date")?.get(..7) == period_month {
+            by_account.entry((tenant, account_id)).or_default().insert(id, row);
+        }
+    }
+    Ok(by_account)
+}
+
 fn validate_drivers(drivers: &Value, transactions: &[u8], period: &str) -> Result<()> {
     let rows = ledger::rows(transactions)?;
     let mut population = BTreeMap::new();
     for row in &rows {
         population.insert(ledger::field(row, "TransactionID")?, row);
     }
+    let driver_accounts = drivers["accounts"].as_array().ok_or("Missing driver accounts array.")?;
+    let by_account = if driver_accounts.is_empty() {
+        HashMap::new()
+    } else {
+        group_period_rows(&population, period)?
+    };
+    let empty = BTreeMap::new();
     let mut accounts = BTreeSet::new();
-    for account in drivers["accounts"].as_array().unwrap() {
+    for account in driver_accounts {
         let tenant = account["tenant"].as_str().unwrap();
         let account_id = account["account_id"].as_str().unwrap();
         if !accounts.insert((tenant, account_id)) {
             return Err("Duplicate driver account identity.".into());
         }
-        let mut eligible = BTreeMap::new();
-        for (id, row) in &population {
-            if ledger::field(row, "Tenant")? == tenant
-                && ledger::field(row, "AccountID")? == account_id
-                && ledger::field(row, "Date")?.get(..7) == period.get(..7)
-            {
-                eligible.insert(*id, *row);
-            }
-        }
+        let eligible = by_account.get(&(tenant, account_id)).unwrap_or(&empty);
         let details = account["drivers"].as_array().unwrap();
         let identifiers: BTreeSet<_> = details
             .iter()
@@ -615,5 +630,42 @@ mod tests {
             }
             assert!(invocations(&changed).is_err(), "{mutation}");
         }
+    }
+
+    #[test]
+    fn validate_drivers_scales_and_keeps_latest_duplicate_tx_id() {
+        let header = "Tenant,AccountID,TransactionID,Date,Reference,Description,Debit,Credit\n";
+        let mut csv = String::from(header);
+        let mut accounts = Vec::new();
+        for i in 0..200 {
+            let acc = format!("ACC-{i}");
+            let tx_cur = format!("CUR-{i}");
+            let tx_old = format!("OLD-{i}");
+            csv.push_str(&format!("Demo,{acc},{tx_cur},2024-09-05,R,First,1.00,0.00\n"));
+            csv.push_str(&format!("Demo,{acc},{tx_cur},2024-09-06,R,Latest,10.00,0.00\n"));
+            csv.push_str(&format!("Demo,{acc},{tx_old},2024-08-05,R,Prior,4.00,0.00\n"));
+            accounts.push(serde_json::json!({
+                "tenant": "Demo",
+                "account_id": acc,
+                "transactions_in_window": 1,
+                "movement": "10.00",
+                "transactions_total": "10.00",
+                "unexplained": "0.00",
+                "drivers": [{
+                    "TransactionID": tx_cur,
+                    "Date": "2024-09-06",
+                    "Reference": "R",
+                    "Description": "Latest",
+                    "Amount": "10.00"
+                }]
+            }));
+        }
+        let doc = serde_json::json!({ "accounts": accounts });
+        validate_drivers(&doc, csv.as_bytes(), "2024-09-30").unwrap();
+        let empty = serde_json::json!({ "accounts": [] });
+        validate_drivers(&empty, csv.as_bytes(), "2024-09-30").unwrap();
+        let mut bad = doc;
+        bad["accounts"][199]["drivers"][0]["Amount"] = "1.00".into();
+        assert!(validate_drivers(&bad, csv.as_bytes(), "2024-09-30").is_err());
     }
 }

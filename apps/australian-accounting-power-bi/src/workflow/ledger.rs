@@ -7,7 +7,7 @@ use super::files;
 use super::{Result, digest, json, pycsv, schema};
 use crate::{date::days_in_month, decimal::ContextDecimal};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(any(test, feature = "probe"))]
 use std::path::Path;
 
@@ -233,31 +233,45 @@ fn total(rows: &[&Row], column: &str) -> Result<Money> {
         .try_fold(Money::zero(), |sum, row| Ok(sum.add(&money(field(row, column)?)?)))
 }
 
+type AccountRows<'a> = (Vec<&'a Row>, Vec<&'a Row>);
+
+fn group_ledger_by_account<'a>(
+    ledger: &'a [Row],
+    fy_start: &str,
+    end: &str,
+) -> Result<HashMap<&'a str, AccountRows<'a>>> {
+    let end_month = end.get(..7);
+    let mut by_account: HashMap<&'a str, AccountRows<'a>> = HashMap::new();
+    for row in ledger {
+        let date = field(row, "PostingDate")?;
+        let code = field(row, "AccountCode")?;
+        if date >= fy_start && date <= end {
+            let (eligible, current) = by_account.entry(code).or_default();
+            eligible.push(row);
+            if date.get(..7) == end_month {
+                current.push(row);
+            }
+        }
+    }
+    Ok(by_account)
+}
+
 fn balance(case: &Value, chart: &[Row], ledger: &[Row], month: u32) -> Result<Vec<u8>> {
     let end = period_end(month);
+    let fy_start = case_text(case, "financial_year_start");
+    let by_account = group_ledger_by_account(ledger, fy_start, &end)?;
     let mut output = Vec::new();
     let (mut current_net, mut ytd_net) = (Money::zero(), Money::zero());
     for account in chart {
         let code = field(account, "AccountCode")?;
-        let mut eligible = Vec::new();
-        let mut current = Vec::new();
-        for row in ledger {
-            let date = field(row, "PostingDate")?;
-            if field(row, "AccountCode")? == code
-                && date >= case_text(case, "financial_year_start")
-                && date <= end.as_str()
-            {
-                eligible.push(row);
-                if date.get(..7) == end.get(..7) {
-                    current.push(row);
-                }
-            }
-        }
+        let (eligible, current) = by_account
+            .get(code)
+            .map_or((&[][..], &[][..]), |(e, c)| (e.as_slice(), c.as_slice()));
         let values = [
-            total(&current, "Debit")?,
-            total(&current, "Credit")?,
-            total(&eligible, "Debit")?,
-            total(&eligible, "Credit")?,
+            total(current, "Debit")?,
+            total(current, "Credit")?,
+            total(eligible, "Debit")?,
+            total(eligible, "Credit")?,
         ];
         current_net = current_net.add(&money(&values[0].to_fixed(2))?.sub(&money(&values[1].to_fixed(2))?));
         ytd_net = ytd_net.add(&money(&values[2].to_fixed(2))?.sub(&money(&values[3].to_fixed(2))?));
@@ -583,5 +597,49 @@ mod tests {
             &[vec!["line\rreturn".into(), "comma,value".into()]],
         );
         assert_eq!(data, b"first,second\nline\rreturn,\"comma,value\"\n");
+    }
+
+    #[test]
+    fn balance_groups_large_ledger_matching_naive_scan() {
+        let mut account_ids = serde_json::Map::new();
+        let (mut chart, mut ledger) = (Vec::new(), Vec::new());
+        for i in 0..200 {
+            let code = format!("{:03}", 100 + i);
+            account_ids.insert(code.clone(), format!("ACC-{i}").into());
+            chart.push(Row::from([
+                ("AccountCode".into(), code.clone()),
+                ("AccountName".into(), format!("Account {i}")),
+                ("Class".into(), "Asset".into()),
+            ]));
+            let (p_dr, p_cr, c_dr, c_cr) =
+                [("10.00", "0.00", "5.00", "15.00"), ("0.00", "10.00", "15.00", "5.00")][i % 2];
+            for (date, dr, cr) in [
+                ("2024-06-30", "1.00", "0.00"),
+                ("2024-08-10", p_dr, p_cr),
+                ("2024-09-10", c_dr, "0.00"),
+                ("2024-09-11", "0.00", c_cr),
+                ("2024-10-01", "2.00", "0.00"),
+            ] {
+                ledger.push(Row::from([
+                    ("AccountCode".into(), code.clone()),
+                    ("PostingDate".into(), date.into()),
+                    ("Debit".into(), dr.into()),
+                    ("Credit".into(), cr.into()),
+                ]));
+            }
+        }
+        let case = serde_json::json!({
+            "tenant": "Demo",
+            "financial_year_start": "2024-07-01",
+            "account_ids": account_ids,
+        });
+        let parsed = rows(&balance(&case, &chart, &ledger, 9).unwrap()).unwrap();
+        assert_eq!(parsed.len(), 200);
+        for (i, row) in parsed.iter().enumerate() {
+            let (dr, cr) = [("5.00", "15.00"), ("15.00", "5.00")][i % 2];
+            let got = ["Debit", "Credit", "YTDDebit", "YTDCredit"].map(|k| row[k].as_str());
+            assert_eq!(row["AccountCode"], format!("{:03}", 100 + i));
+            assert_eq!(got, [dr, cr, "15.00", "15.00"]);
+        }
     }
 }
