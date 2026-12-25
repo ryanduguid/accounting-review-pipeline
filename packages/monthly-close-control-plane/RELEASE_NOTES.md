@@ -11,6 +11,7 @@
 - `signoff` refuses to approve a JSON pack that starts with a byte-order mark, such as one
   saved again from Windows PowerShell, under any file name. Before, without a `.json` name
   its blocking holds were not read.
+- `overdue` refuses a register with no invoices. Before, it gave `PASS`.
 
 # v2.1.0
 

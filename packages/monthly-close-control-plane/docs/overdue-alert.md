@@ -6,7 +6,8 @@ how late that customer has paid before. A customer who always pays 35 days
 late is not news at 30 days; one who pays within a week is news at 20. A fixed
 ageing bucket cannot tell the two apart. The command reads a local file, writes
 JSON to standard output and changes nothing. It exits `0` for `PASS`, `2` for
-`REVIEW` or `BLOCKED`, and `1` for malformed input or options.
+`REVIEW` or `BLOCKED`, and `1` for malformed input or options, or a register
+with no invoices.
 
 From the component's source:
 
