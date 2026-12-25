@@ -67,7 +67,7 @@ def run(program, argv, root, env):
     )
     # Windows text-mode stdout ends the version line with CRLF.
     version = result.stdout in (b"0.2.0\n", b"0.2.0\r\n")
-    stdout = result.stdout.replace(b"0.2.0", b"1.0.0") if version else result.stdout
+    stdout = result.stdout.replace(b"0.2.0", b"evatt 1.0.0") if version else result.stdout
     return result.returncode, stdout, result.stderr
 
 

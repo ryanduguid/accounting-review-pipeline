@@ -2,13 +2,13 @@
 
 | Binary | Version | Command |
 | --- | --- | --- |
-| `evatt` | `1.0.0` (unreleased) | `evatt` |
+| `evatt` | `1.0.0` | `evatt` |
 
 This checkout builds a standalone Rust binary. It needs no installed Python.
 The Python import API and map-writing facility have been removed. Version
-0.2.0 remains the prior Python release; nothing is published to PyPI.
-There is no 1.0.0 release until a Rust release path is approved. See
-[RELEASING.md](RELEASING.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md).
+0.2.0 remains the prior Python release; nothing is published to PyPI or
+crates.io. See [RELEASING.md](RELEASING.md) and
+[RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Scope and assurance boundary
 
@@ -67,8 +67,9 @@ cargo build --locked --release
 ```
 
 On Windows the binary is `target\release\evatt.exe`. Either put the binary
-on `PATH` or use its full path in the examples below. Rust 1.99.0 builds the
-crate; `git` on `PATH` is the only runtime program it calls.
+on `PATH` or use its full path in the examples below. Rust 1.99 or later builds
+the crate (`rust-toolchain.toml` pins `1.100.1`); `git` on `PATH` is the only
+runtime program it calls.
 
 ```
 evatt redact  --in notes.md --map entities.json --out build/notes.md

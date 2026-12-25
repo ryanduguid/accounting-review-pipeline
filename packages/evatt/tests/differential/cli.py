@@ -333,8 +333,8 @@ def run(root, spec, implementation, args):
     if implementation == "rust":
         suffix = b'\nCopyright 2026 Ryan Duguid. No warranty.\nAGPL-3.0-or-later with additional terms (see NOTICE).\nLicence: https://github.com/ryanduguid/accounting-review-pipeline/blob/main/packages/evatt/LICENSE\n'
         stdout = stdout.removesuffix(suffix).removesuffix(suffix.replace(b"\n", b"\r\n"))
-    if argv in (["--version"], ["--v"]):
-        stdout = stdout.replace(b"0.2.0", b"1.0.0")
+    if implementation == "python" and argv in (["--version"], ["--v"]):
+        stdout = stdout.replace(b"0.2.0", b"evatt 1.0.0")
     answer = (completed.returncode, stdout.hex(), completed.stderr.hex(), snapshot(root))
     for path in root.rglob("*"):
         if path.is_dir() and not path.is_symlink():

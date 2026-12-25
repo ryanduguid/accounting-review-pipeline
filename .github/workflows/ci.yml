@@ -237,6 +237,9 @@ jobs:
           - artifact-stem: elizabeth-anne-alexander
             binary: elizabeth-anne-alexander
             crate-registry: crates-io
+          - artifact-stem: evatt
+            binary: evatt
+            crate-registry: none
           - artifact-stem: monthly-close-control-plane
             binary: close-control
             crate-registry: crates-io

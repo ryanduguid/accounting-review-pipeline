@@ -109,7 +109,7 @@ the landed commit with byte-identical twins, `787db4590e725cfd37104c8a9dd9e75f7f
 commits unreachable from every branch and tag. GitHub refuses a reusable-workflow call at an
 unreachable commit before any job starts, which is how the `review-ready-gate/v0.1.4` tag
 produced no release. Every active root release caller now pins a policy commit that descends
-from the squash-landed Python 3.14 migration: all 5 pin `434f8fa`. That commit verifies
+from the squash-landed Python 3.14 migration: all 6 pin `434f8fa`. That commit verifies
 v0.20.0's downloads and includes the extra-asset support introduced earlier. Earlier releases
 pinned `a601f1d`, `0f7ca4c`, `ca5492b`, `d7039ef`, `c804e3f`, `e645c9a`, `c86cd15`, `1058bbf`, `3c9de7b` and `1345c16`. The reusable workflows remain reachable at those immutable commits.
 `tools/xtask/tests/consistency.rs` holds the README and the release recipes to whatever the
@@ -145,6 +145,7 @@ disagree.
 |---|---|---|---|---|---|---|
 | Monthly Close Controls | `release-monthly-close-control-plane.yml` | `monthly-close-control-plane/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: close-control` since the Rust 1.0.0 port (`release-python.yml` before it), and from 1.7.1 the MCP Bundle its own earlier jobs pack as an extra asset | `packages/monthly-close-control-plane` | `monthly-close-control-plane` | `pypi` (https://pypi.org/p/monthly-close-control-plane) for the Python releases and the native wheels, 1.8.1 and the final 1.9.0 |
 | Xero Ledger Review Gate | `release-elizabeth-anne-alexander.yml` | `elizabeth-anne-alexander/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: elizabeth-anne-alexander` since the Rust 1.0.0 port (`release-python.yml` before it) | `packages/elizabeth-anne-alexander` | `elizabeth-anne-alexander` | `pypi-elizabeth-anne-alexander` (https://pypi.org/p/elizabeth-anne-alexander) for the Python releases and the final wheels, 1.0.0 |
+| evatt | `release-evatt.yml` | `evatt/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: evatt` and `crate-registry: none` from the Rust 1.0.0 release workflow (`release-python.yml` for the historical 0.2.x releases) | `packages/evatt` | `evatt` | none (GitHub release assets only) |
 | Workpaper Review Gate | `release-review-ready-gate.yml` | `review-ready-gate/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: review-ready` since the Rust 1.0.0 port | `packages/review-ready-gate` | `review-ready-gate` | `pypi-review-ready-gate` (https://pypi.org/p/review-ready-gate) for the Python releases and the final wheels, 1.4.2 |
 | Xero Trial Balance Export | `release-xero-trial-balance-export.yml` (`release-xero-trial-balance-export-native.yml` for 1.0.0 to 1.0.2) | `xero-trial-balance-export/v*` tags; a manual dispatch is a dry run | `release-binary.yml` with `binary: export-tb xero-tb-auth` and the CA bundle and licence files as `data-files` from 1.0.0 (`release-python.yml` before the Rust port) | `packages/xero-trial-balance-export` | `xero-trial-balance-export` | `pypi-xero-trial-balance-export` (https://pypi.org/p/xero-trial-balance-export) for the Python releases and the final wheels, 1.0.3 |
 | Accounting Excel Toolkit | `release-accounting-excel-toolkit.yml` | `accounting-excel-toolkit/v*` tags | `release-archive.yml` with `artifact-stem: accounting-excel-toolkit` | `adapters/accounting-excel-toolkit` | `accounting-excel-toolkit` | none (GitHub release assets only) |
@@ -161,10 +162,12 @@ The owner archived the 4 PyPI projects on 24 December 2026, so no caller publish
 The Release Policy pin resolves to its protected `main`. No caller references
 a secret. No component directory carries a `release.yml` of its own.
 
-The evatt Python caller was removed for the 1.0.0 Rust port on 13 October 2026.
-It has no release caller until its Rust release path is approved. The historical
-0.2.x caller produced GitHub release assets without a PyPI publisher;
-`packages/evatt/RELEASING.md` retains the historical verification recipe.
+The evatt Python caller was removed for the 1.0.0 Rust port on 13 October 2026
+and replaced by the `release-binary.yml` caller `release-evatt.yml` with
+`crate-registry: none`. Neither the historical 0.2.x caller nor the Rust
+caller publishes to PyPI or crates.io; `packages/evatt/RELEASING.md` gives the
+Rust 1.0.0 release procedure and retains the historical 0.2.x verification
+recipe.
 
 Per-component verification workflows at import: `ci.yml` (anchor; workflow `tests`, jobs
 `test`, `package`, `lint`), `xero-trial-balance-export.yml`, `review-ready-gate.yml`,
