@@ -480,25 +480,43 @@ impl<'a> Parser<'a> {
         }
         // The hook runs once the object is complete, before parsing continues.
         if self.reject_duplicates {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = std::collections::HashSet::with_capacity(pairs.len());
             for (key, _) in &pairs {
                 if !seen.insert(key) {
                     return Err(LoadError::DuplicateKey(key.clone()));
                 }
             }
         } else {
-            let mut unique: Vec<(PyStr, Json)> = Vec::new();
-            for (key, value) in pairs {
-                if let Some((_, prior)) = unique.iter_mut().find(|(k, _)| *k == key) {
-                    *prior = value;
-                } else {
-                    unique.push((key, value));
-                }
-            }
-            pairs = unique;
+            pairs = dedupe_pairs(pairs);
         }
         Ok((Json::Object(pairs), idx + 1))
     }
+}
+
+/// Keeps each key's first position and last value, matching Python `dict`.
+fn dedupe_pairs(mut pairs: Vec<(PyStr, Json)>) -> Vec<(PyStr, Json)> {
+    let mut positions = std::collections::HashMap::with_capacity(pairs.len());
+    let mut updates = Vec::new();
+    for (index, (key, _)) in pairs.iter().enumerate() {
+        if let Some(&first) = positions.get(key) {
+            updates.push((first, index));
+        } else {
+            positions.insert(key, index);
+        }
+    }
+    if updates.is_empty() {
+        return pairs;
+    }
+    drop(positions);
+    let mut keep = vec![true; pairs.len()];
+    for (first, later) in updates {
+        let value = std::mem::replace(&mut pairs[later].1, Json::Null);
+        pairs[first].1 = value;
+        keep[later] = false;
+    }
+    let mut keep = keep.into_iter();
+    pairs.retain(|_| keep.next().unwrap());
+    pairs
 }
 
 fn shortest_half_even(value: f64, digits: String, scale: i32) -> String {
@@ -801,6 +819,36 @@ mod tests {
             loads(r#"{"a":1,"b":2,"b":3,"a":4}"#).unwrap_err(),
             LoadError::DuplicateKey(PyStr::from("b"))
         );
+    }
+
+    #[test]
+    fn response_loads_keep_first_key_order_and_last_value() {
+        for text in [r#"{"a":1,"b":2,"a":3,"\u0061":4}"#, r#"{"a":4,"b":2}"#] {
+            let value = loads_response(text).unwrap();
+            assert!(matches!(
+                value,
+                Json::Object(pairs)
+                    if pairs.len() == 2
+                        && pairs[0].0.is("a")
+                        && pairs[0].1.as_plain_int() == Some(&BigInt::from(4))
+                        && pairs[1].0.is("b")
+                        && pairs[1].1.as_plain_int() == Some(&BigInt::from(2))
+            ));
+        }
+        let mut members: Vec<String> = (0..20_000).map(|i| format!("\"k{i}\":{i}")).collect();
+        let unique = format!("{{{}}}", members.join(","));
+        assert!(
+            matches!(loads_response(&unique), Ok(Json::Object(pairs)) if pairs.len() == 20_000)
+        );
+        members.push("\"k0\":99999".into());
+        let with_dup = format!("{{{}}}", members.join(","));
+        assert!(matches!(
+            loads_response(&with_dup),
+            Ok(Json::Object(pairs))
+                if pairs.len() == 20_000
+                    && pairs[0].0.is("k0")
+                    && pairs[0].1.as_plain_int() == Some(&BigInt::from(99_999))
+        ));
     }
 
     #[test]
