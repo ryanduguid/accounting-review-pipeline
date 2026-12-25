@@ -31,6 +31,9 @@
 - `query-digest` refuses a workpaper whose own status is not `PASS` but which lists no
   query. Before, a `BLOCKED` workpaper with an empty list gave a `PASS` digest.
 - `overdue` refuses a register with no invoices. Before, it gave `PASS`.
+- `view`, `queue` and `compare` refuse a summary with a line added above its Scope section or
+  among its source digests. Before, a line such as 'Reviewed and approved for sign-off.'
+  could be added there and the pack still verified.
 - A timestamp such as `2026-12-07T+1:+2:+3Z` is refused by `signoff` and by every audit log,
   and a period such as `2026-+5` by `query-digest`. Before, both were accepted.
 - `compare` names `contact_register_coverage` under `scope_changes` when only 1 of the runs
