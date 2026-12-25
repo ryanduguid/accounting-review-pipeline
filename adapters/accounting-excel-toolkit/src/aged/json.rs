@@ -232,7 +232,6 @@ type Step<'a> = fn(&mut Parser<'a>, usize) -> Result<(Json, usize), LoadError>;
 struct Parser<'a> {
     text: &'a [u32],
     depth: usize,
-    diagnostic: std::cell::Cell<Option<(&'static str, usize)>>,
 }
 
 /// A backslash escape other than `\u`.
@@ -256,49 +255,24 @@ fn is_ws(cp: u32) -> bool {
 
 /// `json.loads(text, object_pairs_hook=<refuse duplicates>)`.
 pub fn loads(text: &str) -> Result<Json, LoadError> {
-    loads_detailed(text).map_err(|(error, _)| error)
-}
-
-/// Keep Python's line/column diagnostics where a command exposes JSONDecodeError.
-pub fn loads_detailed(text: &str) -> Result<Json, (LoadError, Option<String>)> {
     let cps: Vec<u32> = text.chars().map(|ch| ch as u32).collect();
     let mut parser = Parser {
         text: &cps,
         depth: 0,
-        diagnostic: std::cell::Cell::new(None),
     };
-    let result = (|| {
-        if cps.first() == Some(&0xFEFF) {
-            return Err(parser.invalid("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0));
-        }
-        let start = parser.skip_ws(0);
-        let (value, end) = parser.value(start)?;
-        let end = parser.skip_ws(end);
-        if end != cps.len() {
-            return Err(parser.invalid("Extra data", end));
-        }
-        Ok(value)
-    })();
-    result.map_err(|error| {
-        let diagnostic = parser.diagnostic.get().map(|(message, pos)| {
-            let line = cps[..pos].iter().filter(|&&c| c == 10).count() + 1;
-            let column = pos
-                - cps[..pos]
-                    .iter()
-                    .rposition(|&c| c == 10)
-                    .map_or(0, |p| p + 1)
-                + 1;
-            format!("{message}: line {line} column {column} (char {pos})")
-        });
-        (error, diagnostic)
-    })
+    if cps.first() == Some(&0xFEFF) {
+        return Err(LoadError::Invalid);
+    }
+    let start = parser.skip_ws(0);
+    let (value, end) = parser.value(start)?;
+    let end = parser.skip_ws(end);
+    if end != cps.len() {
+        return Err(LoadError::Invalid);
+    }
+    Ok(value)
 }
 
 impl<'a> Parser<'a> {
-    fn invalid(&self, message: &'static str, position: usize) -> LoadError {
-        self.diagnostic.set(Some((message, position)));
-        LoadError::Invalid
-    }
     fn at(&self, idx: usize) -> Option<u32> {
         self.text.get(idx).copied()
     }
@@ -317,9 +291,7 @@ impl<'a> Parser<'a> {
     }
 
     fn value(&mut self, idx: usize) -> Result<(Json, usize), LoadError> {
-        let c = self
-            .at(idx)
-            .ok_or_else(|| self.invalid("Expecting value", idx))?;
+        let c = self.at(idx).ok_or(LoadError::Invalid)?;
         match char::from_u32(c) {
             Some('"') => self.string(idx + 1).map(|(s, end)| (Json::Str(s), end)),
             Some('{') => self.nested(idx, Self::object),
@@ -387,7 +359,7 @@ impl<'a> Parser<'a> {
                 }
             }
             Some(0x30) => idx += 1,
-            _ => return Err(self.invalid("Expecting value", start)),
+            _ => return Err(LoadError::Invalid),
         }
         let mut is_float = false;
         if self.at(idx) == Some('.' as u32) && digit(idx + 1) {
@@ -419,29 +391,22 @@ impl<'a> Parser<'a> {
         let mut out = Vec::new();
         let mut idx = begin;
         loop {
-            let c = self
-                .at(idx)
-                .ok_or_else(|| self.invalid("Unterminated string starting at", begin - 1))?;
+            let c = self.at(idx).ok_or(LoadError::Invalid)?;
             idx += 1;
             match c {
                 0x22 => return Ok((PyStr(out), idx)),
                 0x5C => {}
-                c if c <= 0x1F => return Err(self.invalid("Invalid control character at", idx - 1)),
+                c if c <= 0x1F => return Err(LoadError::Invalid),
                 c => {
                     out.push(c);
                     continue;
                 }
             }
-            let escape = self
-                .at(idx)
-                .ok_or_else(|| self.invalid("Unterminated string starting at", begin - 1))?;
+            let escape = self.at(idx).ok_or(LoadError::Invalid)?;
             let (unit, next) = if escape == 'u' as u32 {
                 self.unicode_escape(idx)?
             } else {
-                (
-                    simple_escape(escape).map_err(|_| self.invalid("Invalid \\escape", idx - 1))?,
-                    idx + 1,
-                )
+                (simple_escape(escape)?, idx + 1)
             };
             out.push(unit);
             idx = next;
@@ -454,20 +419,16 @@ impl<'a> Parser<'a> {
         // CPython requires a character after the 4 hex digits.
         let end = idx + 5;
         if end >= len {
-            return Err(self.invalid("Invalid \\uXXXX escape", idx));
+            return Err(LoadError::Invalid);
         }
-        let mut unit = self
-            .hex4(idx + 1)
-            .map_err(|_| self.invalid("Invalid \\uXXXX escape", idx))?;
+        let mut unit = self.hex4(idx + 1)?;
         let mut next = end;
         if (0xD800..=0xDBFF).contains(&unit)
             && end + 6 < len
             && self.at(end) == Some(0x5C)
             && self.at(end + 1) == Some('u' as u32)
         {
-            let low = self
-                .hex4(end + 2)
-                .map_err(|_| self.invalid("Invalid \\uXXXX escape", end + 1))?;
+            let low = self.hex4(end + 2)?;
             if (0xDC00..=0xDFFF).contains(&low) {
                 unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
                 next = end + 6;
@@ -498,14 +459,13 @@ impl<'a> Parser<'a> {
             let (item, next) = self.value(idx)?;
             items.push(item);
             idx = self.skip_ws(next);
-            let delimiter = idx;
             match self.at(idx).and_then(char::from_u32) {
                 Some(']') => return Ok((Json::Array(items), idx + 1)),
                 Some(',') => idx = self.skip_ws(idx + 1),
-                _ => return Err(self.invalid("Expecting ',' delimiter", idx)),
+                _ => return Err(LoadError::Invalid),
             }
             if self.at(idx) == Some(']' as u32) {
-                return Err(self.invalid("Illegal trailing comma before end of array", delimiter));
+                return Err(LoadError::Invalid);
             }
         }
     }
@@ -516,29 +476,24 @@ impl<'a> Parser<'a> {
         if self.at(idx) != Some('}' as u32) {
             loop {
                 if self.at(idx) != Some('"' as u32) {
-                    return Err(
-                        self.invalid("Expecting property name enclosed in double quotes", idx)
-                    );
+                    return Err(LoadError::Invalid);
                 }
                 let (key, next) = self.string(idx + 1)?;
                 idx = self.skip_ws(next);
                 if self.at(idx) != Some(':' as u32) {
-                    return Err(self.invalid("Expecting ':' delimiter", idx));
+                    return Err(LoadError::Invalid);
                 }
                 idx = self.skip_ws(idx + 1);
                 let (value, next) = self.value(idx)?;
                 pairs.push((key, value));
                 idx = self.skip_ws(next);
-                let delimiter = idx;
                 match self.at(idx).and_then(char::from_u32) {
                     Some('}') => break,
                     Some(',') => idx = self.skip_ws(idx + 1),
-                    _ => return Err(self.invalid("Expecting ',' delimiter", idx)),
+                    _ => return Err(LoadError::Invalid),
                 }
                 if self.at(idx) == Some('}' as u32) {
-                    return Err(
-                        self.invalid("Illegal trailing comma before end of object", delimiter)
-                    );
+                    return Err(LoadError::Invalid);
                 }
             }
         }

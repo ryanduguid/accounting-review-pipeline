@@ -175,15 +175,15 @@ fn load(path: &OsString) -> Result<Json, String> {
     })
 }
 fn output(path: &OsString) -> Result<PathBuf, String> {
-    let resolved = path::resolve(Path::new(path), false)
-        .map_err(|e| format!("Cannot resolve output: {e:?}"))?;
+    let resolved =
+        path::resolve(Path::new(path)).map_err(|e| format!("Cannot resolve output: {e:?}"))?;
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap();
     let checkout =
-        path::resolve(checkout, false).map_err(|e| format!("Cannot resolve checkout: {e:?}"))?;
+        path::resolve(checkout).map_err(|e| format!("Cannot resolve checkout: {e:?}"))?;
     if path::is_within(&resolved, &checkout) {
         return Err("Evidence output must be outside the checkout.".into());
     }
