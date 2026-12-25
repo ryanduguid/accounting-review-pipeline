@@ -1722,9 +1722,6 @@ mod tests {
     #[test]
     fn displayable_replaces_control_points_and_keeps_lone_surrogates() {
         let out = displayable(Json::Str(PyStr(vec![0x001b, 0xd83d, b'a' as u32])));
-        match out {
-            Json::Str(text) => assert_eq!(text.0, vec![0xfffd, 0xd83d, b'a' as u32]),
-            other => panic!("expected string, got {other:?}"),
-        }
+        assert!(matches!(out, Json::Str(text) if text.0 == [0xfffd, 0xd83d, b'a' as u32]));
     }
 }

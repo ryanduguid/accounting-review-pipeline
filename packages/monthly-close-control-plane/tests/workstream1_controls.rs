@@ -214,6 +214,23 @@ fn cli_exceptions_refusals_name_an_authenticated_actor() {
         error.contains("CAS version conflict") && error.contains("the audit log was not written"),
         "{error}"
     );
+    let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
+        .env("ARP_TEST_ACTOR_TOKEN", "prep_a1:s-a1")
+        .args(format!("exceptions --ledger {} --action transition --keyring {} --actor-token-env ARP_TEST_ACTOR_TOKEN --expected-version 99 --task-id ex_000000000000000a --state in_review --audit-log {}", ledger.display(), kr.display(), audit.display()).split_whitespace())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let log = fs::read_to_string(&audit).unwrap();
+    assert_eq!(log.lines().count(), 3);
+    assert!(
+        log.lines()
+            .nth(2)
+            .unwrap()
+            .contains(&pseudonymise_principal(
+                b"test-hmac-key-material-32-bytes!",
+                "prep_a1"
+            ))
+    );
 }
 
 #[test]
