@@ -67,8 +67,9 @@ cargo build --locked --release
 ```
 
 On Windows the binary is `target\release\evatt.exe`. Either put the binary
-on `PATH` or use its full path in the examples below. Rust 1.99.0 builds the
-crate; `git` on `PATH` is the only runtime program it calls.
+on `PATH` or use its full path in the examples below. Rust 1.99 or later builds
+the crate (`rust-toolchain.toml` pins `1.100.1`); `git` on `PATH` is the only
+runtime program it calls.
 
 ```
 evatt redact  --in notes.md --map entities.json --out build/notes.md

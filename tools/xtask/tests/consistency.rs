@@ -650,6 +650,10 @@ fn evatt_caller_ships_the_binary_with_no_registry() {
     assert_eq!(inputs["source-directory"], format!("packages/{component}"));
     assert_eq!(inputs["binary"], component);
     assert_eq!(inputs["crate-registry"], "none");
+    assert_eq!(
+        inputs["data-files"],
+        "data/Python-LICENSE.txt\ndata/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n"
+    );
     assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
 
     let krate = root().join("packages").join(component);
@@ -664,17 +668,7 @@ fn evatt_caller_ships_the_binary_with_no_registry() {
     let toolchain = toml_file(&krate.join("rust-toolchain.toml"));
     let channel = toolchain["toolchain"]["channel"].as_str().expect("channel");
     assert!(exact.is_match(channel), "{component}: {channel}");
-    let notes = read(&krate.join("RELEASE_NOTES.md"));
-    assert!(notes.starts_with(&format!("# v{version}\n")), "{component}: notes");
-    for document in ["LICENSE", "NOTICE", "README.md"] {
-        assert!(krate.join(document).is_file(), "{component}: {document}");
-    }
-    let tracked = Command::new("git")
-        .current_dir(root())
-        .args(["ls-files", "--error-unmatch", "packages/evatt/Cargo.lock"])
-        .output()
-        .expect("git");
-    assert!(tracked.status.success(), "{component}: Cargo.lock is not tracked");
+    crate_documents(component, &krate, version);
 }
 
 /// Every release workflow that takes a manual dispatch does so for a dry run, as

@@ -2,10 +2,12 @@ name: Release evatt
 
 # One namespaced tag releases exactly one component: the evatt executable for
 # Linux, macOS and Windows (x86_64 and arm64), with the source archives, SBOMs
-# and signed provenance. The crate declares publish = false, so crate-registry
-# is none and nothing is published to crates.io or PyPI. The reusable workflow
-# refuses the release unless the directory leaf, the tag prefix and the
-# artifact stem agree (evatt).
+# and signed provenance. Each archive also carries the Python licence NOTICE
+# names, the third-party crate and musl licences, the Rust standard library's
+# copyright notices and the Unicode licence for the character tables. The crate
+# declares publish = false, so crate-registry is none and nothing is published
+# to crates.io or PyPI. The reusable workflow refuses the release unless the
+# directory leaf, the tag prefix and the artifact stem agree (evatt).
 #
 # A manual dispatch is a dry run: it rehearses the checks, builds, admission,
 # SBOMs and attestations for main's head and creates no tag or release.
@@ -36,6 +38,11 @@ jobs:
       artifact-stem: evatt
       binary: evatt
       crate-registry: none
+      data-files: |
+        data/Python-LICENSE.txt
+        data/Rust-COPYRIGHT-library.html
+        data/THIRD-PARTY-LICENSES.txt
+        data/Unicode-LICENSE.txt
       dry-run: ${{ github.event_name == 'workflow_dispatch' }}
       source-directory: packages/evatt
       tag-prefix: evatt
