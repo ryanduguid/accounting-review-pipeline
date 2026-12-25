@@ -524,7 +524,7 @@ fn dedupe_pairs(mut pairs: Vec<(PyStr, Json)>) -> Vec<(PyStr, Json)> {
         keep[later] = false;
     }
     let mut keep = keep.into_iter();
-    pairs.retain(|_| keep.next().unwrap());
+    pairs.retain(|_| keep.next() == Some(true));
     pairs
 }
 
