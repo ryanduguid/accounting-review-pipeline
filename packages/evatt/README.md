@@ -2,13 +2,13 @@
 
 | Binary | Version | Command |
 | --- | --- | --- |
-| `evatt` | `1.0.0` (unreleased) | `evatt` |
+| `evatt` | `1.0.0` | `evatt` |
 
 This checkout builds a standalone Rust binary. It needs no installed Python.
 The Python import API and map-writing facility have been removed. Version
-0.2.0 remains the prior Python release; nothing is published to PyPI.
-There is no 1.0.0 release until a Rust release path is approved. See
-[RELEASING.md](RELEASING.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md).
+0.2.0 remains the prior Python release; nothing is published to PyPI or
+crates.io. See [RELEASING.md](RELEASING.md) and
+[RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Scope and assurance boundary
 

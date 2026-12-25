@@ -1,0 +1,48 @@
+name: Release evatt
+
+# One namespaced tag releases exactly one component: the evatt executable for
+# Linux, macOS and Windows (x86_64 and arm64), with the source archives, SBOMs
+# and signed provenance. The crate declares publish = false, so crate-registry
+# is none and nothing is published to crates.io or PyPI. The reusable workflow
+# refuses the release unless the directory leaf, the tag prefix and the
+# artifact stem agree (evatt).
+#
+# A manual dispatch is a dry run: it rehearses the checks, builds, admission,
+# SBOMs and attestations for main's head and creates no tag or release.
+on:
+  push:
+    tags:
+      - "evatt/v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A job that calls a reusable workflow accepts no timeout-minutes; every
+    # job in release-binary.yml sets its own.
+    permissions:
+      actions: read # Read this repository's own runs to require the mandatory checks.
+      attestations: write # Record provenance and SBOM attestations for release assets.
+      contents: write # Create the draft release, upload assets and publish it.
+      id-token: write # Obtain the OIDC identity required to sign attestations.
+    uses: ryanduguid/release-policy/.github/workflows/release-binary.yml@434f8fa18424aec114b7526a7e48ae410af82410
+    with:
+      artifact-stem: evatt
+      binary: evatt
+      crate-registry: none
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+      source-directory: packages/evatt
+      tag-prefix: evatt
+      required-checks: |
+        .github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner
+        .github/workflows/ci.yml: dependency-audit
+        .github/workflows/ci.yml: packages/evatt / rust (ubuntu-latest)
+        .github/workflows/ci.yml: packages/evatt / rust (windows-latest)
+        .github/workflows/codeql.yml: Analyze Rust
+        .github/workflows/codeql.yml: codeql-gates
