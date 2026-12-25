@@ -24,6 +24,11 @@
 - Once [crates.io](https://crates.io/crates/xero-trial-balance-export) lists 1.0.3, `cargo install --locked xero-trial-balance-export --version 1.0.3` builds and installs both commands.
 - The token cache, `.env` settings and CSV and manifest formats carry over from 1.0.2 unchanged.
 
+# Unreleased
+
+- Checking a JSON object for duplicate keys now takes time proportional to its
+  number of keys, not to the square of it. Refusals are unchanged.
+
 # v1.0.2
 
 Version 1.0.2 hardens the native HTTP client transport boundary in `export-tb` and `xero-tb-auth`.

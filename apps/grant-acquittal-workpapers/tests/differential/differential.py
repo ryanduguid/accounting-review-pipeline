@@ -15,6 +15,7 @@ messages, the working directory path and random staging names are normalised;
 a CPython traceback is compared by exit code only. The reference cells the Rust
 command adds beside each total (`*_ledger_rows`, `*_receipt_rows` and
 `*_contribution_rows`) are removed from the Rust side before files are compared.
+The script's broken apostrophe entity in workpaper.md is read as an apostrophe.
 Timeout artifacts retain fabricated case bytes as base64 without copying the
 child environment or interpreting case filenames as artifact paths.
 """
@@ -467,6 +468,9 @@ def main():
                     a, b = files_py.get(rel), files_rs.get(rel)
                     if isinstance(b, bytes):
                         b = without_references(rel, b)
+                    if isinstance(a, bytes) and rel.rsplit("/", 1)[-1] == "workpaper.md":
+                        # The script escapes the # of its own apostrophe entity, so readers see the entity's text.
+                        a = a.replace(rb"&\#x27;", b"'")
                     if a != b:
                         problems.append(f"file {rel}\n  python: {str(files_py.get(rel))[:300]}\n  rust:   {str(files_rs.get(rel))[:300]}")
             key = (name, python.returncode)

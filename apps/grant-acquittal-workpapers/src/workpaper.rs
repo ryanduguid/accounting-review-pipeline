@@ -1013,6 +1013,7 @@ fn escape_cell(mut text: String) -> String {
 }
 
 /// `markdown(value)`: HTML-escape, then backslash-escape Markdown punctuation.
+/// An apostrophe stays as it is: the second step would break its `&#x27;` entity.
 pub fn markdown(value: &str) -> String {
     let mut escaped = String::new();
     for ch in value.chars() {
@@ -1021,7 +1022,6 @@ pub fn markdown(value: &str) -> String {
             '<' => escaped.push_str("&lt;"),
             '>' => escaped.push_str("&gt;"),
             '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#x27;"),
             _ => escaped.push(ch),
         }
     }
@@ -1554,7 +1554,7 @@ mod tests {
             markdown("[Fabricated](https://example.invalid) *entity*"),
             "\\[Fabricated\\]\\(https://example\\.invalid\\) \\*entity\\*"
         );
-        assert_eq!(markdown("A & B's <x>"), "A &amp; B&\\#x27;s &lt;x&gt;");
+        assert_eq!(markdown("A & B's <x>"), "A &amp; B's &lt;x&gt;");
     }
 
     #[test]

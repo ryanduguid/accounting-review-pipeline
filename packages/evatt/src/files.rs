@@ -183,21 +183,16 @@ fn executable(path: &Path) -> bool {
 ///
 /// An unset PATH falls back to `os.confstr("CS_PATH")` on POSIX and `os.defpath`
 /// on Windows; an empty PATH searches nothing. The list is split on the bare
-/// separator, as `str.split(os.pathsep)` does. On Windows the current directory
-/// goes first only when `NeedCurrentDirectoryForExePathW("git")` is true, which
-/// for a name without a backslash means NoDefaultCurrentDirectoryInExePath is unset.
-fn which_dirs(path: Option<OsString>, no_default_curdir: bool) -> Vec<PathBuf> {
+/// separator, as `str.split(os.pathsep)` does. Unlike CPython on Windows, the
+/// current directory is never added.
+fn which_dirs(path: Option<OsString>) -> Vec<PathBuf> {
     let path = path.unwrap_or_else(default_search_path);
     if path.is_empty() {
         return Vec::new();
     }
     // Split the OS string itself: a lossy decode could turn an undecodable
     // directory name into a different, existing one.
-    let mut dirs = split_search_path(&path);
-    if cfg!(windows) && !no_default_curdir {
-        dirs.insert(0, PathBuf::from("."));
-    }
-    dirs
+    split_search_path(&path)
 }
 
 /// `os.confstr("CS_PATH")` on POSIX, or `os.defpath` on Windows. Empty when
@@ -262,10 +257,11 @@ fn which_names(pathext: Option<String>) -> Vec<String> {
 }
 
 fn git_executable() -> Option<PathBuf> {
-    let dirs = which_dirs(
-        std::env::var_os("PATH"),
-        std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_some(),
-    );
+    let dirs = which_dirs(std::env::var_os("PATH")).into_iter();
+    // An empty or relative entry resolves against the current directory, which may
+    // hold someone else's files.
+    #[cfg(windows)]
+    let dirs = dirs.filter(|dir| dir.is_absolute());
     // shutil.which reads PATHEXT on Windows only.
     #[cfg(windows)]
     let names = match std::env::var("PATHEXT") {
@@ -705,17 +701,15 @@ mod tests {
     }
     #[test]
     fn an_empty_path_searches_no_directory_not_even_the_current_one() {
-        assert!(which_dirs(Some(OsString::new()), false).is_empty());
-        assert!(which_dirs(Some(OsString::new()), true).is_empty());
+        assert!(which_dirs(Some(OsString::new())).is_empty());
     }
     #[test]
-    fn the_search_follows_shutil_which() {
+    fn the_search_follows_shutil_which_without_adding_the_current_directory() {
         if cfg!(windows) {
-            let dirs = |no_curdir| which_dirs(Some(OsString::from("C:\\a;;D:\\b")), no_curdir);
+            let dirs = which_dirs(Some(OsString::from("C:\\a;;D:\\b")));
             let expected = |items: &[&str]| items.iter().map(PathBuf::from).collect::<Vec<_>>();
-            assert_eq!(dirs(false), expected(&[".", "C:\\a", "", "D:\\b"]));
-            assert_eq!(dirs(true), expected(&["C:\\a", "", "D:\\b"]));
-            assert_eq!(which_dirs(None, true), expected(&[".", "C:\\bin"]));
+            assert_eq!(dirs, expected(&["C:\\a", "", "D:\\b"]));
+            assert_eq!(which_dirs(None), expected(&[".", "C:\\bin"]));
             let defaults = [
                 "git.COM", "git.EXE", "git.BAT", "git.CMD", "git.VBS", "git.JS", "git.WS", "git.MSC",
             ];
@@ -724,10 +718,10 @@ mod tests {
             assert_eq!(which_names(Some(".exe.;;.cmd".into())), ["git.exe", "git.cmd"]);
             assert_eq!(which_names(Some(".;.EXE".into())), ["git", "git", "git.EXE"]);
         } else {
-            let dirs = which_dirs(Some(OsString::from("/a::/b")), false);
+            let dirs = which_dirs(Some(OsString::from("/a::/b")));
             assert_eq!(dirs, ["/a", "", "/b"].map(PathBuf::from));
             // glibc's CS_PATH, which os.confstr returns.
-            assert_eq!(which_dirs(None, false), ["/bin", "/usr/bin"].map(PathBuf::from));
+            assert_eq!(which_dirs(None), ["/bin", "/usr/bin"].map(PathBuf::from));
             assert_eq!(which_names(Some(".EXE".into())), ["git"]);
         }
     }
@@ -736,7 +730,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::{OsStrExt, OsStringExt};
-            let dirs = which_dirs(Some(OsString::from_vec(b"/x\xff:/y\xef\xbf\xbd".to_vec())), false);
+            let dirs = which_dirs(Some(OsString::from_vec(b"/x\xff:/y\xef\xbf\xbd".to_vec())));
             assert_eq!(dirs[0].as_os_str().as_bytes(), b"/x\xff");
             assert_eq!(dirs[1].as_os_str().as_bytes(), "/y\u{fffd}".as_bytes());
             assert_ne!(dirs[0], dirs[1].with_file_name("x\u{fffd}"));
@@ -745,7 +739,7 @@ mod tests {
         {
             use std::os::windows::ffi::{OsStrExt, OsStringExt};
             let raw = [u16::from(b'C'), u16::from(b':'), 0xD800, u16::from(b';'), 0xFFFD];
-            let dirs = which_dirs(Some(OsString::from_wide(&raw)), true);
+            let dirs = which_dirs(Some(OsString::from_wide(&raw)));
             assert_eq!(dirs[0].as_os_str().encode_wide().collect::<Vec<_>>(), [67, 58, 0xD800]);
             assert_eq!(dirs[1].as_os_str().encode_wide().collect::<Vec<_>>(), [0xFFFD]);
         }
