@@ -2,33 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
+#[path = "support/temp.rs"]
+mod temp;
+
 use std::{
     fs,
-    path::PathBuf,
     process::{Command, Output},
-    sync::atomic::{AtomicUsize, Ordering},
 };
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "mccp-clearing-tieout-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use temp::TempDir;
 
 fn run_cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_close-control"))
@@ -48,7 +29,7 @@ fn cli_clearing_tieout_help_and_pass() {
     );
 
     let dir = TempDir::new();
-    let pass_in = dir.0.join("pass.json");
+    let pass_in = dir.join("pass.json");
     fs::write(
         &pass_in,
         concat!(
@@ -61,8 +42,8 @@ fn cli_clearing_tieout_help_and_pass() {
         ),
     )
     .unwrap();
-    let out_json = dir.0.join("out.json");
-    let out_md = dir.0.join("out.md");
+    let out_json = dir.join("out.json");
+    let out_md = dir.join("out.md");
     let pass = run_cli(&[
         "clearing-tieout",
         "--input",
@@ -88,7 +69,7 @@ fn cli_clearing_tieout_help_and_pass() {
 #[test]
 fn cli_clearing_tieout_review_and_error() {
     let dir = TempDir::new();
-    let rev_in = dir.0.join("review.json");
+    let rev_in = dir.join("review.json");
     fs::write(
         &rev_in,
         r#"{"entity_id":"ent_000000000000000a","period_end":"2026-06-30","basis":"year_end","accounts":[{"account_kind":"ato_ica","account_code":"850","gl_balance_cents":40000,"source_balance_cents":35000,"reconciling_items":[]}]}"#,
@@ -105,7 +86,7 @@ fn cli_clearing_tieout_review_and_error() {
     let err = run_cli(&[
         "clearing-tieout",
         "--input",
-        dir.0.join("missing.json").to_str().unwrap(),
+        dir.join("missing.json").to_str().unwrap(),
     ]);
     assert_eq!(err.status.code(), Some(1), "{err:?}");
 }
@@ -113,7 +94,7 @@ fn cli_clearing_tieout_review_and_error() {
 #[test]
 fn cli_clearing_tieout_tied_but_review_exits_two() {
     let dir = TempDir::new();
-    let plug_in = dir.0.join("tied-rounding-plug.json");
+    let plug_in = dir.join("tied-rounding-plug.json");
     fs::write(
         &plug_in,
         concat!(
