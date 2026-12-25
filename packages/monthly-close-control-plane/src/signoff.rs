@@ -595,9 +595,10 @@ fn is_structured_json_artifact(path: &Path, bytes: &[u8]) -> bool {
     {
         return true;
     }
+    // A byte-order mark, or the zero byte of a UTF-16 character, must not hide the bracket.
     bytes
         .iter()
-        .find(|b| !b.is_ascii_whitespace())
+        .find(|b| !b.is_ascii_whitespace() && !matches!(b, 0 | 0xef | 0xbb | 0xbf | 0xfe | 0xff))
         .is_some_and(|&b| matches!(b, b'{' | b'['))
 }
 
@@ -1115,6 +1116,32 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_a_structured_artifact() {
+        let dir = TempDir::new();
+        let path = dir.join("pack.txt");
+        let text = r#"{"overall_status":"BLOCKED"}"#;
+        assert_eq!(
+            inspect_artifact_holds(&path, text.as_bytes()).unwrap().0,
+            ["STATUS_BLOCKED"]
+        );
+        let utf16 = |encode: fn(u16) -> [u8; 2]| {
+            let units = std::iter::once(0xfeff).chain(text.encode_utf16());
+            units.flat_map(encode).collect::<Vec<u8>>()
+        };
+        for bytes in [
+            format!("\u{feff}{text}").into_bytes(),
+            utf16(u16::to_le_bytes),
+            utf16(u16::to_be_bytes),
+        ] {
+            assert!(
+                inspect_artifact_holds(&path, &bytes)
+                    .unwrap_err()
+                    .contains("refusing to fail open")
+            );
+        }
     }
 
     #[test]
