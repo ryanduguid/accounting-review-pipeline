@@ -1357,7 +1357,14 @@ fn run_exceptions(args: &Arguments) -> Result<i32> {
             let ledger = req_opt(args, "--entity-id")
                 .and_then(|entity| exceptions::init_ledger(&ledger_path, entity))
                 .map_err(|err| {
-                    refuse_exceptions(&ledger_path, args, None, None, &audit_action, err)
+                    refuse_exceptions(
+                        &ledger_path,
+                        args,
+                        None,
+                        Some("unauthenticated"),
+                        &audit_action,
+                        err,
+                    )
                 })?;
             maybe_audit_bound(
                 args,

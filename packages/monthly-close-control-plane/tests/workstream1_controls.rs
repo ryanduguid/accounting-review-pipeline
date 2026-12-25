@@ -239,7 +239,7 @@ fn cli_exceptions_log_a_refusal_without_a_keyring() {
     let with_key = format!("--audit-key-file {}", key.display());
     for (rest, cause) in [
         (format!("{no_keyring} {with_key}"), "cannot read keyring"),
-        (format!("{init} --actor-id prep_a1 {with_key}"), "exists"),
+        (format!("{init} {with_key}"), "exists"),
     ] {
         let error = refused(&rest);
         assert!(
@@ -251,7 +251,7 @@ fn cli_exceptions_log_a_refusal_without_a_keyring() {
     assert_eq!(log.lines().count(), 2);
     for (line, action, actor) in [
         (0, "exceptions_create", "unauthenticated"),
-        (1, "exceptions_init", "prep_a1"),
+        (1, "exceptions_init", "unauthenticated"),
     ] {
         let line = log.lines().nth(line).unwrap();
         let hash = pseudonymise_principal(b"test-audit-hmac-key-32-bytes-ok!", actor);

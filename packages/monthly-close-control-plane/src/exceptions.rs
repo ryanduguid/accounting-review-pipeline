@@ -1130,6 +1130,13 @@ mod tests {
             set(&mut task);
             assert_eq!(codes(task), ["INVALID_APPROVAL_MAC"]);
         }
+        let mut to_do = skipped;
+        to_do.state = TaskState::ToDo;
+        to_do.approved_by_principal = Some("rev_b".into());
+        assert_eq!(
+            codes(to_do),
+            ["EXCEPTION_SIGN_OFF_MISSING", "INVALID_APPROVAL_MAC"]
+        );
     }
 
     fn sample_done_task() -> ExceptionTask {

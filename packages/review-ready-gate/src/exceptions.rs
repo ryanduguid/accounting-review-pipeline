@@ -642,6 +642,16 @@ mod tests {
             let codes: Vec<_> = findings.iter().map(|f| f.code.as_str()).collect();
             assert_eq!(codes, expected, "{approval}");
         }
+        let to_do = TASK
+            .replace("skipped", "to_do")
+            .replace("APPROVAL", r#""approved_by_principal":"rev_b","#);
+        fs::write(&path, to_do).unwrap();
+        let findings = validate_exception_ledger(&path, Some(&kr)).unwrap();
+        let codes: Vec<_> = findings.iter().map(|f| f.code.as_str()).collect();
+        assert_eq!(
+            codes,
+            ["EXCEPTION_SIGN_OFF_MISSING", "INVALID_APPROVAL_MAC"]
+        );
         fs::write(
             &path,
             TASK.replace("APPROVAL", "").replace("skipped", "x\\u001b"),
