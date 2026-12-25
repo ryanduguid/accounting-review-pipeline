@@ -233,7 +233,8 @@ A file that cannot be loaded stops the gate before any pack is written, with exi
 `READY` or exit `0`. A name that is no profile's slot is exit `1` with no pack,
 because a mistyped requirement would otherwise require nothing. A header-only
 `open_items.csv` or `prior_findings.csv` still gives `READY` when its control is not
-required; requiring the control is what asks for rows. The command prints each
+required, with `prior_findings` under 'Controls not run'; requiring the control is what
+asks for rows. The command prints each
 state. The pack records them under `required_controls` as `name` and `state` pairs,
 sorted and without repeats, and in the summary's scope block. `view` refuses a pack
 whose states disagree with its findings, or that names a control twice or names none

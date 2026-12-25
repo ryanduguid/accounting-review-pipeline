@@ -268,6 +268,13 @@ pub fn review_requiring(
             ran.insert(slot.name);
         } else {
             failed.insert(slot.name);
+            if !slot.required {
+                controls.push(ControlNotRun {
+                    slot: slot.name.into(),
+                    filename: slot.filename.into(),
+                    reason: "the file supplied holds no rows".into(),
+                });
+            }
         }
     }
     manifest::load(pack_dir, &mut loaded, &mut evidence)?;
@@ -1138,6 +1145,22 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|c| c.slot == "prior_findings" && c.reason == "no file was supplied")
+        );
+    }
+    #[test]
+    fn prior_findings_with_no_rows_names_the_unrun_control() {
+        let tmp = TempDir::new();
+        let dir = tmp.join("pack");
+        test_support::copy_example("month-end-ready", &dir);
+        fs::write(dir.join("prior_findings.csv"), "FindingCode,Slot,Status\n").unwrap();
+        let pack = review("month_end", &dir).unwrap();
+        assert_eq!(pack.status, "READY");
+        let controls = pack.controls_not_run.unwrap();
+        assert!(
+            controls.iter().any(
+                |c| c.slot == "prior_findings" && c.reason == "the file supplied holds no rows"
+            ),
+            "{controls:?}"
         );
     }
     #[test]
