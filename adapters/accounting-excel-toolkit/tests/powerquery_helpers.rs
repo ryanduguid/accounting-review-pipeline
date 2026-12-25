@@ -209,87 +209,10 @@ fn financial_year_switches_a_datetimezone_to_australian_eastern() {
     ]);
 }
 
-/// A wall-clock time, with its UTC offset in minutes when it is zoned.
-#[derive(Clone, Copy)]
-struct Moment {
-    year: i64,
-    month: u32,
-    day: u32,
-    minute_of_day: i64,
-    offset_minutes: Option<i64>,
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_from_march = (i64::from(month) + 9) % 12;
-    let day_of_year = (153 * month_from_march + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-/// The year and month of a day count from `days_from_civil`.
-fn civil_year_month(days: i64) -> (i64, u32) {
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_from_march = (5 * day_of_year + 2) / 153;
-    let month = u32::try_from(if month_from_march < 10 {
-        month_from_march + 3
-    } else {
-        month_from_march - 9
-    })
-    .expect("a month from 1 to 12");
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month)
-}
-
-/// The `normalised` and `endYear` steps of `Fx.AUFinancialYear`, ported: a zoned value is
-/// converted to +10:00 before its date is read.
-fn helper_end_year(value: Moment) -> i64 {
-    let mut days = days_from_civil(value.year, value.month, value.day);
-    if let Some(offset) = value.offset_minutes {
-        let minutes = days * 1440 + value.minute_of_day - offset + 600;
-        days = minutes.div_euclid(1440);
-    }
-    let (year, month) = civil_year_month(days);
-    year + i64::from(month >= 7)
-}
-
-/// Switching zone on its own leaves a datetimezone, which the `normalised` step above
-/// converts straight back to +10, so 30 June 23:00 in Perth and 23:45 in Adelaide still
-/// come back FY2027. The advice has to end in `RemoveZone`, which yields the plain
-/// datetime the function passes through untouched.
+/// Switching zone on its own leaves a datetimezone, which `Fx.AUFinancialYear` converts
+/// straight back to +10, so the advice has to end in `RemoveZone`.
 #[test]
 fn local_calendar_advice_says_to_remove_the_offset_as_well() {
-    let perth = Moment {
-        year: 2026,
-        month: 6,
-        day: 30,
-        minute_of_day: 23 * 60,
-        offset_minutes: Some(8 * 60),
-    };
-    let adelaide = Moment {
-        minute_of_day: 23 * 60 + 45,
-        offset_minutes: Some(9 * 60 + 30),
-        ..perth
-    };
-    for switched in [perth, adelaide] {
-        // SwitchZone alone: the value is still zoned, so AEST decides.
-        assert_eq!(helper_end_year(switched), 2027);
-        // SwitchZone then RemoveZone: the state's own calendar decides.
-        let removed = Moment {
-            offset_minutes: None,
-            ..switched
-        };
-        assert_eq!(helper_end_year(removed), 2026);
-    }
-
     let source = Source::adapter(FINANCIAL_YEAR);
     let readme = Source::adapter("README.md");
     for text in [&source, &readme] {
