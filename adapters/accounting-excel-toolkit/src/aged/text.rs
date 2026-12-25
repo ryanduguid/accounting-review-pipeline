@@ -54,20 +54,6 @@ pub fn code_points(text: &str) -> impl Iterator<Item = u32> + '_ {
     })
 }
 
-pub fn is_space(cp: u32) -> bool {
-    char::from_u32(cp).is_some_and(crate::transactions::text::space)
-}
-
-/// `str.strip()` with no argument.
-pub fn strip(text: &str) -> &str {
-    text.trim_matches(|ch: char| is_space(ch as u32))
-}
-
-/// The digit value of a Unicode decimal digit (category Nd), as `unicodedata.decimal`.
-pub fn decimal_value(cp: u32) -> Option<u32> {
-    char::from_u32(cp).and_then(crate::transactions::text::digit)
-}
-
 /// `repr()` of a Python string given as code points (lone surrogates allowed).
 pub fn repr_code_points(cps: &[u32]) -> String {
     let has_single = cps.contains(&('\'' as u32));
@@ -122,12 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn whitespace_digits_and_representations_match_python_strings() {
-        assert_eq!(strip("\u{a0}\t x \u{85}"), "x");
-        assert!(!is_space(0xD800));
-        for (cp, expected) in [(0x37, Some(7)), (0x663, Some(3)), (0x41, None), (0, None)] {
-            assert_eq!(decimal_value(cp), expected);
-        }
+    fn representations_match_python_strings() {
         for (points, expected) in [
             (vec![0x61, 0x27, 0x62], "\"a'b\""),
             (vec![0x61, 0x27, 0x62, 0x22, 0x63], "'a\\'b\"c'"),
