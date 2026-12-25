@@ -8,6 +8,10 @@
   transactions and bank summary give a `MISSING_EVIDENCE` finding. A trial balance in the
   `OpeningBalance` and `ClosingBalance` layout is refused, as one in the Xero export
   layout already was.
+- `health-check --audit-log` prints its report when it finds missing evidence, an account
+  with no class or a posting outside the period. Before, it exited 1 with no report. A
+  ledger task may name such a finding, which needs the `review-ready-gate` released with
+  this version.
 - `signoff` refuses to approve a JSON pack that starts with a byte-order mark, such as one
   saved again from Windows PowerShell, under any file name. Before, without a `.json` name
   its blocking holds were not read.

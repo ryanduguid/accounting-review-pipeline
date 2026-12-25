@@ -117,9 +117,9 @@ pub fn validate_timestamp(ts: &str) -> Result<()> {
     Ok(())
 }
 
-const OPAQUE_PREFIXES: [&str; 17] = [
+const OPAQUE_PREFIXES: [&str; 20] = [
     "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent", "ex",
-    "tsk", "org", "ref", "run",
+    "tsk", "org", "ref", "run", "evd", "cov", "oop",
 ];
 
 fn is_valid_hex_hash(

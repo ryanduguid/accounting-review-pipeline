@@ -1,3 +1,7 @@
+# Unreleased
+
+- `gate --exception-ledger` accepts a task that names a missing evidence, account coverage or
+  out-of-period finding from `close-control health-check`.
 # v1.5.0
 
 Dated 25 December 2026. Install together with `monthly-close-control-plane` 2.1.0:

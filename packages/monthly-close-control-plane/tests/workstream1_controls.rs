@@ -78,6 +78,51 @@ fn cli_health_check_and_help() {
     );
 }
 
+#[test]
+fn an_audited_health_check_still_reports_every_finding() {
+    let dir = temp::TempDir::new();
+    let file = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    let contacts = file("contacts.csv", "ContactName,TaxNumber\n");
+    let transactions = file(
+        "transactions.csv",
+        "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-11-02,400,Fabricated Co,Fabricated supplies,R1,GST,10.00,0.00\n",
+    );
+    let tb = file(
+        "tb.csv",
+        "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n400,Fabricated supplies,0.00,10.00,0.00,10.00\n800,Fabricated creditors,0.00,0.00,10.00,-10.00\n",
+    );
+    let classes = file("classes.csv", "AccountCode,AccountClass\n400,Expense\n");
+    let (audit, key) = (dir.join("audit.jsonl"), write_audit_key(&dir));
+    for (inputs, finding) in [
+        (format!("--contacts {contacts}"), "MISSING_EVIDENCE"),
+        (
+            format!("--contacts {contacts} --period-end 2026-10-31"),
+            "MISSING_EVIDENCE",
+        ),
+        (
+            format!("--transactions {transactions} --period-end 2026-10-31"),
+            "OUT_OF_PERIOD_POSTING",
+        ),
+        (
+            format!("--trial-balance {tb} --account-classes {classes}"),
+            "UNMAPPED_ACCOUNT_COVERAGE",
+        ),
+    ] {
+        let out = run_line(&format!(
+            "health-check {inputs} --audit-log {} --audit-key-file {} --entity-id ent_000000000000000a --actor-id prep_a1",
+            audit.display(),
+            key.display()
+        ));
+        assert_eq!(out.status.code(), Some(2), "{inputs}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(finding));
+    }
+    assert_eq!(fs::read_to_string(&audit).unwrap().lines().count(), 4);
+}
+
 fn must_exc(l: &std::path::Path, rest: &str, expected: i32) {
     assert_eq!(
         code(&format!("exceptions --ledger {} {rest}", l.display())),

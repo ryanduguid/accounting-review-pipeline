@@ -445,7 +445,7 @@ pub(crate) fn exception_ledger_findings(
 
 const HEX_PREFIXES: &[&str] = &[
     "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent", "ex",
-    "tsk", "org", "ref", "run",
+    "tsk", "org", "ref", "run", "evd", "cov", "oop",
 ];
 
 /// Accepts only prefixed lowercase hex opaque identifiers (`<prefix>_<16..64 hex>`).
