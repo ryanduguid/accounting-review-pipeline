@@ -8,7 +8,7 @@
 
 use crate::{
     Result, audit_log,
-    health_check::{CsvTable, parse_cents_strict},
+    health_check::{CsvTable, XERO_TB_V1_MARKERS, load_xero_tb_v1_rows, parse_cents_strict},
     isodate::{self, Date},
     pyjson::Json,
 };
@@ -135,17 +135,26 @@ fn build_tieout_item(
 }
 
 fn load_tb_map(tb_path: &Path) -> Result<BTreeMap<String, i128>> {
-    let tb = CsvTable::load(
+    let legacy = ["AccountCode", "ClosingBalance"];
+    let (tb, is_v1) = CsvTable::load_with_exact_alt(
         tb_path,
-        &["AccountCode", "ClosingBalance"],
+        &legacy,
+        &crate::loader::TB_COLUMNS,
+        &XERO_TB_V1_MARKERS,
         "trial balance CSV",
     )?;
     let mut tb_map = BTreeMap::new();
-    for (_, row) in tb.rows() {
-        let code = tb.cell(row, "AccountCode").to_string();
-        let bal = parse_cents_strict(tb.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
-        if tb_map.insert(code.clone(), bal).is_some() {
-            return Err(format!("duplicate trial balance account code '{code}'"));
+    if is_v1 {
+        for row in load_xero_tb_v1_rows(&tb)? {
+            tb_map.insert(row.code.to_string(), row.closing);
+        }
+    } else {
+        for (_, row) in tb.rows() {
+            let code = tb.cell(row, "AccountCode").to_string();
+            let bal = parse_cents_strict(tb.cell(row, "ClosingBalance"), "TB ClosingBalance")?;
+            if tb_map.insert(code.clone(), bal).is_some() {
+                return Err(format!("duplicate trial balance account code '{code}'"));
+            }
         }
     }
     Ok(tb_map)
@@ -567,5 +576,48 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn schedule_tieout_accepts_xero_tb_v1_contract_fixture() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/xero-trial-balance-v1/fixtures");
+        let dir = TempDir::new();
+        let sched = dir.join("sched.csv");
+        // passing.csv: 090 Business Bank Account YTDDebit 15234.50, 800 Trade Creditors YTDCredit 15234.50.
+        fs::write(
+            &sched,
+            "ScheduleType,AccountCode,OpeningBalance,Additions,Release,ClosingBalance\n\
+             prepaid_expenses,090,14034.50,1200.00,0.00,15234.50\n\
+             accruals,800,14034.50,1200.00,0.00,15234.50\n",
+        )
+        .unwrap();
+        let out = schedule_tieout(&sched, &fixtures.join("passing.csv"), None).unwrap();
+        assert!(out.at("status").is_str("PASS"), "{out:?}");
+        assert_eq!(out.at("variances_count").as_plain_int(), Some(&0.into()));
+
+        // Legacy 6-column health-check TB (carrying AccountName/Debit/Credit) remains supported.
+        let legacy6 = dir.join("legacy6.csv");
+        fs::write(
+            &legacy6,
+            "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n\
+             090,Business Bank Account,14034.50,1200.00,0.00,15234.50\n\
+             800,Trade Creditors,-14034.50,0.00,1200.00,-15234.50\n",
+        )
+        .unwrap();
+        let legacy_out = schedule_tieout(&sched, &legacy6, None).unwrap();
+        assert!(legacy_out.at("status").is_str("PASS"), "{legacy_out:?}");
+
+        // Contract failing fixtures and hybrid headers are rejected.
+        assert!(schedule_tieout(&sched, &fixtures.join("failing_movement.csv"), None).is_err());
+        assert!(schedule_tieout(&sched, &fixtures.join("failing_ytd.csv"), None).is_err());
+        let hybrid = dir.join("hybrid.csv");
+        fs::write(
+            &hybrid,
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit,ClosingBalance\n\
+             2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0,10\n",
+        )
+        .unwrap();
+        assert!(schedule_tieout(&sched, &hybrid, None).is_err());
     }
 }
