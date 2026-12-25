@@ -602,6 +602,16 @@ fn is_structured_json_artifact(path: &Path, bytes: &[u8]) -> bool {
 }
 
 fn collect_finding_holds(doc: &Json, holds: &mut BTreeSet<String>) -> Result<()> {
+    // The status an artefact states does not clear a row that is still blocked.
+    for field in ["exceptions", "findings"] {
+        let rows = doc.get(field).and_then(Json::as_array).unwrap_or_default();
+        if rows
+            .iter()
+            .any(|row| row.get("status").is_some_and(|s| s.is_str("BLOCKED")))
+        {
+            holds.insert("STATUS_BLOCKED".to_owned());
+        }
+    }
     let Some(val) = doc.get("findings") else {
         return Ok(());
     };
@@ -1105,6 +1115,25 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_blocked_row_holds_approval_whatever_status_is_stated() {
+        let dir = TempDir::new();
+        let path = dir.join("pack.json");
+        let holds = |text: &str| inspect_artifact_holds(&path, text.as_bytes()).unwrap().0;
+        for text in [
+            r#"{"overall_status":"PASS","exceptions":[{"status":"REVIEW"},{"status":"BLOCKED"}]}"#,
+            r#"{"overall_status":"READY","findings":[{"status":"BLOCKED"}]}"#,
+        ] {
+            assert_eq!(holds(text), ["STATUS_BLOCKED"], "{text}");
+        }
+        for text in [
+            r#"{"overall_status":"REVIEW","exceptions":[{"status":"REVIEW"},{},1],"findings":[]}"#,
+            r#"{"status":"PASS","exceptions":{"status":"BLOCKED"}}"#,
+        ] {
+            assert!(holds(text).is_empty(), "{text}");
+        }
     }
 
     #[test]

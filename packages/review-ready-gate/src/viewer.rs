@@ -371,6 +371,41 @@ pub(crate) fn verify_schema(document: &Json) -> Result<()> {
     }
     verify_required_controls(document, findings)
 }
+/// The gate writes no control or formatting character to a pack, except the
+/// line breaks and tabs of the reviewer's comment. Any other would add a line,
+/// or a terminal code, to the sheet, so every text and member name is checked.
+/// A lone surrogate needs no check here: the summary is UTF-8 and cannot match it.
+fn verify_text(value: &Json, path: &str) -> Result<()> {
+    let refused = |text: &PyStr| {
+        text.to_utf8()
+            .is_some_and(|text| pytext::control_or_format(&text, path == "acknowledgement.comment"))
+    };
+    match value {
+        Json::Str(text) if refused(text) => {
+            return Err(format!(
+                "{JSON_NAME}: {path} contains a control or formatting character"
+            ));
+        }
+        Json::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                verify_text(item, &format!("{path}[{index}]"))?;
+            }
+        }
+        Json::Object(pairs) => {
+            for (key, item) in pairs {
+                if refused(key) {
+                    return Err(format!(
+                        "{JSON_NAME}: a member name in {path} contains a control or formatting character"
+                    ));
+                }
+                let dot = if path.is_empty() { "" } else { "." };
+                verify_text(item, &format!("{path}{dot}{}", key.os_text()))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 type RaisedControl = (Option<String>, Option<String>);
 /// The slot and code each unmet control in `required_controls` must raise.
 fn required_control_findings(required: &Json) -> Result<Vec<RaisedControl>> {
@@ -969,6 +1004,7 @@ pub fn verify_pack(directory: &Path) -> Result<VerifiedPack> {
         read_pack_payloads(directory, publication::snapshot_revision)?;
     let document = parse_json(&json_bytes)?;
     verify_schema(&document)?;
+    verify_text(&document, "")?;
     let summary =
         String::from_utf8(summary_bytes).map_err(|_| format!("{SUMMARY_NAME}: not valid UTF-8"))?;
     let has_evidence = document
@@ -1107,6 +1143,55 @@ mod tests {
                 "{SUMMARY_NAME}: source slot {} carries more than one evidence line",
                 pytext::repr(&first.slot)
             )
+        );
+    }
+
+    #[test]
+    fn every_text_in_a_pack_is_checked_before_display() {
+        let bad =
+            |path: &str| format!("{JSON_NAME}: {path} contains a control or formatting character");
+        let document = |text: &str| pyjson::loads(text).unwrap();
+        for (text, path) in [
+            (r#"{"a":"\u001b"}"#, "a"),
+            (r#"{"a":[{"b":1},{"b":"x\ny"}]}"#, "a[1].b"),
+            (r#"{"a":{"b":{"c\u001b":1}}}"#, "a member name in a.b"),
+            (
+                r#"{"acknowledgement":{"comment":"a\u001b"}}"#,
+                "acknowledgement.comment",
+            ),
+            (r#"{"x":{"comment":"a\nb"}}"#, "x.comment"),
+        ] {
+            assert_eq!(verify_text(&document(text), "").unwrap_err(), bad(path));
+        }
+        for text in [
+            r#"{"acknowledgement":{"comment":"a\tb\r\nc"},"a":[1,null,true,"caf\u00e9"]}"#,
+            r#"{"acknowledgement":null}"#,
+        ] {
+            assert_eq!(verify_text(&document(text), ""), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_terminal_code_in_all_3_files_is_refused() {
+        let temp = TempDir::new();
+        let mut pack = ready_pack();
+        pack.acknowledgement = Some(ReviewerAcknowledgement {
+            reviewer_initials: "RD".into(),
+            reviewed_on: isodate::date_fromisoformat("2026-04-12").unwrap(),
+            comment: "First\nSecond".into(),
+        });
+        let view = |pack: &ReadinessPack, name: &str| {
+            let directory = temp.join(name);
+            std::fs::create_dir(&directory).unwrap();
+            publication::publish(&directory, &report::rendered(pack).unwrap()).unwrap();
+            verify_pack(&directory).map(|_| ())
+        };
+        assert_eq!(view(&pack, "clean"), Ok(()));
+        pack.status = "BLOCKED".into();
+        pack.findings = vec![Finding::new("CODE", "BLOCKED", "slot", "a\u{1b}[2J", "act")];
+        assert_eq!(
+            view(&pack, "edited").unwrap_err(),
+            format!("{JSON_NAME}: findings[0].reason contains a control or formatting character")
         );
     }
 

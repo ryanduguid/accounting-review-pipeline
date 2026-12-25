@@ -217,6 +217,56 @@ fn cli_exceptions_refusals_name_an_authenticated_actor() {
 }
 
 #[test]
+fn cli_exceptions_log_a_refusal_without_a_keyring() {
+    let dir = temp::TempDir::new();
+    let (ledger, audit) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
+    let key = write_audit_key(&dir);
+    must_exc(&ledger, "--action init --entity-id ent_000000000000000a", 0);
+    let refused = |rest: &str| {
+        let out = run_line(&format!(
+            "exceptions --ledger {} --audit-log {} {rest}",
+            ledger.display(),
+            audit.display()
+        ));
+        assert_eq!(out.status.code(), Some(1), "{rest}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let no_keyring = format!(
+        "--action create --keyring {}",
+        dir.join("absent.json").display()
+    );
+    let init = "--action init --entity-id ent_000000000000000b";
+    let with_key = format!("--audit-key-file {}", key.display());
+    for (rest, cause) in [
+        (format!("{no_keyring} {with_key}"), "cannot read keyring"),
+        (format!("{init} --actor-id prep_a1 {with_key}"), "exists"),
+    ] {
+        let error = refused(&rest);
+        assert!(
+            error.contains(cause) && !error.contains("audit log"),
+            "{error}"
+        );
+    }
+    let log = fs::read_to_string(&audit).unwrap();
+    assert_eq!(log.lines().count(), 2);
+    for (line, action, actor) in [
+        (0, "exceptions_create", "unauthenticated"),
+        (1, "exceptions_init", "prep_a1"),
+    ] {
+        let line = log.lines().nth(line).unwrap();
+        let hash = pseudonymise_principal(b"test-audit-hmac-key-32-bytes-ok!", actor);
+        for expected in [action, &hash, "ent_000000000000000a", "refused"] {
+            assert!(line.contains(expected), "{expected}: {line}");
+        }
+    }
+    for rest in [no_keyring.as_str(), init] {
+        let error = refused(rest);
+        assert!(error.contains("the audit log was not written"), "{error}");
+    }
+    assert_eq!(fs::read_to_string(&audit).unwrap(), log);
+}
+
+#[test]
 fn cli_schedule_tieout_and_audit_key_env() {
     let dir = temp::TempDir::new();
     let audit = dir.join("audit.jsonl");

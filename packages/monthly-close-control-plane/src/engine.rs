@@ -14,7 +14,7 @@ use crate::{
         ClientQuery, Contact, Control, ExceptionItem, GstClass, GstSettlements,
         ReviewerAcknowledgement, Status, TrialBalanceRow,
     },
-    pyjson::Json,
+    pyjson::{Json, PyStr},
     pytext, queries, report,
     sampling::{self, ReviewSample, SampleRequest},
 };
@@ -694,6 +694,31 @@ pub fn subledger_exceptions(
         }
     }
     result
+}
+
+/// `value` with U+FFFD for each control or formatting character in its text,
+/// which `view` refuses in a pack. The equity schedule and the currency
+/// declarations may hold some. A lone surrogate stays: no pack can be written
+/// with one.
+fn displayable(value: Json) -> Json {
+    let shown = |cp: u32| {
+        if char::from_u32(cp).is_some() && pytext::control_or_format_point(cp, false) {
+            0xfffd
+        } else {
+            cp
+        }
+    };
+    match value {
+        Json::Str(text) => Json::Str(PyStr(text.0.into_iter().map(shown).collect())),
+        Json::Array(items) => Json::Array(items.into_iter().map(displayable).collect()),
+        Json::Object(pairs) => Json::Object(
+            pairs
+                .into_iter()
+                .map(|(key, item)| (key, displayable(item)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// `REVIEW` for each current account with a closing balance that no supplied
@@ -1511,7 +1536,7 @@ pub fn review_with_options(
             },
         )?;
         exceptions.extend(findings);
-        Some(result)
+        Some(displayable(result))
     } else {
         None
     };

@@ -447,7 +447,7 @@ fn gate(args: &Arguments) -> i32 {
     };
     let mut ledger_entity = None;
     if let Some(ledger_path) = &exc_ledger {
-        match exceptions::validate_exception_ledger(ledger_path, keyring_path.as_deref()) {
+        match exceptions::exception_ledger_findings(ledger_path, keyring_path.as_deref()) {
             Ok((entity, extra)) => {
                 ledger_entity = Some(entity);
                 if !extra.is_empty() {

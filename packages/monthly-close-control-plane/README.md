@@ -264,9 +264,9 @@ not valid UTF-8, not valid JSON, or carries unknown, missing or duplicated
 top-level members; a threshold or source digest that no longer parses as the
 writer rendered it; an acknowledgement whose members are not the writer's or
 whose fixed effect statement differs from the writer's text (the sheet states
-that effect itself, so the JSON member is compared, never displayed); an
-exception or client query holding a control or formatting character, which the
-review refuses in its input; an overall status that is not the one the pack's
+that effect itself, so the JSON member is compared, never displayed); any text
+or member name holding a control or formatting character, except a line break or
+tab in the reviewer's comment; an overall status that is not the one the pack's
 exceptions give, even when both files state it; a
 `close-summary.md` whose overall status, source-evidence
 digests or review-boundary statement disagree with the JSON (including a second,
@@ -1077,6 +1077,16 @@ Passed through unchanged:
 - Values that do not start with a formula trigger after leading whitespace.
 - Values already prefixed with an apostrophe; the guard does not add a second one.
 - Numeric fields rendered by the tool (`current_value`, `difference`, thresholds and percentages) do not pass through this text guard and retain their ordinary numeric representation.
+
+### What an exception approval covers
+
+`close-control exceptions --action verify` checks each approval against its own
+task, not the ledger as a whole. It reports a `done` task changed after its
+approval, and a task that is not `done` but still holds an approver, approval
+time or MAC. It does not find a task that was deleted, or one whose approval was
+removed whole and whose state was set to `skipped` with no review or treatment.
+Keep a copy of the ledger to compare. `review-ready gate --exception-ledger` has
+the same limits.
 
 ## Data and operational boundaries
 

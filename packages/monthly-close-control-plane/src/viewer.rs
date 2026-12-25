@@ -215,19 +215,38 @@ fn verify_status(document: &Json) -> Result<()> {
     }
     Ok(())
 }
-/// The review refuses control and formatting characters in its input, so a
-/// pack's rows hold none. One would add a line, or a terminal code, to the sheet.
-fn verify_row_text(item: &Json, member: &str, index: usize, fields: &[&str]) -> Result<()> {
-    for key in fields {
-        if item.at(key).as_pystr().is_some_and(|text| {
-            text.0
-                .iter()
-                .any(|&cp| pytext::control_or_format_point(cp, false))
-        }) {
+/// The review writes no control or formatting character to a pack, except the
+/// line breaks and tabs of the reviewer's comment. Any other would add a line,
+/// or a terminal code, to the sheet, so every text and member name is checked.
+fn verify_text(value: &Json, path: &str) -> Result<()> {
+    let refused = |text: &PyStr| {
+        text.0
+            .iter()
+            .any(|&cp| pytext::control_or_format_point(cp, path == "acknowledgement.comment"))
+    };
+    match value {
+        Json::Str(text) if refused(text) => {
             return Err(format!(
-                "{J}: {member}[{index}].{key} contains a control or formatting character"
+                "{J}: {path} contains a control or formatting character"
             ));
         }
+        Json::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                verify_text(item, &format!("{path}[{index}]"))?;
+            }
+        }
+        Json::Object(pairs) => {
+            for (key, item) in pairs {
+                if refused(key) {
+                    return Err(format!(
+                        "{J}: a member name in {path} contains a control or formatting character"
+                    ));
+                }
+                let dot = if path.is_empty() { "" } else { "." };
+                verify_text(item, &format!("{path}{dot}{}", key.os_text()))?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -547,7 +566,6 @@ fn verify_schema(document: &Json) -> Result<()> {
                 "{J}: exceptions[{index}].status is not a pack status"
             ));
         }
-        verify_row_text(item, "exceptions", index, &EXCEPTION_FIELDS)?;
     }
     if let Some(queries) = document.get("client_queries") {
         let queries = queries
@@ -572,7 +590,6 @@ fn verify_schema(document: &Json) -> Result<()> {
                     ));
                 }
             }
-            verify_row_text(item, "client_queries", index, &QUERY_FIELDS)?;
             let id = text(item.at("query_id"));
             if id.is_empty() {
                 return Err(format!(
@@ -1612,6 +1629,7 @@ pub fn verify_payloads(payloads: &BTreeMap<String, Vec<u8>>) -> Result<VerifiedP
             .ok_or_else(|| format!("{name}: required artefact is missing"))
     };
     let document = parse_json(required(J)?)?;
+    verify_text(&document, "")?;
     verify_schema(&document)?;
     verify_required_controls(&document)?;
     let has_file = payloads.contains_key(Q);
@@ -2030,7 +2048,45 @@ mod tests {
         assert!(
             verify_payloads(&payloads)
                 .unwrap_err()
-                .contains("Human acknowledgement' section disagrees")
+                .contains("acknowledgement.comment contains a control or formatting character")
+        );
+    }
+
+    #[test]
+    fn every_text_in_a_pack_is_checked_before_display() {
+        let bad = |path: &str| format!("{J}: {path} contains a control or formatting character");
+        let document = |text: &str| pyjson::loads(text).unwrap();
+        for (text, path) in [
+            (r#"{"a":"\u001b"}"#, "a"),
+            (r#"{"a":[{"b":1},{"b":"x\ny"}]}"#, "a[1].b"),
+            (r#"{"a":{"b":{"c\u001b":1}}}"#, "a member name in a.b"),
+            (
+                r#"{"acknowledgement":{"reviewer_initials":"AB\nPASS"}}"#,
+                "acknowledgement.reviewer_initials",
+            ),
+            (
+                r#"{"acknowledgement":{"comment":"a\u001b"}}"#,
+                "acknowledgement.comment",
+            ),
+            (r#"{"x":{"comment":"a\nb"}}"#, "x.comment"),
+        ] {
+            assert_eq!(verify_text(&document(text), "").unwrap_err(), bad(path));
+        }
+        for text in [
+            r#"{"acknowledgement":{"comment":"a\tb\r\nc"},"a":[1,null,true,"caf\u00e9"]}"#,
+            r#"{"acknowledgement":null}"#,
+        ] {
+            assert_eq!(verify_text(&document(text), ""), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_reviewer_comment_keeps_its_line_breaks() {
+        let pack = verify_payloads(&fixture("Synthetic", Some("First\tline\nSecond"))).unwrap();
+        assert!(
+            render_verified(&pack)
+                .unwrap()
+                .contains("First\tline\nSecond")
         );
     }
     #[test]

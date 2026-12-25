@@ -9,6 +9,7 @@ use crate::{
     Result,
     models::Finding,
     pyjson::{self, Json},
+    pytext,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -127,7 +128,13 @@ fn req_u64(obj: &Json, key: &str) -> Result<u64> {
         .ok_or_else(|| format!("exception ledger missing non-negative integer '{key}'"))
 }
 
+/// A finding on the ledger. Its reason may quote the ledger, whose text may
+/// hold characters that `view` refuses in a pack.
 fn blocked(code: &str, reason: String, action: &str) -> Finding {
+    let reason = reason.replace(
+        |c: char| pytext::control_or_format(c.encode_utf8(&mut [0; 4]), false),
+        "\u{fffd}",
+    );
     Finding::new(code, "BLOCKED", "exception_ledger", reason, action)
 }
 
@@ -322,6 +329,17 @@ fn check_task_principals_and_sod(ctx: &LedgerCtx<'_>, t: &ParsedTask, findings: 
             "Complete independent reviewer sign-off.",
         ));
     }
+    // Only an approval sets these fields, and it makes the task done, so a task
+    // in another state that holds one was edited.
+    if t.state != "done"
+        && (t.approved_by.is_some() || t.approved_at.is_some() || t.approval_mac.is_some())
+    {
+        findings.push(blocked(
+            "INVALID_APPROVAL_MAC",
+            format!("Task {} holds approval fields but is not done.", t.task_id),
+            "Restore the approved ledger, or approve the task again.",
+        ));
+    }
     check_sod(t, findings);
 }
 
@@ -367,8 +385,13 @@ fn check_task(
     Ok(())
 }
 
+/// The findings on the ledger that hold its pack.
+pub fn validate_exception_ledger(path: &Path, keyring_path: Option<&Path>) -> Result<Vec<Finding>> {
+    exception_ledger_findings(path, keyring_path).map(|(_, findings)| findings)
+}
+
 /// The ledger's entity and the findings that hold its pack.
-pub fn validate_exception_ledger(
+pub(crate) fn exception_ledger_findings(
     path: &Path,
     keyring_path: Option<&Path>,
 ) -> Result<(String, Vec<Finding>)> {
@@ -524,24 +547,22 @@ mod tests {
         assert!(
             validate_exception_ledger(&clean, Some(&kr))
                 .unwrap()
-                .1
                 .is_empty()
         );
         assert_eq!(
-            validate_exception_ledger(&clean, None).unwrap().1[0].code,
+            validate_exception_ledger(&clean, None).unwrap()[0].code,
             "KEYRING_REQUIRED"
         );
         let null_mac = dir.join("null_mac.json");
         fs::write(&null_mac, r#"{"schema_version":1,"ledger_version":2,"entity_id":"ent_000000000000000a","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":"rev_b","approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
         assert_eq!(
-            validate_exception_ledger(&null_mac, Some(&kr)).unwrap().1[0].code,
+            validate_exception_ledger(&null_mac, Some(&kr)).unwrap()[0].code,
             "INVALID_APPROVAL_MAC"
         );
         let bad = dir.join("bad.json");
         fs::write(&bad, r#"{"schema_version":2,"ledger_version":0,"entity_id":"alice","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_123456789012","state":"done","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"Accrue","rationale":"Cut-off","decision_owner":"prep_a","requires_review":true,"approved_by_principal":"rev_c","approved_at":"2026-12-07T01:02:03Z","approval_mac":"bad","version":5},{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"bogus","preparer_principal":"","assignee_principal":"ghost","reviewer_principal":null,"source_ref":"tb:2","proposed_treatment":"","rationale":"ok","decision_owner":"rev_b","requires_review":false,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}]}"#).unwrap();
         let codes: Vec<String> = validate_exception_ledger(&bad, Some(&kr))
             .unwrap()
-            .1
             .into_iter()
             .map(|f| f.code)
             .collect();
@@ -573,7 +594,7 @@ mod tests {
             assert!(TASK.contains(from), "{from}");
             let path = dir.join("ledger.json");
             fs::write(&path, TASK.replace(from, to).replace("MAC", mac)).unwrap();
-            let (entity, findings) = validate_exception_ledger(&path, Some(&kr)).unwrap();
+            let (entity, findings) = exception_ledger_findings(&path, Some(&kr)).unwrap();
             assert_eq!(entity, "ent_000000000000000a");
             findings.into_iter().map(|f| f.code).collect()
         };
@@ -596,6 +617,38 @@ mod tests {
         for mac in [CURRENT, EARLIER] {
             assert_eq!(codes(mac, account.0, account.1), ["INVALID_APPROVAL_MAC"]);
         }
+    }
+
+    #[test]
+    fn a_task_that_is_not_done_may_not_hold_an_approval() {
+        const TASK: &str = r#"{"schema_version":1,"ledger_version":3,"entity_id":"ent_000000000000000a","tasks":[{"task_id":"ex_000000000000000a","opaque_ref":"acc_000000000000000a","state":"skipped","preparer_principal":"prep_a","assignee_principal":"prep_a","reviewer_principal":"rev_b","source_ref":"tb:1","proposed_treatment":"","rationale":"Cut-off","decision_owner":"rev_b","requires_review":false,APPROVAL"version":2}]}"#;
+        let dir = TempDir::new();
+        let kr = write_keyring(&dir);
+        let path = dir.join("ledger.json");
+        for (approval, expected) in [
+            ("", vec![]),
+            (
+                r#""approved_by_principal":"rev_b","#,
+                vec!["INVALID_APPROVAL_MAC"],
+            ),
+            (
+                r#""approved_at":"2026-12-07T01:02:03Z","#,
+                vec!["INVALID_APPROVAL_MAC"],
+            ),
+            (r#""approval_mac":"bad","#, vec!["INVALID_APPROVAL_MAC"]),
+        ] {
+            fs::write(&path, TASK.replace("APPROVAL", approval)).unwrap();
+            let findings = validate_exception_ledger(&path, Some(&kr)).unwrap();
+            let codes: Vec<_> = findings.iter().map(|f| f.code.as_str()).collect();
+            assert_eq!(codes, expected, "{approval}");
+        }
+        fs::write(
+            &path,
+            TASK.replace("APPROVAL", "").replace("skipped", "x\\u001b"),
+        )
+        .unwrap();
+        let findings = validate_exception_ledger(&path, Some(&kr)).unwrap();
+        assert!(findings[0].reason.ends_with("invalid state 'x\u{fffd}'."));
     }
 
     #[test]

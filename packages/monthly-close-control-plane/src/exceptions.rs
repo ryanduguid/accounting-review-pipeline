@@ -722,6 +722,19 @@ fn check_done_or_pending(
             ),
         });
     }
+    // Only an approval sets these fields, and it makes the task done, so a task
+    // in another state that holds one was edited.
+    if t.state != TaskState::Done
+        && (t.approved_by_principal.is_some()
+            || t.approved_at.is_some()
+            || t.approval_mac.is_some())
+    {
+        violations.push(SignoffViolation {
+            code: "INVALID_APPROVAL_MAC",
+            task_id: t.task_id.clone(),
+            message: "Task holds approval fields but is not done.".into(),
+        });
+    }
 }
 
 fn check_task_signoff(
@@ -1077,6 +1090,46 @@ mod tests {
         assert!(accepted(EARLIER, |t| t.proposed_treatment = "Expense".into()));
         assert!(!accepted(CURRENT, |t| t.proposed_treatment = "Expense".into()));
         assert!(!accepted(EARLIER, |t| t.opaque_ref = "acc_000000000000000b".into()));
+    }
+
+    #[test]
+    fn a_task_that_is_not_done_may_not_hold_an_approval() {
+        let keyring = PrincipalKeyring {
+            hmac_key: b"test-hmac-key-material-32-bytes!".to_vec(),
+            hashes: ["prep_a", "rev_b"]
+                .map(|id| (id.to_owned(), String::new()))
+                .into(),
+        };
+        let skipped = ExceptionTask {
+            state: TaskState::Skipped,
+            requires_review: false,
+            proposed_treatment: String::new(),
+            approved_by_principal: None,
+            approved_at: None,
+            approval_mac: None,
+            ..approved_task()
+        };
+        let codes = |task: ExceptionTask| -> Vec<&str> {
+            let ledger = ExceptionLedger {
+                schema_version: 1,
+                ledger_version: 3,
+                entity_id: "ent_000000000000000a".into(),
+                tasks: vec![task],
+            };
+            let found = verify_signoff(&ledger, &keyring);
+            found.into_iter().map(|violation| violation.code).collect()
+        };
+        assert!(codes(skipped.clone()).is_empty());
+        let approval: [fn(&mut ExceptionTask); 3] = [
+            |t| t.approved_by_principal = Some("rev_b".into()),
+            |t| t.approved_at = Some("2026-12-07T01:02:03Z".into()),
+            |t| t.approval_mac = Some("bad".into()),
+        ];
+        for set in approval {
+            let mut task = skipped.clone();
+            set(&mut task);
+            assert_eq!(codes(task), ["INVALID_APPROVAL_MAC"]);
+        }
     }
 
     fn sample_done_task() -> ExceptionTask {
