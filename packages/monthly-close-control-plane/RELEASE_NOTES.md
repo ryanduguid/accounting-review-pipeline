@@ -18,6 +18,9 @@
 - `inter-entity-tieout` refuses a field it does not read, as `entity-register` does. Before,
   a misspelt `is_upe_balance`, or a `currency` on one account, was ignored and the tie-out
   could still pass. Remove any extra fields from existing inputs.
+- `bas --bank-reconciliation` replaces a credential in the reconciliation's text and refuses
+  a control or formatting character, as `bas` does for its ledger and tax-code map. Before,
+  a password typed in a `reference` was copied to the workpaper.
 - `overdue` refuses a register with no invoices. Before, it gave `PASS`.
 
 # v2.1.0
