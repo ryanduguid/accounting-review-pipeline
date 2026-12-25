@@ -296,6 +296,7 @@ fn validate_period(text: &str) -> Result<()> {
             .parse::<u16>()
             .is_ok_and(|y| (1900..=2999).contains(&y))
         && text.as_bytes()[4] == b'-'
+        && matches!(text.as_bytes()[5], b'0' | b'1')
         && text[5..7]
             .parse::<u8>()
             .is_ok_and(|m| (1..=12).contains(&m));
@@ -1765,6 +1766,12 @@ mod tests {
                 "",
             ),
         ]);
+    }
+
+    #[test]
+    fn a_period_month_is_2_digits() {
+        assert!(validate_period("2026-05").is_ok());
+        assert!(validate_period("2026-+5").is_err());
     }
 
     #[test]

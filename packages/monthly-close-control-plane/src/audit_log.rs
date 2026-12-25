@@ -100,7 +100,9 @@ pub fn hash_ref(key: &[u8], domain: &str, raw: &str) -> String {
 
 pub fn validate_timestamp(ts: &str) -> Result<()> {
     let b = ts.as_bytes();
+    // `parse` takes a leading `+`.
     let ok = b.len() == 20
+        && !ts.contains('+')
         && b[10] == b'T'
         && b[13] == b':'
         && b[16] == b':'
@@ -341,6 +343,7 @@ mod tests {
         assert_eq!(hmac_sha256(&[0xaa; 80], b"data").len(), 64);
         assert!(validate_timestamp(&utc_now()).is_ok());
         assert!(validate_timestamp("2026-13-01T00:00:00Z").is_err());
+        assert!(validate_timestamp("2026-12-07T+1:+2:+3Z").is_err());
 
         let dir = TempDir::new();
         let k1 = ephemeral_hash_key().unwrap();

@@ -36,7 +36,7 @@
 //! as an autonomous MCP or AI tool.
 
 use crate::{
-    Result, isodate,
+    Result, audit_log, isodate,
     pyjson::{self, Json},
 };
 use num_traits::ToPrimitive;
@@ -264,18 +264,8 @@ fn validate_timestamp(raw: &str) -> Result<()> {
     if raw.len() == 10 {
         return Ok(());
     }
-    let valid_utc = raw.len() == 20
-        && raw.as_bytes()[10] == b'T'
-        && raw.as_bytes()[13] == b':'
-        && raw.as_bytes()[16] == b':'
-        && raw.as_bytes()[19] == b'Z'
-        && raw[11..13].parse::<u8>().is_ok_and(|h| h < 24)
-        && raw[14..16].parse::<u8>().is_ok_and(|m| m < 60)
-        && raw[17..19].parse::<u8>().is_ok_and(|s| s < 60);
-    if !valid_utc {
-        return Err("timestamp must be YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ".into());
-    }
-    Ok(())
+    audit_log::validate_timestamp(raw)
+        .map_err(|_| "timestamp must be YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ".into())
 }
 
 fn validate_note(note: Option<&str>) -> Result<Option<String>> {
@@ -1231,6 +1221,8 @@ mod tests {
         assert!(validate_hex64("short", "expected_head_hash").is_err());
         assert!(validate_timestamp("2026-10-15").is_ok());
         assert!(validate_timestamp("2026-10-15T99:00:00Z").is_err());
+        assert!(validate_timestamp("2026-10-15T09:30:00Z").is_ok());
+        assert!(validate_timestamp("2026-10-15T+1:+2:+3Z").is_err());
         assert!(validate_timestamp("short").is_err());
         assert!(validate_note(None).unwrap().is_none());
         assert!(validate_note(Some("   ")).is_err());

@@ -24,6 +24,8 @@
 - `query-digest` refuses a workpaper whose own status is not `PASS` but which lists no
   query. Before, a `BLOCKED` workpaper with an empty list gave a `PASS` digest.
 - `overdue` refuses a register with no invoices. Before, it gave `PASS`.
+- A timestamp such as `2026-12-07T+1:+2:+3Z` is refused by `signoff` and by every audit log,
+  and a period such as `2026-+5` by `query-digest`. Before, both were accepted.
 - `compare` names `contact_register_coverage` under `scope_changes` when only 1 of the runs
   had a contacts file, so a contact finding missing from the other is `NOT_COMPARABLE`.
   Before, it was `NOT_RAISED`.
