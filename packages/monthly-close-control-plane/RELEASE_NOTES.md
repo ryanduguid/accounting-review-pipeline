@@ -1,3 +1,14 @@
+# Unreleased
+
+- `health-check` compares contact names in any script. Before, it dropped letters outside
+  ASCII, so a contact named only in, for example, Chinese characters had no duplicate
+  payment, duplicate contact or concentration check, and 2 names that differ only in an
+  accented letter counted as 1.
+- `health-check` no longer passes an export that has a header and no rows. Contacts,
+  transactions and bank summary give a `MISSING_EVIDENCE` finding. A trial balance in the
+  `OpeningBalance` and `ClosingBalance` layout is refused, as one in the Xero export
+  layout already was.
+
 # v2.1.0
 
 Dated 25 December 2026. Install together with `review-ready-gate` 1.5.0: a
