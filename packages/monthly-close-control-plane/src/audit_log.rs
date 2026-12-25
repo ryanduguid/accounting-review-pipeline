@@ -13,7 +13,7 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::Write,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -276,17 +276,22 @@ fn io_err(e: std::io::Error) -> String {
     format!("audit log I/O error: {e}")
 }
 
+/// The log open to append to, created if there is none.
+pub fn open(path: &Path) -> Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(io_err)
+}
+
 pub fn append_event(path: &Path, event: &AuditEvent<'_>) -> Result<()> {
     validate_event(event)?;
     let is_csv = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(io_err)?;
+    let mut file = open(path)?;
     let line = if is_csv {
         if file.metadata().map_err(io_err)?.len() == 0 {
             writeln!(

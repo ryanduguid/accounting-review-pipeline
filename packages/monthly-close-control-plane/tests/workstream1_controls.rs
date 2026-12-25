@@ -256,7 +256,7 @@ fn cli_exceptions_refusals_name_an_authenticated_actor() {
     }
     let error = refused("prep_a1:s-a1", &dir.0);
     assert!(
-        error.contains("CAS version conflict") && error.contains("the audit log was not written"),
+        error.contains("nothing was changed and the audit log was not written"),
         "{error}"
     );
     let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
@@ -318,6 +318,49 @@ fn cli_exceptions_log_a_refusal_without_a_keyring() {
         assert!(error.contains("the audit log was not written"), "{error}");
     }
     assert_eq!(fs::read_to_string(&audit).unwrap(), log);
+}
+
+#[test]
+fn an_exceptions_change_that_cannot_be_audited_is_not_made() {
+    let dir = temp::TempDir::new();
+    let (ledger, audit) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
+    let (l, a) = (ledger.display(), audit.display());
+    let no_folder = dir.join("absent").join("audit.jsonl");
+    let key = write_audit_key(&dir);
+    let refused = |rest: &str| {
+        let out = run_line(&format!("exceptions --ledger {l} {rest}"));
+        assert_eq!(out.status.code(), Some(1), "{rest}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("audit log"), "{error}");
+    };
+    let init = "--action init --entity-id ent_000000000000000a";
+    refused(&format!("{init} --audit-log {a}"));
+    refused(&format!(
+        "{init} --audit-log {a} --audit-key-file {}",
+        key.display()
+    ));
+    refused(&format!(
+        "{init} --audit-log {} --audit-key-file {}",
+        no_folder.display(),
+        key.display()
+    ));
+    assert!(!ledger.exists());
+
+    must_exc(&ledger, init, 0);
+    let before = fs::read(&ledger).unwrap();
+    let (kr, token) = (write_keyring(&dir), dir.join("prep.tok"));
+    fs::write(&token, "prep_a1:s-a1\n").unwrap();
+    let create = format!(
+        "--action create --keyring {} --actor-token-file {} --expected-version 1 --task-id ex_000000000000000a --opaque-ref evd_000000000000000a --assignee prep_a1 --reviewer rev_b1 --source-ref tb:1 --decision-owner rev_b1",
+        kr.display(),
+        token.display()
+    );
+    refused(&format!(
+        "{create} --audit-log {a} --timestamp 2026-12-07T1:2:3Z"
+    ));
+    refused(&format!("{create} --audit-log {}", no_folder.display()));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    must_exc(&ledger, &format!("{create} --audit-log {a}"), 0);
 }
 
 #[test]
