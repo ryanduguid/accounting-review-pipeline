@@ -24,8 +24,10 @@
 
 Deliberate differences:
 
-- `--version` and newly written disclosure records carry `1.0.0`. A record
-  carrying `0.2.0` therefore fails `disclosure-check` under 1.0.0.
+- `--version` prints `evatt 1.0.0` (matching the release smoke check and the
+  other Rust binaries in this repository; Python 0.2.0 printed bare `0.2.0`).
+  Newly written disclosure records carry `1.0.0`, so a record carrying `0.2.0`
+  fails `disclosure-check` under 1.0.0.
 - The Python import API is removed, including `entities.save`, `entities.assign`
   and the public disclosure functions. evatt never writes a map or a map
   temporary. The `disclosure-record` and `disclosure-check` algorithms remain

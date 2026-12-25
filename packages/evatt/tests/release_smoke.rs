@@ -59,6 +59,10 @@ fn redaction_round_trip_runs_from_an_empty_directory() {
     ] {
         fs::copy(samples.join(sample), dir.join(name)).unwrap();
     }
+    // Release packaging identifies the binary by `<name> <version>` on the first line.
+    let version = exits(&dir, 0, "--version");
+    let first = String::from_utf8_lossy(&version.stdout);
+    assert_eq!(first.lines().next(), Some(concat!("evatt ", env!("CARGO_PKG_VERSION"))));
     // A redact, verify and restore round trip, byte for byte, with a manifest
     // beside the redacted output.
     exits(&dir, 0, "redact --in in.md --map entities.json --out build/out.md");
