@@ -195,6 +195,61 @@ fn verify_required_controls(document: &Json) -> Result<()> {
     }
     Ok(())
 }
+/// The overall status must be the one the review derives from the exceptions,
+/// or an edited status could pass off a finding as a pass.
+fn verify_status(document: &Json) -> Result<()> {
+    let exceptions = document.at("exceptions").as_array().unwrap();
+    let derived = ["BLOCKED", "REVIEW"]
+        .into_iter()
+        .find(|status| {
+            exceptions
+                .iter()
+                .any(|item| item.at("status").is_str(status))
+        })
+        .unwrap_or("PASS");
+    let stated = field(document, "overall_status");
+    if stated != derived {
+        return Err(format!(
+            "the pack's overall status is {stated}, but its exceptions make it {derived}: the pack was edited after its review, so run the review again"
+        ));
+    }
+    Ok(())
+}
+/// The review writes no control or formatting character to a pack, except the
+/// line breaks and tabs of the reviewer's comment. Any other would add a line,
+/// or a terminal code, to the sheet, so every text and member name is checked.
+fn verify_text(value: &Json, path: &str) -> Result<()> {
+    let refused = |text: &PyStr| {
+        text.0
+            .iter()
+            .any(|&cp| pytext::control_or_format_point(cp, path == "acknowledgement.comment"))
+    };
+    match value {
+        Json::Str(text) if refused(text) => {
+            return Err(format!(
+                "{J}: {path} contains a control or formatting character"
+            ));
+        }
+        Json::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                verify_text(item, &format!("{path}[{index}]"))?;
+            }
+        }
+        Json::Object(pairs) => {
+            for (key, item) in pairs {
+                if refused(key) {
+                    return Err(format!(
+                        "{J}: a member name in {path} contains a control or formatting character"
+                    ));
+                }
+                let dot = if path.is_empty() { "" } else { "." };
+                verify_text(item, &format!("{path}{dot}{}", key.os_text()))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 fn keys(value: &Json) -> Vec<PyStr> {
     let mut keys: Vec<_> = value.keys().unwrap().into_iter().cloned().collect();
     keys.sort();
@@ -322,11 +377,6 @@ fn sampled_account_key(item: &Json) -> Result<(String, String)> {
                 "{J}: review_sample.selected_accounts.{key} must be a UTF-8 string"
             ));
         };
-        if pytext::control_or_format(&value, false) {
-            return Err(format!(
-                "{J}: review_sample.selected_accounts.{key} contains a control or formatting character"
-            ));
-        }
         if SAMPLED_REQUIRED_FIELDS.contains(&key)
             && (value.is_empty() || pytext::strip(&value) != value)
         {
@@ -1574,6 +1624,7 @@ pub fn verify_payloads(payloads: &BTreeMap<String, Vec<u8>>) -> Result<VerifiedP
             .ok_or_else(|| format!("{name}: required artefact is missing"))
     };
     let document = parse_json(required(J)?)?;
+    verify_text(&document, "")?;
     verify_schema(&document)?;
     verify_required_controls(&document)?;
     let has_file = payloads.contains_key(Q);
@@ -1601,6 +1652,7 @@ pub fn verify_payloads(payloads: &BTreeMap<String, Vec<u8>>) -> Result<VerifiedP
         &rows,
         queries.as_deref(),
     )?;
+    verify_status(&document)?;
     Ok(VerifiedPack {
         document,
         summary_text: summary.into(),
@@ -1817,6 +1869,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_overall_status_must_be_the_one_the_exceptions_give() {
+        let verified = |stated: &str, statuses: &[&str]| {
+            let exceptions = statuses
+                .iter()
+                .map(|status| Json::object([("status", Json::str(status))]))
+                .collect();
+            verify_status(&Json::object([
+                ("overall_status", Json::str(stated)),
+                ("exceptions", Json::Array(exceptions)),
+            ]))
+        };
+        for (stated, statuses) in [
+            ("PASS", &[][..]),
+            ("PASS", &["PASS"]),
+            ("REVIEW", &["PASS", "REVIEW"]),
+            ("BLOCKED", &["REVIEW", "BLOCKED"]),
+        ] {
+            assert_eq!(verified(stated, statuses), Ok(()), "{stated} {statuses:?}");
+        }
+        for (stated, statuses) in [
+            ("PASS", &["BLOCKED"][..]),
+            ("PASS", &["REVIEW"]),
+            ("REVIEW", &["BLOCKED"]),
+            ("REVIEW", &[]),
+        ] {
+            assert!(verified(stated, statuses).is_err(), "{stated} {statuses:?}");
+        }
+    }
+
     fn fixture(tenant: &str, comment: Option<&str>) -> BTreeMap<String, Vec<u8>> {
         let tb = |date| {
             format!(
@@ -1961,7 +2043,45 @@ mod tests {
         assert!(
             verify_payloads(&payloads)
                 .unwrap_err()
-                .contains("Human acknowledgement' section disagrees")
+                .contains("acknowledgement.comment contains a control or formatting character")
+        );
+    }
+
+    #[test]
+    fn every_text_in_a_pack_is_checked_before_display() {
+        let bad = |path: &str| format!("{J}: {path} contains a control or formatting character");
+        let document = |text: &str| pyjson::loads(text).unwrap();
+        for (text, path) in [
+            (r#"{"a":"\u001b"}"#, "a"),
+            (r#"{"a":[{"b":1},{"b":"x\ny"}]}"#, "a[1].b"),
+            (r#"{"a":{"b":{"c\u001b":1}}}"#, "a member name in a.b"),
+            (
+                r#"{"acknowledgement":{"reviewer_initials":"AB\nPASS"}}"#,
+                "acknowledgement.reviewer_initials",
+            ),
+            (
+                r#"{"acknowledgement":{"comment":"a\u001b"}}"#,
+                "acknowledgement.comment",
+            ),
+            (r#"{"x":{"comment":"a\nb"}}"#, "x.comment"),
+        ] {
+            assert_eq!(verify_text(&document(text), "").unwrap_err(), bad(path));
+        }
+        for text in [
+            r#"{"acknowledgement":{"comment":"a\tb\r\nc"},"a":[1,null,true,"caf\u00e9"]}"#,
+            r#"{"acknowledgement":null}"#,
+        ] {
+            assert_eq!(verify_text(&document(text), ""), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_reviewer_comment_keeps_its_line_breaks() {
+        let pack = verify_payloads(&fixture("Synthetic", Some("First\tline\nSecond"))).unwrap();
+        assert!(
+            render_verified(&pack)
+                .unwrap()
+                .contains("First\tline\nSecond")
         );
     }
     #[test]

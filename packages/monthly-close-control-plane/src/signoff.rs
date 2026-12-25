@@ -602,6 +602,16 @@ fn is_structured_json_artifact(path: &Path, bytes: &[u8]) -> bool {
 }
 
 fn collect_finding_holds(doc: &Json, holds: &mut BTreeSet<String>) -> Result<()> {
+    // The status an artefact states does not clear a row that is still blocked.
+    for field in ["exceptions", "findings"] {
+        let rows = doc.get(field).and_then(Json::as_array).unwrap_or_default();
+        if rows
+            .iter()
+            .any(|row| row.get("status").is_some_and(|s| s.is_str("BLOCKED")))
+        {
+            holds.insert("STATUS_BLOCKED".to_owned());
+        }
+    }
     let Some(val) = doc.get("findings") else {
         return Ok(());
     };
@@ -659,13 +669,16 @@ fn inspect_artifact_holds(path: &Path, bytes: &[u8]) -> Result<(Vec<String>, &'s
             holds.insert("NOT_READY_FOR_LODGMENT".to_owned());
         }
     }
-    if let Some(st) = doc.get("status") {
-        let status = st
-            .as_pystr()
-            .and_then(pyjson::PyStr::to_utf8)
-            .ok_or("artifact field 'status' must be a UTF-8 string")?;
-        if status == "BLOCKED" {
-            holds.insert("STATUS_BLOCKED".to_owned());
+    // Workpapers state `status`; close and readiness packs state `overall_status`.
+    for field in ["status", "overall_status"] {
+        if let Some(st) = doc.get(field) {
+            let status = st
+                .as_pystr()
+                .and_then(pyjson::PyStr::to_utf8)
+                .ok_or_else(|| format!("artifact field '{field}' must be a UTF-8 string"))?;
+            if status == "BLOCKED" {
+                holds.insert("STATUS_BLOCKED".to_owned());
+            }
         }
     }
     Ok((holds.into_iter().collect(), "structured_json_verified"))
@@ -1039,12 +1052,19 @@ mod tests {
         record_event(&req(&j, &art, "e8", SignoffStatus::Draft, None)).unwrap();
         record_event(&req(&j, &art, "e9", SignoffStatus::Reviewed, None)).unwrap();
         assert!(record_event(&req(&j, &art, "e10", SignoffStatus::Approved, None)).is_err());
+        record_event(&req(&j, &art, "e10", SignoffStatus::Withdrawn, None)).unwrap();
+        fs::write(&art, r#"{"overall_status":"BLOCKED"}"#).unwrap();
+        record_event(&req(&j, &art, "e11", SignoffStatus::Draft, None)).unwrap();
+        record_event(&req(&j, &art, "e12", SignoffStatus::Reviewed, None)).unwrap();
+        let pack_err =
+            record_event(&req(&j, &art, "e13", SignoffStatus::Approved, None)).unwrap_err();
+        assert!(pack_err.contains("STATUS_BLOCKED"), "{pack_err}");
         fs::write(
             &art,
             r#"{"status":"PASS","ready_for_lodgment":true,"findings":[]}"#,
         )
         .unwrap();
-        assert!(record_event(&req(&j, &art, "e10", SignoffStatus::Approved, None)).is_err());
+        assert!(record_event(&req(&j, &art, "e13", SignoffStatus::Approved, None)).is_err());
     }
 
     #[test]
@@ -1073,6 +1093,7 @@ mod tests {
             r#"{"ready_for_lodgment":null}"#,
             r#"{"status":200}"#,
             r#"{"status":null}"#,
+            r#"{"overall_status":null}"#,
         ] {
             assert!(
                 inspect_artifact_holds(&json_path, bad.as_bytes()).is_err(),
@@ -1094,6 +1115,25 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_blocked_row_holds_approval_whatever_status_is_stated() {
+        let dir = TempDir::new();
+        let path = dir.join("pack.json");
+        let holds = |text: &str| inspect_artifact_holds(&path, text.as_bytes()).unwrap().0;
+        for text in [
+            r#"{"overall_status":"PASS","exceptions":[{"status":"REVIEW"},{"status":"BLOCKED"}]}"#,
+            r#"{"overall_status":"READY","findings":[{"status":"BLOCKED"}]}"#,
+        ] {
+            assert_eq!(holds(text), ["STATUS_BLOCKED"], "{text}");
+        }
+        for text in [
+            r#"{"overall_status":"REVIEW","exceptions":[{"status":"REVIEW"},{},1],"findings":[]}"#,
+            r#"{"status":"PASS","exceptions":{"status":"BLOCKED"}}"#,
+        ] {
+            assert!(holds(text).is_empty(), "{text}");
+        }
     }
 
     #[test]

@@ -46,6 +46,8 @@ fn write_keyring(tmp: &TempDir) -> PathBuf {
 fn run_gate(out: PathBuf, extra: &[&str]) -> std::process::Output {
     let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/month-end-ready");
     child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
+        .env("RRG_TEST_AUDIT_KEY", "sixteen-byte-key")
+        .env("RRG_TEST_SHORT_KEY", "fifteen-byte-ke")
         .args(["gate", "--profile", "month_end", "--pack"])
         .arg(&examples)
         .arg("--output")
@@ -53,6 +55,101 @@ fn run_gate(out: PathBuf, extra: &[&str]) -> std::process::Output {
         .args(extra)
         .output()
         .unwrap()
+}
+
+#[test]
+fn the_audit_line_names_the_ledger_entity_or_the_one_supplied() {
+    let tmp = TempDir::new();
+    let audit = tmp.0.join("audit.jsonl");
+    let log = audit.to_str().unwrap();
+    let ledger = tmp.0.join("ledger.json");
+    fs::write(
+        &ledger,
+        r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_00000000000000c1","tasks":[]}"#,
+    )
+    .unwrap();
+    let supplied = [
+        "--audit-log",
+        log,
+        "--audit-key-env",
+        "RRG_TEST_AUDIT_KEY",
+        "--entity-id",
+        "ent_00000000000000c2",
+    ];
+    let with_ledger = [
+        &supplied[..],
+        &["--exception-ledger", ledger.to_str().unwrap()],
+    ]
+    .concat();
+    for (index, args) in [&with_ledger[..], &supplied].into_iter().enumerate() {
+        let run = run_gate(tmp.0.join(format!("out{index}")), args);
+        assert_eq!(run.status.code(), Some(0), "{run:?}");
+    }
+    let text = fs::read_to_string(&audit).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2);
+    for (line, entity) in lines
+        .iter()
+        .zip(["ent_00000000000000c1", "ent_00000000000000c2"])
+    {
+        assert!(
+            line.contains(&format!("\"opaque_entity_id\": \"{entity}\"")),
+            "{line}"
+        );
+    }
+    let mut unwritable = supplied;
+    unwritable[1] = tmp.0.to_str().unwrap();
+    let run = run_gate(tmp.0.join("out_unwritable"), &unwritable);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    let error = String::from_utf8(run.stderr).unwrap();
+    assert!(error.contains("output error"), "{error}");
+}
+
+#[test]
+fn a_run_that_cannot_be_audited_publishes_nothing() {
+    let tmp = TempDir::new();
+    let audit = tmp.0.join("audit.jsonl");
+    let short = tmp.0.join("short.key");
+    fs::write(&short, "k1\n").unwrap();
+    let entity = ["--entity-id", "ent_00000000000000c1"];
+    let env_key = ["--audit-key-env", "RRG_TEST_AUDIT_KEY"];
+    for (index, (extra, diagnostic)) in [
+        (
+            vec!["--audit-key-file", short.to_str().unwrap()],
+            "at least 16 bytes",
+        ),
+        (
+            vec!["--audit-key-env", "RRG_TEST_SHORT_KEY"],
+            "at least 16 bytes",
+        ),
+        (
+            vec!["--audit-key-env", "RRG_TEST_UNSET_KEY"],
+            "'RRG_TEST_UNSET_KEY' is not set",
+        ),
+        (vec![], "requires --audit-key-file"),
+    ]
+    .into_iter()
+    .map(|(key, diagnostic)| ([key, entity.to_vec()].concat(), diagnostic))
+    .chain([
+        (
+            env_key.to_vec(),
+            "requires --exception-ledger or --entity-id",
+        ),
+        (
+            [&env_key[..], &["--entity-id", "acc_00000000000000c1"]].concat(),
+            "must be an ent_ opaque identifier",
+        ),
+    ])
+    .enumerate()
+    {
+        let output = tmp.0.join(format!("out{index}"));
+        let args = [&["--audit-log", audit.to_str().unwrap()], &extra[..]].concat();
+        let run = run_gate(output.clone(), &args);
+        assert_eq!(run.status.code(), Some(1), "{run:?}");
+        let error = String::from_utf8(run.stderr).unwrap();
+        assert!(error.contains(diagnostic), "{diagnostic}: {error}");
+        assert!(!output.exists() && !audit.exists(), "{diagnostic}");
+    }
 }
 
 #[test]

@@ -1193,6 +1193,20 @@ fn load_all_translates_missing_invalid_deep_and_huge_inputs_without_silent_drops
 }
 
 #[test]
+fn a_reason_naming_a_path_with_a_formatting_character_still_verifies() {
+    let temp = TempDir::new();
+    let output = temp.join("pack");
+    let result = review_command(&output)
+        .arg("--calculation-evidence")
+        .arg(temp.join("mis\u{200b}sing.json"))
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let pack = viewer::verify_pack(&output).unwrap();
+    assert!(pack.summary_text.contains("mis\u{fffd}sing.json"));
+}
+
+#[test]
 fn actual_review_records_the_figure_and_missing_evidence_is_blocked() {
     let temp = TempDir::new();
     for (name, path, expected) in [
