@@ -155,7 +155,14 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          if ! gh release view "$BUNDLE_TAG" > /dev/null 2>&1; then
+          # This endpoint finds published releases only; `gh release view` also finds a draft
+          # that an interrupted run left behind.
+          read_release() {
+            gh api "repos/$GH_REPO/releases/tags/$BUNDLE_TAG" > release.json 2> release.err
+          }
+          if ! read_release; then
+            grep -Fq '(HTTP 404)' release.err \
+              || { cat release.err >&2; echo "::error::cannot tell whether $BUNDLE_TAG is released"; exit 1; }
             gh release download "$TAG" --pattern "$BUNDLE"
             printf '%s  %s\n' "$SHA256" "$BUNDLE" | sha256sum --check --strict
             gh attestation verify "$BUNDLE" --repo "$GH_REPO" \
@@ -165,11 +172,18 @@ jobs:
               --title "Monthly Close Controls MCP Bundle ${BUNDLE_TAG##*-}" \
               --notes "The MCP Bundle from [$TAG]($GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG), unchanged, for the MCP Registry. Release notes, checksums and every other download are there. SHA-256: \`$SHA256\`."
           fi
-          gh api "repos/$GH_REPO/releases/tags/$BUNDLE_TAG" > release.json
-          jq -e --arg name "$BUNDLE" --arg digest "sha256:$SHA256" \
-            '.draft == false and .prerelease == false and .immutable == true
-             and ([.assets[] | [.name, .digest]] == [[$name, $digest]])' release.json > /dev/null \
-            || { echo "::error::$BUNDLE_TAG is not an immutable release of exactly $BUNDLE at $SHA256"; exit 1; }
+          # GitHub can report immutability a moment after publication.
+          for attempt in 1 2 3 4 5; do
+            if read_release && jq -e --arg name "$BUNDLE" --arg digest "sha256:$SHA256" \
+              '.draft == false and .prerelease == false and .immutable == true
+               and ([.assets[] | [.name, .digest]] == [[$name, $digest]])' release.json > /dev/null; then
+              exit 0
+            fi
+            [ "$attempt" -eq 5 ] || sleep 5
+          done
+          cat release.err >&2
+          echo "::error::$BUNDLE_TAG is not an immutable release of exactly $BUNDLE at $SHA256"
+          exit 1
 
   publish:
     name: publish the verified server.json

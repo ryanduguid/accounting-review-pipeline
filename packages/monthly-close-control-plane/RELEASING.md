@@ -66,7 +66,7 @@ tag only with the owner's explicit approval for that release.
 
     ```bash
     git fetch origin main
-    git tag -a monthly-close-control-plane/v2.1.0 -m "monthly-close-control-plane/v2.1.0" origin/main
+    git tag -s monthly-close-control-plane/v2.1.0 -m "monthly-close-control-plane/v2.1.0" origin/main
     git push origin monthly-close-control-plane/v2.1.0
     ```
 

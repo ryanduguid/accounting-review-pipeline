@@ -58,7 +58,7 @@ for that release.
 
     ```bash
     git fetch origin main
-    git tag -a elizabeth-anne-alexander/v1.0.0 -m "elizabeth-anne-alexander/v1.0.0" origin/main
+    git tag -s elizabeth-anne-alexander/v1.0.0 -m "elizabeth-anne-alexander/v1.0.0" origin/main
     git push origin elizabeth-anne-alexander/v1.0.0
     ```
 
