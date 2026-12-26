@@ -10,6 +10,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -256,7 +257,7 @@ fn which_names(pathext: Option<String>) -> Vec<String> {
     names
 }
 
-fn git_executable() -> Option<PathBuf> {
+fn find_git_executable() -> Option<PathBuf> {
     let dirs = which_dirs(std::env::var_os("PATH")).into_iter();
     // An empty or relative entry resolves against the current directory, which may
     // hold someone else's files.
@@ -281,6 +282,11 @@ fn git_executable() -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn git_executable() -> Option<PathBuf> {
+    static CACHED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    CACHED.get_or_init(find_git_executable).clone()
 }
 
 fn git_argv(executable: &Path, subcommand: &[&str], name: &std::ffi::OsStr) -> String {
