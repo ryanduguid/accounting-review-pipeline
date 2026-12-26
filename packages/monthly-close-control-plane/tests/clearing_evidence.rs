@@ -35,21 +35,7 @@ fn config(temp: &TempDir, rows: &str) -> ReconcileConfig {
     }
 }
 
-fn inventory(path: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
-    fs::read_dir(path)
-        .unwrap()
-        .map(|entry| {
-            let entry = entry.unwrap();
-            (
-                entry.file_name().into_string().unwrap(),
-                (
-                    fs::read(entry.path()).unwrap(),
-                    entry.metadata().unwrap().modified().unwrap(),
-                ),
-            )
-        })
-        .collect()
-}
+include!("support/inventory.rs");
 
 fn record_decisions(temp: &TempDir, config: &mut ReconcileConfig, rows: &str) {
     let path = temp.join("decisions.csv");

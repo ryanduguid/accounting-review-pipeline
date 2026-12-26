@@ -74,9 +74,6 @@ fn string(value: &Json) -> String {
     let value = value.as_pystr().expect("validated string");
     value.to_utf8().unwrap_or_else(|| value.os_text())
 }
-fn js(value: &str) -> Json {
-    Json::str(value)
-}
 fn text(value: &Json, label: &str) -> Result<String> {
     let error = || format!("Equity {label} must be non-empty text without control characters.");
     let raw = value.as_pystr().ok_or_else(error)?;
@@ -373,10 +370,10 @@ pub fn reconcile(
         ("tenant", document.at("tenant").clone()),
         ("opening_date", document.at("opening_date").clone()),
         ("closing_date", document.at("closing_date").clone()),
-        ("currency", js(inputs.currency.unwrap_or(""))),
+        ("currency", Json::str(inputs.currency.unwrap_or(""))),
         (
             "currency_evidence",
-            js(&crate::redact::credentials(
+            Json::str(&crate::redact::credentials(
                 inputs.currency_evidence.unwrap_or(""),
             )),
         ),
@@ -388,7 +385,7 @@ pub fn reconcile(
         ),
         (
             "issues",
-            Json::Array(issues.iter().map(|s| js(s)).collect()),
+            Json::Array(issues.iter().map(|s| Json::str(s)).collect()),
         ),
         ("accounts", Json::Array(Vec::new())),
         ("total", Json::Null),

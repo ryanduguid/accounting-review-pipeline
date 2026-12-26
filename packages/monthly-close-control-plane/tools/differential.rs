@@ -1,6 +1,6 @@
 //! Compare fabricated inputs with the frozen CPython implementation.
 use monthly_close_control_plane::probe::{self, Json, PyStr};
-use monthly_close_control_plane::{pyjson, sha256};
+use monthly_close_control_plane::{pycsv, pyjson, reconciliation::COLUMNS, sha256};
 use std::{
     env, fs,
     io::Write,
@@ -14,6 +14,16 @@ use std::{
     time::{Duration, Instant},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+fn csv(rows: &[Vec<String>]) -> String {
+    let mut output = pycsv::write_record(&COLUMNS);
+    for row in rows {
+        output.push_str(&pycsv::write_record(
+            &row.iter().map(String::as_str).collect::<Vec<_>>(),
+        ));
+    }
+    output
+}
 
 #[cfg(test)]
 #[path = "../tests/support/differential_refusals.rs"]
@@ -1796,16 +1806,6 @@ fn reviews(c: &mut Corpus, root: &Path, seed: u64) -> Result<()> {
     reason = "builds the reconciliation corpus cases"
 )]
 fn reconciliation(c: &mut Corpus, seed: u64) -> Result<()> {
-    use monthly_close_control_plane::{pycsv, reconciliation::COLUMNS};
-    fn csv(rows: &[Vec<String>]) -> String {
-        let mut output = pycsv::write_record(&COLUMNS);
-        for row in rows {
-            output.push_str(&pycsv::write_record(
-                &row.iter().map(String::as_str).collect::<Vec<_>>(),
-            ));
-        }
-        output
-    }
     let row = |id: &str, date: &str, debit: &str, credit: &str| {
         vec![
             "Synthetic".into(),
@@ -2431,13 +2431,6 @@ fn schedules(c: &mut Corpus, root: &Path, seed: u64) -> Result<()> {
     reason = "builds the classification corpus cases"
 )]
 fn classification_cases(c: &mut Corpus, seed: u64) -> Result<()> {
-    use monthly_close_control_plane::{pycsv, reconciliation::COLUMNS, sha256};
-    fn csv(rows: &[Vec<String>]) -> String {
-        std::iter::once(COLUMNS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
-            .chain(rows.iter().cloned())
-            .map(|row| pycsv::write_record(&row.iter().map(String::as_str).collect::<Vec<_>>()))
-            .collect()
-    }
     fn document(before: &str, after: &str, policies: Vec<Json>) -> Json {
         Json::object([
             ("schema_version", Json::int(1)),
@@ -2721,7 +2714,7 @@ fn classification_cases(c: &mut Corpus, seed: u64) -> Result<()> {
     reason = "derives the driver cases from responses"
 )]
 fn driver_cases(corpus: &Corpus, expected: &[Json]) -> Result<Corpus> {
-    use monthly_close_control_plane::{pycsv, reconciliation::COLUMNS, viewer::PACK_NAMES};
+    use monthly_close_control_plane::viewer::PACK_NAMES;
     let mut result = Corpus(Vec::new());
     for (request, response) in corpus.0.iter().zip(expected) {
         let name = request.at("name").as_pystr().unwrap().to_utf8().unwrap();
@@ -2757,12 +2750,6 @@ fn driver_cases(corpus: &Corpus, expected: &[Json]) -> Result<Corpus> {
         ]
         .map(str::to_owned)
         .to_vec();
-        let csv = |rows: &[Vec<String>]| {
-            std::iter::once(COLUMNS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
-                .chain(rows.iter().cloned())
-                .map(|row| pycsv::write_record(&row.iter().map(String::as_str).collect::<Vec<_>>()))
-                .collect::<String>()
-        };
         let mut variants = vec![
             csv(&[]),
             csv(std::slice::from_ref(&base)),

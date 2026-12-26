@@ -24,17 +24,7 @@ use temp::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_close-control");
 
-/// A close on which every control that runs passes.
-fn trial_balance(temp: &TempDir, name: &str, date: &str) -> PathBuf {
-    let path = temp.join(name);
-    let csv = format!(
-        "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n\
-         {date},Fabricated Varrock,Assets,A1,Bank,090,0.00,0.00,100.00,0.00\n\
-         {date},Fabricated Varrock,Equity,E1,Capital,300,0.00,0.00,0.00,100.00\n"
-    );
-    fs::write(&path, csv).unwrap();
-    path
-}
+include!("support/trial_balance.rs");
 
 fn review(
     temp: &TempDir,
