@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
+#![cfg_attr(
+    not(test),
+    deny(clippy::expect_used, clippy::unwrap_used, clippy::panic)
+)]
+
 use crate::{
     comparison, decimal::Decimal, documents, engine, exceptions, publication, pypath, pytext,
     queue, report, viewer,
@@ -167,6 +172,10 @@ fn option_operand(value: &str) -> bool {
     reason = "parses every option of a command in one loop"
 )]
 fn parse(command: &str, args: &[String]) -> std::result::Result<Option<Arguments>, String> {
+    #[expect(
+        clippy::expect_used,
+        reason = "main rejects unknown commands before parsing"
+    )]
     let (flags, required) = options(command).expect("command checked");
     let mut result = Arguments {
         values: BTreeMap::new(),
@@ -427,6 +436,10 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "parse validated every tolerance and the default is a decimal literal"
+    )]
     let tolerance = args.values.get("--tieout-tolerance").map_or_else(
         || Decimal::parse("0.01").unwrap(),
         |text| parse_tolerance(text).unwrap(),

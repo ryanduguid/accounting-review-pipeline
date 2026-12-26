@@ -66,7 +66,8 @@ let
                 Text.FromBinary(fileBinary, TextEncoding.Utf8),
                 {Character.FromNumber(65279)}
             ),
-            recordTable = Table.SelectRows(
+            QuoteCharacter = Character.FromNumber(34),
+            recordTable = Table.Buffer(Table.SelectRows(
                 Table.AddIndexColumn(
                     Table.FromList(
                         Lines.FromText(csvText, QuoteStyle.Csv, false),
@@ -83,28 +84,31 @@ let
                 // A blank line separates the observed sections and carries no
                 // fields to check.
                 each Text.Trim([RecordText]) <> ""
-            ),
+            )),
             recordWidth = (recordText as text, recordNumber as number) as number =>
-                let
-                    attempt = try Csv.Document(
-                        Text.ToBinary(recordText, TextEncoding.Utf8),
-                        [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]
-                    ),
-                    parsed = if attempt[HasError] then
-                        error Error.Record(
+                if not Text.Contains(recordText, QuoteCharacter) then
+                    1 + Text.Length(recordText) - Text.Length(Text.Replace(recordText, ",", ""))
+                else
+                    let
+                        attempt = try Csv.Document(
+                            Text.ToBinary(recordText, TextEncoding.Utf8),
+                            [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]
+                        ),
+                        parsed = if attempt[HasError] then
+                            error Error.Record(
+                                "Xero.AgedPayables",
+                                "Malformed export row",
+                                "CSV record " & Text.From(recordNumber) & " is not valid CSV."
+                            )
+                            else attempt[Value]
+                    in
+                        if Table.RowCount(parsed) = 1 then Table.ColumnCount(parsed)
+                        else error Error.Record(
                             "Xero.AgedPayables",
                             "Malformed export row",
-                            "CSV record " & Text.From(recordNumber) & " is not valid CSV."
-                        )
-                        else attempt[Value]
-                in
-                    if Table.RowCount(parsed) = 1 then Table.ColumnCount(parsed)
-                    else error Error.Record(
-                        "Xero.AgedPayables",
-                        "Malformed export row",
-                        "CSV record " & Text.From(recordNumber)
-                            & " did not parse as exactly one record."
-                    ),
+                            "CSV record " & Text.From(recordNumber)
+                                & " did not parse as exactly one record."
+                        ),
             isHeaderRecord = (recordText as text) as logical =>
                 Text.StartsWith(Text.TrimStart(recordText), firstField & ",")
                     or Text.Trim(recordText) = firstField,
@@ -203,7 +207,7 @@ let
                     )
                 ),
             // A label alone does not identify a footer or a contact.
-            IndexedPromoted = Table.AddIndexColumn(Promoted, "__agedRow", 0, 1, Int64.Type),
+            IndexedPromoted = Table.Buffer(Table.AddIndexColumn(Promoted, "__agedRow", 0, 1, Int64.Type)),
             MissingLabels = Table.SelectRows(IndexedPromoted, each supplierOf(_) = "" and not isSectionRow(_)),
             Validated = if Table.IsEmpty(MissingLabels) then IndexedPromoted else
                 error Error.Record("Xero.AgedPayables", "Missing supplier label",
@@ -217,7 +221,7 @@ let
             paired = lastLabel = "percentage of total" and priorLabel = "total"
                 and not isSectionRow(prior) and not isSectionRow(last),
             loneTotal = lastLabel = "total" and not isSectionRow(last),
-            footerRows =
+            footerRows = List.Buffer(
                 if HasSummaryFooter = false then {}
                 else if paired then {prior[__agedRow], last[__agedRow]}
                 else if HasSummaryFooter = true and loneTotal then {last[__agedRow]}
@@ -225,14 +229,14 @@ let
                     or lastLabel = "percentage of total" then
                     error Error.Record("Xero.AgedPayables", "Ambiguous summary footer",
                         "Confirm the terminal row role. Pass HasSummaryFooter=true for a footer or false for contacts.")
-                else {},
-            sectionSubtotals = List.Transform(
+                else {}),
+            sectionSubtotals = List.Buffer(List.Transform(
                 List.Select(
                     Table.Column(Table.SelectRows(Validated, each isSectionRow(_)), supplierCol),
                     each Text.Trim(Text.From(_ ?? "")) <> ""
                 ),
                 each "Total " & Text.Trim(Text.From(_))
-            ),
+            )),
             // Fill source labels down before dropping structural rows. An
             // empty string closes a section at its subtotal; unlike null it
             // is not filled from the preceding section.

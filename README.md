@@ -189,7 +189,7 @@ The canonical GitHub repository is
 | Accounting Excel Toolkit | `adapters/accounting-excel-toolkit/` | source-archive adapter `accounting-excel-toolkit` (Power Query and VBA) | 1.1.0 | 1.1.0, GitHub release archive |
 | Australian Accounting Power BI | `apps/australian-accounting-power-bi/` | PBIP reference application | 1.0.0 | none |
 | Grant Acquittal Workpapers | `apps/grant-acquittal-workpapers/` | Rust command `grant-workpaper`, built with cargo | 0.2.0 | none |
-| evatt | `packages/evatt/` | Rust binary `evatt`; a local pseudonymisation boundary with no network step | 1.0.0 (unreleased) | 0.2.0, GitHub release only |
+| evatt | `packages/evatt/` | Rust binary `evatt`; a local pseudonymisation boundary with no network step | 1.0.0 | 0.2.0, GitHub release only (1.0.0 workflow ready) |
 
 Data flows in one direction. The exporter (or a manual Excel export) produces the 10-column
 Xero trial-balance file, and the readiness gate checks supplied pack files and flags whether
@@ -219,12 +219,11 @@ namespaced tags in this repository.
 ## Releases
 
 Each active release caller uses its own namespaced annotated tag, `<component>/vMAJOR.MINOR.PATCH`,
-through a root caller pinned to a Release Policy commit: v0.15.1's
-`3c9de7be918bc9a37b90a9c2a16d028c4402bacf`, except `monthly-close-control-plane/v*`, which
-pins `1345c166f85f7dd4025c71b6a19d1b1b9ea030e9`, the commit that verifies v0.17.0's
-downloads and accepts extra release assets. `accounting-excel-toolkit/v*` calls the
-source-archive workflow. `elizabeth-anne-alexander/v*`, `monthly-close-control-plane/v*`,
-`review-ready-gate/v*` and
+through a root caller pinned to a Release Policy commit:
+`434f8fa18424aec114b7526a7e48ae410af82410`, the commit that verifies v0.20.0's
+downloads. `accounting-excel-toolkit/v*` calls the
+source-archive workflow. `elizabeth-anne-alexander/v*`, `evatt/v*`,
+`monthly-close-control-plane/v*`, `review-ready-gate/v*` and
 `xero-trial-balance-export/v*` call the native binary workflow, which publishes the component's commands for Linux, macOS
 and Windows (x86_64 and arm64) with source archives, SBOMs, `SHA256SUMS` and signed provenance.
 One tag publishes exactly one component; the
@@ -233,9 +232,9 @@ distribution name or archive stem. Each component's `RELEASING.md` describes its
 is the only difference. `IMPORTS.md` lists the callers and publisher environments.
 To check a downloaded release's checksum and SLSA provenance, follow [Verify a release](https://github.com/ryanduguid/release-policy/blob/main/docs/verify-a-release.md).
 
-The 4 Rust components are published to crates.io by hand from their signed tags; the release
-workflows upload nothing to crates.io. evatt 1.0.0 has no release caller until its Rust release path is approved, and
-evatt 0.2.0 was released on GitHub only, never on PyPI.
+The 4 crates.io Rust components are published to crates.io by hand from their signed tags; the release
+workflows upload nothing to crates.io. evatt sets `publish = false` and `crate-registry: none`, so
+nothing is published to crates.io or PyPI. evatt 0.2.0 was released on GitHub only, never on PyPI.
 
 Xero exporter 1.0.3, Workpaper Review Gate 1.4.2, Monthly Close Controls 1.9.0 and the
 ledger review gate 1.0.0 are the final PyPI releases. Their wheels hold the GitHub release's

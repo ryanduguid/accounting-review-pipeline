@@ -14,7 +14,7 @@ AS ISO/IEC 42001:2023 is the Australian identical adoption of ISO/IEC 42001:2023
 
 | Field | Entry |
 | --- | --- |
-| Name and version | [evatt](../packages/evatt/README.md) 1.0.0, unreleased Rust binary for local pseudonymisation of Australian client data in markdown |
+| Name and version | [evatt](../packages/evatt/README.md) 1.0.0, standalone Rust binary for local pseudonymisation of Australian client data in markdown |
 | Source and updates | Ryan Duguid, the sole maintainer, under the [AGPL-3.0-or-later](../LICENSE) with [section 7(b) attribution terms](../NOTICE), with no warranty or support agreement. Each release has [release notes](../packages/evatt/RELEASE_NOTES.md); an installed version changes only when the firm upgrades it. |
 | Intended use cases | Runs before a document is sent to a model, replacing structured identifiers and mapped named entities with placeholders |
 | Known limitations and prohibited use | Not for client data before the firm signs off the policy that governs it, and not authority to disclose anything. Contextual re-identification is the residual risk; there is no ATO client reference detector; general ledger codes shaped like a BSB are replaced; unmapped names can escape the residual sweep; `verify` re-runs the same detection rather than a second detector |
@@ -23,7 +23,7 @@ AS ISO/IEC 42001:2023 is the Australian identical adoption of ISO/IEC 42001:2023
 | Key stakeholders affected | May include the firm's clients and the people named in their documents, whose personal information it is meant to keep from the model provider |
 | Contains an AI model | No. It prepares documents for an external model and restores named entities in the answer. |
 | Datasets and training | Tested on fabricated sample documents only. It trains, fine-tunes and evaluates no model. |
-| Technical requirements | Python 3.14 or later and `git` on `PATH`. The map and the run must sit in a git work tree that ignores the map, or every command refuses to run. |
+| Technical requirements | Standalone Rust binary, run locally, with `git` on `PATH`; building from source requires Rust 1.99 or later. The map and the run must sit in a git work tree that ignores the map, or every command refuses to run. |
 | Network access | None. The package has no network client, and the map stays on the local machine. |
 | Privacy position | Pseudonymised data remains personal information for anyone holding the key; this does not take the data outside the Privacy Act |
 | Where a person decides | The firm signs off the policy before any client data passes through evatt, including testing. The operator checks each document for contextual re-identification before sending it. |

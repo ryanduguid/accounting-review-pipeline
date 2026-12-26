@@ -30,8 +30,10 @@ These repository-wide rules apply everywhere:
   The owner authorised the same binary-only major-version exception for evatt
   1.0.0 on 13 October 2026. Its Python import and map-writing facility are removed;
   its CLI contracts remain, with the documented version and failure-path changes.
-  It has no release caller until a Rust release path is approved; 0.2.0 remains
-  the prior Python release, which was never published to PyPI.
+  Its release caller publishes the `evatt` executable through
+  `release-binary.yml` with `crate-registry: none` (nothing is published to
+  crates.io or PyPI); 0.2.0 remains the prior Python release, which was never
+  published to PyPI.
   The same approved binary-only exception applies to the Xero exporter in
   1.0.0: its Rust commands retain the CSV and token-cache contracts, and the
   Python import API is removed. Its release caller publishes the `export-tb`

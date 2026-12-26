@@ -234,19 +234,6 @@ pub(crate) fn escape_markdown(text: &str) -> String {
     out
 }
 
-fn screen_ascii_safe(text: &str, field: &str, max_len: usize) -> Result<()> {
-    let ok = !text.is_empty()
-        && text.len() <= max_len
-        && text.is_ascii()
-        && !text.bytes().any(|b| b < 0x20 || b == 0x7f)
-        && !text.contains('@')
-        && !text.contains('$');
-    if !ok {
-        return Err(format!("field '{field}' failed ASCII/PII boundary check"));
-    }
-    Ok(())
-}
-
 fn has_tfn9_in_text(text: &str) -> bool {
     text.split(|c: char| c.is_ascii_alphabetic())
         .any(entity_register::is_valid_tfn9)
@@ -270,7 +257,7 @@ fn screen_pii_common(text: &str, words: &[&str], field: &str) -> Result<()> {
 }
 
 fn screen_token_string(text: &str, field: &str) -> Result<()> {
-    screen_ascii_safe(text, field, 64)?;
+    entity_register::screen_ascii_safe(text, field, 64)?;
     if matches!(text, "." | "..")
         || !text
             .bytes()
@@ -282,7 +269,7 @@ fn screen_token_string(text: &str, field: &str) -> Result<()> {
 }
 
 fn screen_prose_string(text: &str, field: &str) -> Result<()> {
-    screen_ascii_safe(text, field, 512)?;
+    entity_register::screen_ascii_safe(text, field, 512)?;
     if text.trim().is_empty() {
         return Err(format!("field '{field}' must not be blank"));
     }
@@ -365,7 +352,7 @@ fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
             let (field, mode) = static_schema_label(parent_key);
             match mode {
                 StringMode::Period => {
-                    screen_ascii_safe(&text, field, 64)?;
+                    entity_register::screen_ascii_safe(&text, field, 64)?;
                     validate_period(&text)
                 }
                 StringMode::HexDigest => validate_hex64(&text),

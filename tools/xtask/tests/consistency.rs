@@ -172,7 +172,7 @@ fn pin_set() -> BTreeSet<String> {
 
 #[test]
 fn every_release_caller_pins_a_full_commit() {
-    assert_eq!(caller_pins().len(), 5, "{:?}", caller_pins());
+    assert_eq!(caller_pins().len(), 6, "{:?}", caller_pins());
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn releasing_recipes_name_the_current_version() {
         assert_eq!(&tag[2], version, "{component}");
         checked += 1;
     }
-    assert_eq!(checked, 5);
+    assert_eq!(checked, 6);
 }
 
 // ---- Release callers: required checks and push runs ----
@@ -263,7 +263,7 @@ fn releasing_recipes_name_the_current_version() {
 /// Component jobs from successful main-branch runs, plus aggregates that require
 /// every job in their workflow to succeed; never a skip-tolerant aggregate gate.
 /// Review the list when a component's CI contract changes.
-const REQUIRED: [(&str, &[&str]); 5] = [
+const REQUIRED: [(&str, &[&str]); 6] = [
     (
         "release-accounting-excel-toolkit.yml",
         &[
@@ -285,6 +285,17 @@ const REQUIRED: [(&str, &[&str]); 5] = [
             ".github/workflows/ci.yml: packages/elizabeth-anne-alexander / rust (ubuntu-latest)",
             ".github/workflows/ci.yml: packages/elizabeth-anne-alexander / rust (windows-latest)",
             ".github/workflows/joined-conformance.yml: verify",
+            ".github/workflows/codeql.yml: Analyze Rust",
+            ".github/workflows/codeql.yml: codeql-gates",
+        ],
+    ),
+    (
+        "release-evatt.yml",
+        &[
+            ".github/workflows/no-ai-attribution.yml: Attribution policy / Attribution policy runner",
+            ".github/workflows/ci.yml: dependency-audit",
+            ".github/workflows/ci.yml: packages/evatt / rust (ubuntu-latest)",
+            ".github/workflows/ci.yml: packages/evatt / rust (windows-latest)",
             ".github/workflows/codeql.yml: Analyze Rust",
             ".github/workflows/codeql.yml: codeql-gates",
         ],
@@ -613,6 +624,50 @@ fn exporter_caller_ships_both_commands_and_the_bundle_sources() {
     for binary in ["export-tb", "xero-tb-auth"] {
         assert!(bins.contains(&binary), "{binary}");
     }
+    crate_documents(component, &krate, version);
+}
+
+/// evatt ships one binary on GitHub Releases only, with `publish = false` and no registry.
+#[test]
+fn evatt_caller_ships_the_binary_with_no_registry() {
+    let component = "evatt";
+    let document = yaml_file(&workflows().join(format!("release-{component}.yml")));
+    let push = json!({"push": {"tags": [format!("{component}/v*")]}, "workflow_dispatch": null});
+    assert_eq!(document["on"], push);
+    assert_eq!(document["permissions"], json!({"contents": "read"}));
+    let jobs = document["jobs"].as_object().expect("jobs");
+    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["release"]);
+    let job = &jobs["release"];
+    assert_eq!(
+        job["permissions"],
+        json!({"actions": "read", "attestations": "write", "contents": "write", "id-token": "write"})
+    );
+    let uses = Regex::new(r"^ryanduguid/release-policy/\.github/workflows/release-binary\.yml@[0-9a-f]{40}$").unwrap();
+    assert!(uses.is_match(job["uses"].as_str().expect("uses")));
+    let inputs = &job["with"];
+    assert_eq!(inputs["artifact-stem"], component);
+    assert_eq!(inputs["tag-prefix"], component);
+    assert_eq!(inputs["source-directory"], format!("packages/{component}"));
+    assert_eq!(inputs["binary"], component);
+    assert_eq!(inputs["crate-registry"], "none");
+    assert_eq!(
+        inputs["data-files"],
+        "data/Python-LICENSE.txt\ndata/Rust-COPYRIGHT-library.html\ndata/THIRD-PARTY-LICENSES.txt\ndata/Unicode-LICENSE.txt\n"
+    );
+    assert_eq!(inputs["dry-run"], "${{ github.event_name == 'workflow_dispatch' }}");
+
+    let krate = root().join("packages").join(component);
+    let version = read(&krate.join("VERSION"));
+    let version = version.strip_suffix('\n').expect("one VERSION line");
+    let manifest = toml_file(&krate.join("Cargo.toml"));
+    assert_eq!(manifest["package"]["version"].as_str(), Some(version));
+    assert_eq!(manifest["package"]["publish"].as_bool(), Some(false));
+    let bins = manifest["bin"].as_array().expect("bins");
+    assert!(bins.iter().any(|item| item["name"].as_str() == Some(component)));
+    let exact = Regex::new(r"^\d+\.\d+\.\d+$").unwrap();
+    let toolchain = toml_file(&krate.join("rust-toolchain.toml"));
+    let channel = toolchain["toolchain"]["channel"].as_str().expect("channel");
+    assert!(exact.is_match(channel), "{component}: {channel}");
     crate_documents(component, &krate, version);
 }
 

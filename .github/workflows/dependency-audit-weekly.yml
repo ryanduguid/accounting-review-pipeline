@@ -26,13 +26,13 @@ jobs:
       - name: Install the pinned RustSec audit tool
         id: install-cargo-audit
         continue-on-error: true
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-audit@0.23.0
           fallback: none
       - name: Install the pinned RustSec audit tool (retry)
         if: steps.install-cargo-audit.outcome == 'failure'
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-audit@0.23.0
           fallback: none

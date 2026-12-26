@@ -34,6 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOWS: |
             release-elizabeth-anne-alexander.yml
+            release-evatt.yml
             release-monthly-close-control-plane.yml
             release-review-ready-gate.yml
             release-xero-trial-balance-export.yml

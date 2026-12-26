@@ -2,36 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
-use std::{
-    fs,
-    path::PathBuf,
-    process::Output,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+#[path = "support/temp.rs"]
+mod temp;
+
+use std::{fs, process::Output};
+use temp::TempDir;
 
 #[path = "../../../tests/support/child_profile.rs"]
 mod child_profile;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "mccp-entity-register-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn run_cli(args: &[&str]) -> Output {
     child_profile::command(env!("CARGO_BIN_EXE_close-control"))
@@ -51,7 +29,7 @@ fn cli_entity_register_help_and_pass() {
         include_str!("../src/help/entity-register-help.txt")
     );
     let dir = TempDir::new();
-    let pass_in = dir.0.join("pass.json");
+    let pass_in = dir.join("pass.json");
     let abn_co_spaced = format!("53 004 {} 616", "085");
     let abn_co = format!("53{}616", "004085");
     fs::write(
@@ -67,8 +45,8 @@ fn cli_entity_register_help_and_pass() {
         ),
     )
     .unwrap();
-    let out_json = dir.0.join("workpaper.json");
-    let out_md = dir.0.join("workpaper.md");
+    let out_json = dir.join("workpaper.json");
+    let out_md = dir.join("workpaper.md");
     let res = run_cli(&[
         "entity-register",
         "--input",
@@ -93,7 +71,7 @@ fn cli_entity_register_help_and_pass() {
 #[test]
 fn cli_entity_register_review_redacts_invalid_identifiers() {
     let dir = TempDir::new();
-    let rev_in = dir.0.join("review.json");
+    let rev_in = dir.join("review.json");
     let bad_abn = "80000000002";
     fs::write(
         &rev_in,
@@ -107,8 +85,8 @@ fn cli_entity_register_review_redacts_invalid_identifiers() {
         ),
     )
     .unwrap();
-    let out_json = dir.0.join("rev.json");
-    let out_md = dir.0.join("rev.md");
+    let out_json = dir.join("rev.json");
+    let out_md = dir.join("rev.md");
     let rev = run_cli(&[
         "entity-register",
         "--input",
@@ -133,13 +111,13 @@ fn cli_entity_register_review_redacts_invalid_identifiers() {
 #[test]
 fn cli_entity_register_rejects_pii_and_preserves_outputs() {
     let dir = TempDir::new();
-    let existing_j = dir.0.join("existing.json");
-    let existing_m = dir.0.join("existing.md");
+    let existing_j = dir.join("existing.json");
+    let existing_m = dir.join("existing.md");
     fs::write(&existing_j, "{\"sentinel\":1}\n").unwrap();
     fs::write(&existing_m, "# Sentinel\n").unwrap();
     let tfn_val = format!("{}{}{}", "123", "456", "782");
     let abn_co = format!("53{}616", "004085");
-    let pii_in = dir.0.join("pii.json");
+    let pii_in = dir.join("pii.json");
     fs::write(
         &pii_in,
         format!(
@@ -177,8 +155,8 @@ fn cli_entity_register_rejects_pii_and_preserves_outputs() {
 #[test]
 fn cli_entity_register_sanitises_bad_enum_and_leaves_fresh_output_unwritten() {
     let dir = TempDir::new();
-    let fresh_j = dir.0.join("fresh.json");
-    let bad_enum_in = dir.0.join("bad_enum.json");
+    let fresh_j = dir.join("fresh.json");
+    let bad_enum_in = dir.join("bad_enum.json");
     fs::write(
         &bad_enum_in,
         r#"{"as_of":"2026-06-30","sources":[{"source_id":"src_pms","entities":[{"entity_id":"ENT-001","entity_type":"AliceSecretCo","gst_basis":"cash","bas_frequency":"quarterly"}]},{"source_id":"xero","entities":[]}]}"#,
@@ -200,7 +178,7 @@ fn cli_entity_register_sanitises_bad_enum_and_leaves_fresh_output_unwritten() {
     );
     assert!(!fresh_j.exists());
 
-    let pii_key_in = dir.0.join("pii_key.json");
+    let pii_key_in = dir.join("pii_key.json");
     fs::write(
         &pii_key_in,
         r#"{"as_of":"2026-06-30","Alice_Tax_File_99":1,"sources":[{"source_id":"src_pms","entities":[]},{"source_id":"xero","entities":[]}]}"#,
@@ -225,7 +203,7 @@ fn cli_entity_register_rejects_uncorroborated_overlap_acn() {
     let dir = TempDir::new();
     let acn_ov = format!("{}{}{}", "004", "085", "063");
     let abn_ok = format!("{}{acn_ov}", "26");
-    let standalone = dir.0.join("standalone_overlap.json");
+    let standalone = dir.join("standalone_overlap.json");
     fs::write(
         &standalone,
         format!(
@@ -238,7 +216,7 @@ fn cli_entity_register_rejects_uncorroborated_overlap_acn() {
     assert!(bad.stdout.is_empty());
     assert!(!String::from_utf8(bad.stderr).unwrap().contains(&acn_ov));
 
-    let corrob = dir.0.join("corrob_overlap.json");
+    let corrob = dir.join("corrob_overlap.json");
     fs::write(
         &corrob,
         format!(
