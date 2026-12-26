@@ -54,38 +54,60 @@ pub fn declared_fixture(path: &Path) -> Result<PathBuf> {
     })
 }
 
-fn read_rows(path: &Path) -> Result<Vec<Vec<String>>> {
-    let bytes = std::fs::read(path)
-        .map_err(|_| Failure::message("error: fabricated CSV cannot be read"))?;
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| Failure::message("error: fabricated CSV is not UTF-8"))?;
-    let mut reader = pycsv::DictReader::new(text)
-        .map_err(|_| Failure::message("error: malformed fabricated CSV"))?;
+struct CsvErrors {
+    malformed: &'static str,
+    header: &'static str,
+    extra: &'static str,
+    missing: &'static str,
+}
+
+const FIXTURE_ERRORS: CsvErrors = CsvErrors {
+    malformed: "error: malformed fabricated CSV",
+    header: "error: fixture does not have the exact exporter header",
+    extra: "error: fabricated CSV has extra cells",
+    missing: "error: fabricated CSV has missing cells",
+};
+
+const SAMPLE_ERRORS: CsvErrors = CsvErrors {
+    malformed: "the fabricated sample has malformed CSV",
+    header: "the fabricated sample has unexpected columns",
+    extra: "the fabricated sample has extra cells",
+    missing: "the fabricated sample has missing cells",
+};
+
+fn parse_rows(text: &str, err: &CsvErrors) -> Result<(usize, Vec<Vec<String>>)> {
+    let mut reader = pycsv::DictReader::new(text).map_err(|_| Failure::message(err.malformed))?;
+    let columns = reader.fieldnames.as_ref().map_or(0, Vec::len);
     if reader
         .fieldnames
         .as_ref()
         .is_none_or(|fields| fields.iter().map(String::as_str).ne(report::COLUMNS))
     {
-        return Err(Failure::message(
-            "error: fixture does not have the exact exporter header",
-        ));
+        return Err(Failure::message(err.header));
     }
     let rows = reader
         .by_ref()
         .map(|row| {
-            let row = row.map_err(|_| Failure::message("error: malformed fabricated CSV"))?;
+            let row = row.map_err(|_| Failure::message(err.malformed))?;
             if row.has_extra {
-                return Err(Failure::message("error: fabricated CSV has extra cells"));
+                return Err(Failure::message(err.extra));
             }
             row.values
                 .into_iter()
-                .map(|v| {
-                    v.ok_or_else(|| Failure::message("error: fabricated CSV has missing cells"))
-                })
+                .map(|v| v.ok_or_else(|| Failure::message(err.missing)))
                 .collect::<Result<Vec<_>>>()
         })
         .collect::<Result<Vec<_>>>()?;
+    Ok((columns, rows))
+}
+
+fn read_rows(path: &Path) -> Result<Vec<Vec<String>>> {
+    let bytes = std::fs::read(path)
+        .map_err(|_| Failure::message("error: fabricated CSV cannot be read"))?;
+    let body = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let text = std::str::from_utf8(body)
+        .map_err(|_| Failure::message("error: fabricated CSV is not UTF-8"))?;
+    let (_, rows) = parse_rows(text, &FIXTURE_ERRORS)?;
     if rows.is_empty() {
         return Err(Failure::message("error: fixture has no account rows"));
     }
@@ -121,39 +143,8 @@ pub struct Summary {
     pub movement: String,
     pub ytd: String,
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "summarises the fabricated sample in one pass"
-)]
 pub fn summary(text: &str) -> Result<Summary> {
-    let mut reader = pycsv::DictReader::new(text.trim_start_matches('\u{feff}'))
-        .map_err(|_| Failure::message("the fabricated sample has malformed CSV"))?;
-    let columns = reader.fieldnames.as_ref().map_or(0, Vec::len);
-    if reader
-        .fieldnames
-        .as_ref()
-        .is_none_or(|fields| fields.iter().map(String::as_str).ne(report::COLUMNS))
-    {
-        return Err(Failure::message(
-            "the fabricated sample has unexpected columns",
-        ));
-    }
-    let rows = reader
-        .by_ref()
-        .map(|row| {
-            let row =
-                row.map_err(|_| Failure::message("the fabricated sample has malformed CSV"))?;
-            if row.has_extra {
-                return Err(Failure::message("the fabricated sample has extra cells"));
-            }
-            row.values
-                .into_iter()
-                .map(|value| {
-                    value.ok_or_else(|| Failure::message("the fabricated sample has missing cells"))
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let (columns, rows) = parse_rows(text.trim_start_matches('\u{feff}'), &SAMPLE_ERRORS)?;
     let (first, rest) = rows
         .split_first()
         .ok_or_else(|| Failure::message("the fabricated sample has no account rows"))?;

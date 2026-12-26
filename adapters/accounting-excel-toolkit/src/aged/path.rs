@@ -7,35 +7,25 @@
 use std::ffi::OsString;
 use std::{
     ffi::OsStr,
-    io,
     path::{Path, PathBuf},
 };
 #[derive(Debug)]
 pub enum ResolveError {
-    /// `FileNotFoundError` from a strict resolve.
-    NotFound,
-    /// Any other `OSError` or `ValueError` (embedded NUL, invalid name).
+    /// Embedded NUL or other invalid path error.
     Unusable,
 }
 
-/// `Path(path).resolve(strict=strict)`.
-pub fn resolve(path: &Path, strict: bool) -> Result<PathBuf, ResolveError> {
+/// `Path(path).resolve(strict=False)`.
+pub fn resolve(path: &Path) -> Result<PathBuf, ResolveError> {
     if path.as_os_str().to_string_lossy().contains('\0') {
         return Err(ResolveError::Unusable);
     }
     let absolute = std::path::absolute(path).map_err(|_| ResolveError::Unusable)?;
-    resolve_absolute(&absolute, strict)
+    Ok(resolve_absolute(&absolute))
 }
 
 #[cfg(windows)]
-fn resolve_absolute(path: &Path, strict: bool) -> Result<PathBuf, ResolveError> {
-    // ntpath.realpath: normpath (std::path::absolute already did it), then the
-    // final path of the longest existing prefix with the missing tail appended.
-    if strict {
-        return std::fs::canonicalize(path)
-            .map(strip_verbatim)
-            .map_err(|e| classify(&e));
-    }
+fn resolve_absolute(path: &Path) -> PathBuf {
     // _getfinalpathname_nonstrict: when Windows cannot resolve a prefix, follow
     // a link by reading it (as _readlink_deep does), else drop to the parent.
     let mut current = path.to_path_buf();
@@ -51,10 +41,10 @@ fn resolve_absolute(path: &Path, strict: bool) -> Result<PathBuf, ResolveError> 
             for name in tail.iter().rev() {
                 result.push(name);
             }
-            return Ok(result);
+            return result;
         }
         let Some(name) = current.file_name().map(|n| n.to_owned()) else {
-            return Ok(path.to_path_buf());
+            return path.to_path_buf();
         };
         tail.push(name);
         current.pop();
@@ -111,7 +101,6 @@ struct RealPath {
     current: Vec<u8>,
     /// Symlink paths and their fully resolved targets (`None` while resolving).
     seen: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
-    strict: bool,
 }
 
 #[cfg(not(windows))]
@@ -129,14 +118,14 @@ impl RealPath {
             .extend(parts.into_iter().rev().map(|p| Some(p.to_vec())));
     }
 
-    fn step(&mut self, name: &[u8]) -> Result<(), ResolveError> {
+    fn step(&mut self, name: &[u8]) {
         if name.is_empty() || name == b"." {
-            return Ok(());
+            return;
         }
         if name == b".." {
             let cut = self.current.iter().rposition(|&b| b == b'/').unwrap_or(0);
             self.current.truncate(cut.max(1));
-            return Ok(());
+            return;
         }
         let mut newpath = self.current.clone();
         if newpath != b"/" {
@@ -145,23 +134,18 @@ impl RealPath {
         newpath.extend_from_slice(name);
         let target = match std::fs::symlink_metadata(os_path(&newpath)) {
             Ok(meta) if !meta.file_type().is_symlink() => {
-                if self.strict && self.part_count > 0 && !meta.is_dir() {
-                    // ENOTDIR: an OSError other than FileNotFoundError.
-                    return Err(ResolveError::Unusable);
-                }
                 self.current = newpath;
-                return Ok(());
+                return;
             }
             Ok(_) => match self.seen.get(&newpath) {
                 Some(Some(resolved)) => {
                     self.current = resolved.clone();
-                    return Ok(());
+                    return;
                 }
-                // A symlink loop: ELOOP when strict, else the link path itself.
-                Some(None) if self.strict => return Err(ResolveError::Unusable),
+                // A symlink loop keeps the link path itself.
                 Some(None) => {
                     self.current = newpath;
-                    return Ok(());
+                    return;
                 }
                 None => std::fs::read_link(os_path(&newpath)),
             },
@@ -170,10 +154,8 @@ impl RealPath {
         match target {
             Ok(target) => self.follow(newpath, &target),
             // Non-strict realpath ignores every OSError and keeps the name.
-            Err(error) if self.strict => return Err(classify(&error)),
             Err(_) => self.current = newpath,
         }
-        Ok(())
     }
 
     /// Queue a symlink's target, marking the link to record where it resolved.
@@ -191,7 +173,7 @@ impl RealPath {
 }
 
 #[cfg(not(windows))]
-fn resolve_absolute(path: &Path, strict: bool) -> Result<PathBuf, ResolveError> {
+fn resolve_absolute(path: &Path) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     let filename = path.as_os_str().as_bytes();
     // pathlib's str(path) never ends in a separator.
@@ -202,7 +184,6 @@ fn resolve_absolute(path: &Path, strict: bool) -> Result<PathBuf, ResolveError> 
         part_count: 0,
         current: b"/".to_vec(),
         seen: std::collections::HashMap::new(),
-        strict,
     };
     walk.push_parts(trimmed);
     while walk.part_count > 0 {
@@ -216,17 +197,9 @@ fn resolve_absolute(path: &Path, strict: bool) -> Result<PathBuf, ResolveError> 
             continue;
         };
         walk.part_count -= 1;
-        walk.step(&name)?;
+        walk.step(&name);
     }
-    Ok(os_path(&walk.current))
-}
-
-fn classify(error: &io::Error) -> ResolveError {
-    if error.kind() == io::ErrorKind::NotFound {
-        ResolveError::NotFound
-    } else {
-        ResolveError::Unusable
-    }
+    os_path(&walk.current)
 }
 
 /// The key pathlib compares a path part by: the exact OS string on POSIX,
@@ -293,36 +266,18 @@ mod tests {
     }
 
     #[test]
-    fn strict_resolution_distinguishes_missing_files_and_invalid_names() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let file = root.join("Cargo.toml");
-        assert!(resolve(&file, true).unwrap().is_file());
-        let missing = root.join(format!("fabricated-missing-path-{}", std::process::id()));
-        assert!(!missing.exists());
+    fn resolution_rejects_embedded_nul_and_resolves_existing_file() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(resolve(&file).unwrap().is_file());
         assert!(matches!(
-            resolve(&missing, true),
-            Err(ResolveError::NotFound)
-        ));
-        for strict in [false, true] {
-            assert!(matches!(
-                resolve(Path::new("fabricated\0name"), strict),
-                Err(ResolveError::Unusable)
-            ));
-        }
-    }
-
-    #[test]
-    fn strict_resolution_reports_an_overlong_name_as_unusable() {
-        let overlong = Path::new(env!("CARGO_MANIFEST_DIR")).join("n".repeat(300));
-        assert!(matches!(
-            resolve(&overlong, true),
+            resolve(Path::new("fabricated\0name")),
             Err(ResolveError::Unusable)
         ));
     }
 
     #[cfg(unix)]
     #[test]
-    fn real_paths_follow_repeated_aliases_and_classify_cycles_and_non_directories() {
+    fn real_paths_follow_repeated_aliases_cycles_and_dangling_links() {
         use std::os::unix::fs::symlink;
         let fixture = Fixture::new();
         let root = &fixture.root;
@@ -331,32 +286,15 @@ mod tests {
         symlink("real", root.join("alias")).unwrap();
         symlink("loop", root.join("loop")).unwrap();
         symlink("missing", root.join("dangling")).unwrap();
-        for strict in [false, true] {
-            assert_eq!(
-                resolve(&root.join("alias/../alias/file"), strict).unwrap(),
-                root.join("real/file")
-            );
-        }
         assert_eq!(
-            resolve(&root.join("loop"), false).unwrap(),
-            root.join("loop")
+            resolve(&root.join("alias/../alias/file")).unwrap(),
+            root.join("real/file")
         );
-        assert!(matches!(
-            resolve(&root.join("loop"), true),
-            Err(ResolveError::Unusable)
-        ));
-        assert!(matches!(
-            resolve(&root.join("real/file/child"), true),
-            Err(ResolveError::Unusable)
-        ));
+        assert_eq!(resolve(&root.join("loop")).unwrap(), root.join("loop"));
         assert_eq!(
-            resolve(&root.join("dangling"), false).unwrap(),
+            resolve(&root.join("dangling")).unwrap(),
             root.join("missing")
         );
-        assert!(matches!(
-            resolve(&root.join("dangling"), true),
-            Err(ResolveError::NotFound)
-        ));
         // Dropping the fixture leaves a symlink swapped in for its root, and the target, alone.
         let link = fixture.root.clone();
         let target = PathBuf::from(format!("{}-target", link.display()));

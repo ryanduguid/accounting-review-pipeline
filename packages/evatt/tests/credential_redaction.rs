@@ -127,18 +127,23 @@ fn hook_mask_tool_result_redacts_credentials_one_way_and_never_stores_them_in_se
     }
 }
 
-#[test]
-fn triage_output_never_leaks_credentials() {
+fn git_temp_dir() -> TempDir {
     let dir = TempDir::new().unwrap();
-    let root = dir.path();
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q"])
-            .current_dir(root)
+            .current_dir(dir.path())
             .status()
             .unwrap()
             .success()
     );
+    dir
+}
+
+#[test]
+fn triage_output_never_leaks_credentials() {
+    let dir = git_temp_dir();
+    let root = dir.path();
     fs::write(
         root.join(".gitignore"),
         "entities.json\n*.triage.md\n*.disclosure.json\n",
@@ -153,23 +158,14 @@ fn triage_output_never_leaks_credentials() {
     .unwrap();
     let out_path = root.join("out.md");
     let triage_path = root.join("out.md.triage.md");
-
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let code = cli::main(
-        &[
-            "redact".into(),
-            "--in".into(),
-            input_path.to_string_lossy().into_owned(),
-            "--map".into(),
-            root.join("entities.json").to_string_lossy().into_owned(),
-            "--out".into(),
-            out_path.to_string_lossy().into_owned(),
-        ],
-        &mut stdout,
-        &mut stderr,
+    let (in_s, map_s, out_s) = (
+        input_path.to_string_lossy(),
+        root.join("entities.json").to_string_lossy().into_owned(),
+        out_path.to_string_lossy(),
     );
-    assert_eq!(code, 2, "stderr: {}", String::from_utf8_lossy(&stderr));
+
+    let (code, _, stderr) = run_cli(&["redact", "--in", &in_s, "--map", &map_s, "--out", &out_s]);
+    assert_eq!(code, 2, "stderr: {stderr}");
     let triage = fs::read_to_string(&triage_path).unwrap();
     assert!(!triage.contains(GITHUB_TOKEN), "triage leaked token:\n{triage}");
     assert!(triage.contains("[REDACTED credential 1]"), "{triage}");
@@ -177,39 +173,18 @@ fn triage_output_never_leaks_credentials() {
 
 #[test]
 fn hook_failure_writes_no_unredacted_result_to_stdout() {
-    let dir = TempDir::new().unwrap();
+    let dir = git_temp_dir();
     let root = dir.path();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(root)
-            .status()
-            .unwrap()
-            .success()
-    );
     // Deliberately do NOT gitignore session.json so hook post-tool fails closed.
     let session = root.join("session.json");
     let input_path = root.join("result.txt");
     fs::write(&input_path, format!("TFN 123 456 782 secret={STRIPE_KEY}\n")).unwrap();
+    let (session_s, in_s) = (session.to_string_lossy(), input_path.to_string_lossy());
 
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let code = cli::main(
-        &[
-            "hook".into(),
-            "post-tool".into(),
-            "--session".into(),
-            session.to_string_lossy().into_owned(),
-            "--in".into(),
-            input_path.to_string_lossy().into_owned(),
-        ],
-        &mut stdout,
-        &mut stderr,
-    );
+    let (code, stdout, stderr) = run_cli(&["hook", "post-tool", "--session", &session_s, "--in", &in_s]);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "failed hook wrote to stdout");
-    let err = String::from_utf8_lossy(&stderr);
-    assert!(!err.contains(STRIPE_KEY), "stderr leaked synthetic secret");
+    assert!(!stderr.contains(STRIPE_KEY), "stderr leaked synthetic secret");
 }
 
 fn run_cli(args: &[&str]) -> (i32, String, String) {
@@ -225,16 +200,8 @@ fn run_cli(args: &[&str]) -> (i32, String, String) {
 
 #[test]
 fn cli_errors_collisions_and_stdout_paths_redact_credentials() {
-    let dir = TempDir::new().unwrap();
+    let dir = git_temp_dir();
     let root = dir.path();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(root)
-            .status()
-            .unwrap()
-            .success()
-    );
     fs::write(root.join(".gitignore"), "entities.json\n*.triage.md\n").unwrap();
     let map_path = root.join("entities.json");
     fs::write(&map_path, "{\"schema_version\": 1, \"entries\": []}\n").unwrap();

@@ -558,7 +558,7 @@ fn parse_command(prog: &str, args: &[String], extras: &mut Vec<String>) -> Resul
                                 ),
                             ));
                         }
-                        return Err(Exit::Help(format!("{}\n", crate::disclosure::VERSION)));
+                        return Err(Exit::Help(format!("evatt {}\n", crate::disclosure::VERSION)));
                     }
                     help_or_error(flag, explicit).map_err(|m| main_exit(prog, m))?;
                     return Err(Exit::Help(main_help(prog, argtheme::theme(Stream::Stdout))));

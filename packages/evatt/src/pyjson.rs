@@ -8,10 +8,8 @@
 //! Copied from elizabeth-anne-alexander/src/pyjson.rs; adapted for evatt
 //! plain map loads versus strict disclosure loads, retaining lone surrogates.
 
-use std::cmp::Ordering;
-
 use num_bigint::BigInt;
-use num_traits::{FromPrimitive, ToPrimitive};
+use num_traits::FromPrimitive;
 
 /// A Python `str`: Unicode code points, possibly including lone surrogates.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -478,13 +476,7 @@ impl<'a> Parser<'a> {
                 }
                 idx = self.skip_ws(idx + 1);
                 let (value, next) = self.value(idx)?;
-                if !self.unique
-                    && let Some((_, old)) = pairs.iter_mut().find(|(old, _)| old == &key)
-                {
-                    *old = value;
-                } else {
-                    pairs.push((key, value));
-                }
+                pairs.push((key, value));
                 idx = self.skip_ws(next);
                 match self.at(idx).and_then(char::from_u32) {
                     Some('}') => break,
@@ -494,14 +486,44 @@ impl<'a> Parser<'a> {
             }
         }
         // The hook runs once the object is complete, before parsing continues.
-        let mut seen = std::collections::HashSet::new();
-        for (key, _) in &pairs {
-            if !seen.insert(key) {
-                return Err(LoadError::DuplicateKey(key.clone()));
+        if self.unique {
+            let mut seen = std::collections::HashSet::with_capacity(pairs.len());
+            for (key, _) in &pairs {
+                if !seen.insert(key) {
+                    return Err(LoadError::DuplicateKey(key.clone()));
+                }
             }
+        } else {
+            pairs = dedupe_pairs(pairs);
         }
         Ok((Json::Object(pairs), idx + 1))
     }
+}
+
+/// Keeps each key's first position and last value, matching Python `dict`.
+fn dedupe_pairs(mut pairs: Vec<(PyStr, Json)>) -> Vec<(PyStr, Json)> {
+    let mut positions = std::collections::HashMap::with_capacity(pairs.len());
+    let mut updates = Vec::new();
+    for (index, (key, _)) in pairs.iter().enumerate() {
+        if let Some(&first) = positions.get(key) {
+            updates.push((first, index));
+        } else {
+            positions.insert(key, index);
+        }
+    }
+    if updates.is_empty() {
+        return pairs;
+    }
+    drop(positions);
+    let mut keep = vec![true; pairs.len()];
+    for (first, later) in updates {
+        let value = std::mem::replace(&mut pairs[later].1, Json::Null);
+        pairs[first].1 = value;
+        keep[later] = false;
+    }
+    let mut keep = keep.into_iter();
+    pairs.retain(|_| keep.next() == Some(true));
+    pairs
 }
 
 fn shortest_half_even(value: f64, digits: String, scale: i32) -> String {
@@ -706,38 +728,8 @@ fn pretty_with(value: &Json, sort: bool) -> String {
     out
 }
 
-/// Ordering for `max_results` style bounds on a parsed integer.
-pub fn int_cmp(value: &BigInt, bound: i64) -> Ordering {
-    value.to_i64().map_or_else(
-        || {
-            if value.sign() == num_bigint::Sign::Minus {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            }
-        },
-        |v| v.cmp(&bound),
-    )
-}
-
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn integer_bounds_preserve_precision_beyond_i64() {
-        for (source, bound, expected) in [
-            ("-9223372036854775809", i64::MIN, Ordering::Less),
-            ("-9223372036854775808", i64::MIN, Ordering::Equal),
-            ("9223372036854775807", i64::MAX, Ordering::Equal),
-            ("9223372036854775808", i64::MAX, Ordering::Greater),
-            ("-1", 0, Ordering::Less),
-            ("0", 0, Ordering::Equal),
-            ("1", 0, Ordering::Greater),
-        ] {
-            let value = loads(source).unwrap();
-            assert_eq!(int_cmp(value.as_plain_int().unwrap(), bound), expected, "{source}");
-        }
-    }
 
     #[test]
     fn object_lookup_preserves_present_null_and_rejects_nonobjects() {
@@ -889,7 +881,11 @@ mod tests {
 
     #[test]
     fn plain_maps_replace_duplicate_values_without_reordering_keys() {
-        for text in [r#"{"a":1,"b":2,"a":3}"#, r#"{"a":1,"b":2,"\u0061":3}"#] {
+        for text in [
+            r#"{"a":1,"b":2,"a":3}"#,
+            r#"{"a":1,"b":2,"\u0061":3}"#,
+            r#"{"a":1,"b":2,"a":9,"\u0061":3}"#,
+        ] {
             let value = loads_plain(text).unwrap();
             assert_eq!(pretty_ordered(&value), "{\n  \"a\": 3,\n  \"b\": 2\n}");
             assert_eq!(
@@ -897,6 +893,18 @@ mod tests {
                 LoadError::DuplicateKey(PyStr::from("a"))
             );
         }
+        let mut members: Vec<String> = (0..20_000).map(|i| format!("\"k{i}\":{i}")).collect();
+        let unique = format!("{{{}}}", members.join(","));
+        assert!(matches!(loads_plain(&unique), Ok(Json::Object(pairs)) if pairs.len() == 20_000));
+        members.push("\"k0\":99999".into());
+        let with_dup = format!("{{{}}}", members.join(","));
+        assert!(matches!(
+            loads_plain(&with_dup),
+            Ok(Json::Object(pairs))
+                if pairs.len() == 20_000
+                    && pairs[0].0.is("k0")
+                    && pairs[0].1.as_plain_int() == Some(&BigInt::from(99_999))
+        ));
     }
 
     #[test]

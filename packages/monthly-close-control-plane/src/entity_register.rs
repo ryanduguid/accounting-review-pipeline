@@ -374,9 +374,9 @@ pub(crate) fn has_bsb_pattern(value: &str) -> bool {
     })
 }
 
-fn screen_ascii_safe(text: &str, field: &str) -> Result<()> {
+pub(crate) fn screen_ascii_safe(text: &str, field: &str, max_len: usize) -> Result<()> {
     let ok = !text.is_empty()
-        && text.len() <= 64
+        && text.len() <= max_len
         && text.is_ascii()
         && !text.bytes().any(|b| b < 0x20 || b == 0x7f)
         && !text.contains('@')
@@ -388,7 +388,7 @@ fn screen_ascii_safe(text: &str, field: &str) -> Result<()> {
 }
 
 fn screen_token_string(text: &str, field: &str) -> Result<()> {
-    screen_ascii_safe(text, field)?;
+    screen_ascii_safe(text, field, 64)?;
     let allow = text
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
@@ -427,7 +427,7 @@ fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
                 .ok_or("entity-register input contains invalid UTF-8 surrogate")?;
             let (field, schema_typed) = static_schema_label(parent_key);
             if schema_typed {
-                screen_ascii_safe(&text, field)?;
+                screen_ascii_safe(&text, field, 64)?;
             } else {
                 screen_token_string(&text, field)?;
             }

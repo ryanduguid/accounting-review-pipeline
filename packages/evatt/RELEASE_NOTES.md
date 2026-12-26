@@ -1,12 +1,14 @@
-# v1.0.0 (unreleased)
+# v1.0.0
 
 - New `hook post-tool` and `hook pre-tool` mask TFNs, ABNs, ACNs and Medicare
   numbers (labelled, or passing their check digit) in tool results and restore them in tool arguments,
   through an owner-only, git-ignored session map ('Hook mode' in the README).
 - evatt is a standalone Rust binary, built with `cargo build --locked --release`.
   It uses local files and git only, with no installed Python and no dependency
-  its network denylist names. The Python release caller has been removed; a Rust release path
-  must be approved before 1.0.0 can be released.
+  its network denylist names. `release-evatt.yml` calls Release Policy's
+  `release-binary.yml` with `crate-registry: none` to publish signed GitHub
+  Release binaries for Linux, macOS and Windows (`x86_64` and `arm64`) with
+  nothing published to crates.io or PyPI.
 - The command names, flags, abbreviations, help, exit codes, redacted documents,
   manifests, triage files and disclosure records retain the Python 0.2.0 CLI
   contract. The compatibility reference is CPython 3.14.8 and Unicode 16.0.0.
@@ -22,8 +24,10 @@
 
 Deliberate differences:
 
-- `--version` and newly written disclosure records carry `1.0.0`. A record
-  carrying `0.2.0` therefore fails `disclosure-check` under 1.0.0.
+- `--version` prints `evatt 1.0.0` (matching the release smoke check and the
+  other Rust binaries in this repository; Python 0.2.0 printed bare `0.2.0`).
+  Newly written disclosure records carry `1.0.0`, so a record carrying `0.2.0`
+  fails `disclosure-check` under 1.0.0.
 - The Python import API is removed, including `entities.save`, `entities.assign`
   and the public disclosure functions. evatt never writes a map or a map
   temporary. The `disclosure-record` and `disclosure-check` algorithms remain

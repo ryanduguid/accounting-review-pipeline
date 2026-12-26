@@ -86,25 +86,33 @@ Public Sub CompareKeyedRanges( _
     ws.Range("A1:D1").Value = Array("Key", "Side A", "Side B", "Difference")
     ws.Range("A1:D1").Font.Bold = True
 
-    Dim outRow As Long
-    outRow = 2
+    Dim maxRows As Long
+    maxRows = dictA.Count + dictB.Count
+    Dim outData() As Variant
+    If maxRows > 0 Then
+        ReDim outData(1 To maxRows, 1 To 4)
+    End If
 
-    Dim k As Variant, amtA As Double, amtB As Double, diff As Double
+    Dim n As Long
+    n = 0
+
+    Dim k As Variant, amtA As Double, amtB As Double, diff As Double, inB As Boolean
     ' Keys in A (matched and A-only)
     For Each k In dictA.Keys
         amtA = dictA(k)
-        amtB = 0#
-        If dictB.Exists(k) Then amtB = dictB(k)
+        inB = dictB.Exists(k)
+        If inB Then
+            amtB = dictB(k)
+        Else
+            amtB = 0#
+        End If
         diff = amtA - amtB
         If Abs(diff) > tolerance Then
-            ' Text format BEFORE the write - .Value into a General cell
-            ' re-parses "001234" to 1234 and "3-10" to a date
-            ws.Cells(outRow, 1).NumberFormat = "@"
-            ws.Cells(outRow, 1).Value = k
-            ws.Cells(outRow, 2).Value = amtA
-            If dictB.Exists(k) Then ws.Cells(outRow, 3).Value = amtB
-            ws.Cells(outRow, 4).Value = diff
-            outRow = outRow + 1
+            n = n + 1
+            outData(n, 1) = k
+            outData(n, 2) = amtA
+            If inB Then outData(n, 3) = amtB
+            outData(n, 4) = diff
         End If
     Next k
     ' Keys only in B
@@ -112,18 +120,24 @@ Public Sub CompareKeyedRanges( _
         If Not dictA.Exists(k) Then
             amtB = dictB(k)
             If Abs(amtB) > tolerance Then
-                ws.Cells(outRow, 1).NumberFormat = "@"
-                ws.Cells(outRow, 1).Value = k
-                ws.Cells(outRow, 3).Value = amtB
-                ws.Cells(outRow, 4).Value = -amtB
-                outRow = outRow + 1
+                n = n + 1
+                outData(n, 1) = k
+                outData(n, 3) = amtB
+                outData(n, 4) = -amtB
             End If
         End If
     Next k
 
+    Dim outRow As Long
+    outRow = 2 + n
+
     ' A clean recon leaves outRow = 2 - the reversed corner pair would then
     ' normalise to the B1:D2 bounding box and format the header row.
-    If outRow > 2 Then
+    If n > 0 Then
+        ' Text format BEFORE the write - .Value into a General cell
+        ' re-parses "001234" to 1234 and "3-10" to a date
+        ws.Cells(2, 1).Resize(n, 1).NumberFormat = "@"
+        ws.Cells(2, 1).Resize(n, 4).Value = outData
         ws.Range(ws.Cells(2, 2), ws.Cells(outRow - 1, 4)).NumberFormat = ACCOUNTING_NUMBER_FORMAT
     End If
     ws.Columns("A:D").AutoFit
@@ -312,9 +326,8 @@ Private Function SumByKey(ByVal source As Range, ByRef skippedRows As Long) As O
         Err.Raise 5, , "Range needs at least two columns (key, amount)."
     End If
 
-    ' Bound the loop to the used range - a whole-column selection (A:B) is
-    ' 1,048,576 rows and two COM reads per row, which freezes Excel for
-    ' minutes. Rows only; column geometry stays exactly as passed.
+    ' Bound the read to the used range - a whole-column selection (A:B) is
+    ' 1,048,576 rows. Rows only; column geometry stays exactly as passed.
     Dim used As Range, lastR As Long
     Set used = Intersect(source, source.Worksheet.UsedRange)
     If used Is Nothing Then
@@ -323,24 +336,33 @@ Private Function SumByKey(ByVal source As Range, ByRef skippedRows As Long) As O
     End If
     lastR = used.Row + used.Rows.Count - source.Row
 
+    ' Bulk-read both columns into a 1-based 2D Variant array (lastR x 2) in
+    ' one COM call instead of two COM calls per row.
+    Dim data As Variant
+    data = source.Resize(lastR, 2).Value
+
     Dim r As Long, k As String, keyVal As Variant, v As Variant
     For r = 1 To lastR
-        keyVal = source.Cells(r, 1).Value
-        v = source.Cells(r, 2).Value
+        keyVal = data(r, 1)
+        v = data(r, 2)
         If IsError(keyVal) Or IsError(v) Then
             skippedRows = skippedRows + 1
         Else
-            ' Trim$ only sees plain spaces - a non-breaking space, tab or
-            ' line break pasted in with a key leaves it looking identical to
-            ' a clean one and matching nothing.
-            k = CStr(keyVal)
-            k = Replace$(k, ChrW$(160), " ")
-            k = Replace$(k, vbTab, " ")
-            k = Replace$(k, vbCrLf, " ")
-            k = Replace$(k, vbCr, " ")
-            k = Replace$(k, vbLf, " ")
-            k = Replace$(k, ChrW$(8203), "")
-            k = Trim$(k)
+            If IsEmpty(keyVal) Then
+                k = ""
+            Else
+                ' Trim$ only sees plain spaces - a non-breaking space, tab or
+                ' line break pasted in with a key leaves it looking identical to
+                ' a clean one and matching nothing.
+                k = CStr(keyVal)
+                k = Replace$(k, ChrW$(160), " ")
+                k = Replace$(k, vbTab, " ")
+                k = Replace$(k, vbCrLf, " ")
+                k = Replace$(k, vbCr, " ")
+                k = Replace$(k, vbLf, " ")
+                k = Replace$(k, ChrW$(8203), "")
+                k = Trim$(k)
+            End If
             ' Not IsEmpty guards the VBA trap IsNumeric(Empty) = True - a
             ' blank amount must count as skipped, not sum as a silent zero.
             ' VarType guards the sibling trap IsNumeric(True) = True with
