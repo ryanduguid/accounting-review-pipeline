@@ -33,7 +33,7 @@ bash:
 
 ```bash
 base=https://raw.githubusercontent.com/ryanduguid/accounting-review-pipeline/95030019c1d61aca21502956eadfb6f3678681a3/packages/monthly-close-control-plane/examples
-for f in current_trial_balance.csv prior_trial_balance.csv account_mapping.csv subledger_balances.csv; do curl -fsSLO "$base/$f"; done
+curl --retry 3 --fail-early -fsSLO "$base/{current_trial_balance,prior_trial_balance,account_mapping,subledger_balances}.csv"
 ```
 
 ## 2. Run the review
