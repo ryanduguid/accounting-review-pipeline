@@ -624,7 +624,7 @@ mod tests {
     #[test]
     fn a_record_that_cannot_be_read_is_refused() {
         let directory = tempfile::tempdir().unwrap();
-        let record = directory.path().join("record.json");
+        let record = resolve(directory.path()).unwrap().join("record.json");
         std::fs::write(&record, b"{}").unwrap();
         let _hook = crate::faults::install(crate::faults::failing("record_read"));
         assert_eq!(record_read(&record).unwrap_err(), "injected");
@@ -720,7 +720,13 @@ mod tests {
         } else {
             let dirs = which_dirs(Some(OsString::from("/a::/b")));
             assert_eq!(dirs, ["/a", "", "/b"].map(PathBuf::from));
-            // glibc's CS_PATH, which os.confstr returns.
+            // POSIX CS_PATH returned by confstr(3): macOS includes sbin and lists /usr/bin first.
+            #[cfg(target_os = "macos")]
+            assert_eq!(
+                which_dirs(None),
+                ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from)
+            );
+            #[cfg(not(target_os = "macos"))]
             assert_eq!(which_dirs(None), ["/bin", "/usr/bin"].map(PathBuf::from));
             assert_eq!(which_names(Some(".EXE".into())), ["git"]);
         }
