@@ -353,6 +353,46 @@ fn source_safe(
     }
     Ok(())
 }
+fn audit_log_safe<'a>(
+    log: &Path,
+    pack: &Path,
+    inputs: impl Iterator<Item = (&'static str, &'a Path)>,
+) -> crate::Result<()> {
+    let identity = |path: &Path| match pypath::file_id(path) {
+        Ok(id) => Ok(Some(id)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot check --audit-log for input overlap: {e}")),
+    };
+    let log_id = identity(log)?;
+    let resolved = resolve_input_child(log)?;
+    let check = |flag: &str, input: &Path| {
+        // Compare names for absent optional inputs and file IDs for hard links.
+        if pypath::same_path(&resolved, &resolve_input_child(input)?)
+            || (log_id.is_some() && log_id == identity(input)?)
+        {
+            return Err(format!("--audit-log must be separate from {flag}"));
+        }
+        Ok(())
+    };
+    for (flag, input) in inputs {
+        check(flag, input)?;
+    }
+    // A self-review may name any top-level file as supporting evidence.
+    // Even creating a missing file can change the next review's verdict.
+    let root = resolve_input_child(pack)?;
+    if resolved
+        .parent()
+        .is_some_and(|p| pypath::same_path(p, &root))
+    {
+        return Err("--audit-log must be separate from --pack inputs".into());
+    }
+    let listing_error = |e| format!("cannot check --audit-log against --pack inputs: {e}");
+    for entry in fs::read_dir(pack).map_err(listing_error)? {
+        check("--pack inputs", &entry.map_err(listing_error)?.path())?;
+    }
+    Ok(())
+}
+
 /// The key and entity of the gate's audit line, settled before publication so
 /// that a run which cannot be audited publishes nothing.
 fn audit_identity(
@@ -423,13 +463,23 @@ fn gate(args: &Arguments) -> i32 {
         .values
         .contains_key("--audit-key-file")
         .then(|| args.path("--audit-key-file"));
-    for (flag, path) in std::iter::once(("--pack", &pack_dir))
-        .chain(note.iter().map(|p| ("--review-note", p)))
+    let inputs = note
+        .iter()
+        .map(|p| ("--review-note", p))
         .chain(args.documents.iter().map(|p| ("--document", p)))
         .chain(exc_ledger.iter().map(|p| ("--exception-ledger", p)))
         .chain(keyring_path.iter().map(|p| ("--keyring", p)))
-        .chain(audit_log_path.iter().map(|p| ("--audit-log", p)))
         .chain(audit_key_path.iter().map(|p| ("--audit-key-file", p)))
+        .map(|(flag, path)| (flag, path.as_path()));
+    if let Some(log) = &audit_log_path
+        && let Err(e) = audit_log_safe(log, &pack_dir, inputs.clone())
+    {
+        crate::errln!("review-ready: output error: {e}");
+        return 1;
+    }
+    for (flag, path) in std::iter::once(("--pack", pack_dir.as_path()))
+        .chain(inputs)
+        .chain(audit_log_path.iter().map(|p| ("--audit-log", p.as_path())))
     {
         if let Err(e) = source_safe(flag, path, &output, &destinations) {
             crate::errln!("{e}");
