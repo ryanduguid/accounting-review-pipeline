@@ -19,8 +19,6 @@ serde_json = { version = "1.0.154", optional = true }
 sha2 = { version = "0.11.1", optional = true }
 
 [dev-dependencies]
-# tests/mcpb_manifest.rs validates the MCP Bundle manifest against its vendored schema.
-jsonschema = { version = "0.67.0", default-features = false }
 miniz_oxide = "0.9"
 # The repository consistency tests (tests/consistency.rs) read Markdown, JSON, TOML and YAML.
 regex = "1.13.2"
