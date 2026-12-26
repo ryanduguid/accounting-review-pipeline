@@ -568,58 +568,6 @@ mod tests {
     }
 
     #[test]
-    fn indexed_bank_matches_follow_both_passes_in_file_order() {
-        let lines = |entries: [(&str, u32, i128); 8]| {
-            entries.map(|(reference, day, amount_cents)| BankLine {
-                row_num: 0,
-                date: Date {
-                    year: 2026,
-                    month: 1,
-                    day,
-                },
-                reference: reference.to_owned(),
-                amount_cents,
-            })
-        };
-        let stmt = lines([
-            ("", 1, 1),
-            ("A", 2, 1),
-            ("B", 1, 1),
-            ("", 1, 1),
-            ("A", 1, 1),
-            ("C", 1, 1),
-            ("", 2, -1),
-            ("", 1, 1),
-        ]);
-        let led = lines([
-            ("A", 1, 1),
-            ("", 1, 1),
-            ("X", 1, 1),
-            ("", 1, 1),
-            ("A", 2, 1),
-            ("", 2, -1),
-            ("Y", 1, 1),
-            ("", 2, 1),
-        ]);
-        for n in 0..=stmt.len() {
-            for m in 0..=led.len() {
-                assert_eq!(
-                    indexed_matches(&stmt[..n], &led[..m]),
-                    scan_matches(&stmt[..n], &led[..m]),
-                    "{n}/{m}"
-                );
-            }
-        }
-        assert_eq!(
-            match_lines(&stmt, &led).2,
-            [(1, 0), (4, 4), (0, 1), (2, 3), (3, 2), (6, 5), (7, 6)]
-        );
-        let mut nine = stmt.to_vec();
-        nine.push(led[2].clone());
-        assert_eq!(match_lines(&nine, &led), scan_matches(&nine, &led));
-    }
-
-    #[test]
     fn bank_prep_handles_opening_reconciling_diff() {
         let dir = TempDir::new();
         let (stmt, led) = (dir.join("stmt.csv"), dir.join("led.csv"));
@@ -710,6 +658,58 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn indexed_bank_matches_follow_both_passes_in_file_order() {
+        let lines = |entries: [(&str, u32, i128); 8]| {
+            entries.map(|(reference, day, amount_cents)| BankLine {
+                row_num: 0,
+                date: Date {
+                    year: 2026,
+                    month: 1,
+                    day,
+                },
+                reference: reference.to_owned(),
+                amount_cents,
+            })
+        };
+        let stmt = lines([
+            ("", 1, 1),
+            ("A", 2, 1),
+            ("B", 1, 1),
+            ("", 1, 1),
+            ("A", 1, 1),
+            ("C", 1, 1),
+            ("", 2, -1),
+            ("", 1, 1),
+        ]);
+        let led = lines([
+            ("A", 1, 1),
+            ("", 1, 1),
+            ("X", 1, 1),
+            ("", 1, 1),
+            ("A", 2, 1),
+            ("", 2, -1),
+            ("Y", 1, 1),
+            ("", 2, 1),
+        ]);
+        for n in 0..=stmt.len() {
+            for m in 0..=led.len() {
+                assert_eq!(
+                    indexed_matches(&stmt[..n], &led[..m]),
+                    scan_matches(&stmt[..n], &led[..m]),
+                    "{n}/{m}"
+                );
+            }
+        }
+        assert_eq!(
+            match_lines(&stmt, &led).2,
+            [(1, 0), (4, 4), (0, 1), (2, 3), (3, 2), (6, 5), (7, 6)]
+        );
+        let mut nine = stmt.to_vec();
+        nine.push(led[2].clone());
+        assert_eq!(match_lines(&nine, &led), scan_matches(&nine, &led));
     }
 
     #[test]
