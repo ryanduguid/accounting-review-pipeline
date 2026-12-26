@@ -3,8 +3,6 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Exercise `ci.yml`'s `dependency-audit` shell steps against disposable tracked trees.
-//!
-//! Replaces `tests/test_ci_audit.py`.
 
 use std::env;
 use std::fs;

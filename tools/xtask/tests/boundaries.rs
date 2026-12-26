@@ -3,8 +3,6 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Static repository boundary checks for Accounting Review Pipeline.
-//!
-//! Replaces `tests/test_boundaries.py`.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
