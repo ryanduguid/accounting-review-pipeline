@@ -1116,6 +1116,24 @@ mod tests {
     }
 
     #[test]
+    fn audit_refuses_an_invalid_log_and_an_unlistable_pack() {
+        let temp = TempDir::new();
+        let log = temp.join("audit.jsonl");
+        let missing = temp.join("missing");
+        let error = audit_log_safe(Path::new("bad\0log"), &temp.0, std::iter::empty()).unwrap_err();
+        assert!(
+            error.starts_with("cannot check --audit-log for input overlap:"),
+            "{error}"
+        );
+        let error = audit_log_safe(&log, &missing, std::iter::empty()).unwrap_err();
+        assert!(
+            error.starts_with("cannot check --audit-log against --pack inputs:"),
+            "{error}"
+        );
+        assert!(!log.exists());
+    }
+
+    #[test]
     fn source_checks_refuse_unusable_output_and_unlistable_inputs() {
         let temp = TempDir::new();
         let error =
