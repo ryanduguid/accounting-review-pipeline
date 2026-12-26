@@ -805,6 +805,9 @@ fn registry_listing_has_exactly_the_keys_it_publishes() {
         server["repository"]["url"],
         "https://github.com/ryanduguid/accounting-review-pipeline"
     );
+    // The official registry accepts an MCP Bundle only from a GitHub release asset whose tag
+    // has no '/', and this component's tags (monthly-close-control-plane/vX.Y.Z) contain one,
+    // so listing packages first needs a release tagged without '/'.
     assert!(server.get("packages").is_none(), "packages");
     assert!(server.get("remotes").is_none(), "remotes");
     let top = [
