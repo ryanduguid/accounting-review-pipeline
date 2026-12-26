@@ -139,10 +139,10 @@ dispatched workflow,
 [publish-mcp.yml](../../../.github/workflows/publish-mcp.yml), publishes a
 version only from `main`'s head and only after that version's immutable
 release lists the MCP Bundle in its `SHA256SUMS`, then reads the entry back
-from the registry. The entry has
-no package, because the registry accepts a bundle only from a release tag
-without a `/` and this component's tags are
-`monthly-close-control-plane/vMAJOR.MINOR.PATCH`. A client therefore cannot
-install the server from the entry; its website link opens this page. The
+from the registry. The registry accepts a bundle only from a release tag
+without a `/`, so the workflow copies the same file to a second release, tagged
+`monthly-close-control-plane-vMAJOR.MINOR.PATCH`, and lists it with its SHA-256
+as the entry's package. Versions 1.7.1 and 1.7.2 were listed without a package,
+so a client cannot install those from the registry. The
 registry's public API returns each published version at
 `https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ryanduguid%2Fmonthly-close-control-plane/versions/VERSION`.

@@ -240,11 +240,18 @@ A PASS review pack does not approve accounting or authorise a software release.
 
 ## List a release on the MCP Registry
 
-After 'Verify a release' passes for the new tag, and whilst `main`'s `VERSION`
-still names that release, the owner may dispatch
-[publish-mcp.yml](../../.github/workflows/publish-mcp.yml) on `main`:
+The registry accepts a bundle only from a release tag without a `/`, so each
+listed version also has the tag `monthly-close-control-plane-vMAJOR.MINOR.PATCH`,
+signed and on the same commit as its release tag. After 'Verify a release' passes
+for the new tag, and whilst `main`'s `VERSION` still names that release, the owner
+may push that tag and dispatch
+[publish-mcp.yml](../../.github/workflows/publish-mcp.yml) on `main`. With `$tag`
+and `$version` as set there:
 
 ```bash
+git fetch origin tag "$tag"
+git tag -s "monthly-close-control-plane-v$version" -m "monthly-close-control-plane-v$version" "$tag^{commit}"
+git push origin "monthly-close-control-plane-v$version"
 gh workflow run publish-mcp.yml --repo ryanduguid/accounting-review-pipeline --ref main
 ```
 
@@ -261,20 +268,25 @@ first again:
   `description`, `websiteUrl`, `repository` and `version`, and `repository`
   exactly `url`, `source` and `subfolder`, so it has no `packages` or
   `remotes` (`mcp-publisher` drops keys it does not know, so a misspelt key
-  would otherwise vanish from the permanent record);
+  would otherwise vanish from the permanent record); the workflow adds the
+  bundle's package itself, from the release;
 - the release of that version is published, neither a draft nor a
   pre-release, and immutable, carries exactly one
   `monthly-close-control-plane.mcpb`, and its `SHA256SUMS` lists that asset
   at the digest GitHub records for it;
-- `mcp-publisher validate` accepts `server.json`.
+- both tags are signed, annotated and name the same commit;
+- `mcp-publisher validate` accepts `server.json` with the package added.
 
-It then publishes `server.json` to the Official MCP Registry through GitHub
+It then downloads that bundle, checks its digest and provenance, and releases it
+unchanged under the tag without a `/`, unless that release already exists; either
+way the release must be immutable and hold only that file. No job creates a tag.
+It then publishes the record to the Official MCP Registry through GitHub
 OIDC, with no stored secret, and fails unless the registry's public API
 returns the same active record. The registry accepts this name from any
 workflow run of this account that holds an identity token, so these checks
 are the workflow's own. It publishes with `--skip-existing`: a repeat dispatch
 for a version already published passes, and reaches the read-back, only if the
-stored record is active and identical to `server.json`. A published registry
+stored record is active and identical to the one sent. A published registry
 version cannot be changed; correct a mistake in the next version.
 
 ## Historical Python release procedure
