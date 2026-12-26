@@ -158,8 +158,6 @@ fn csv(request: &Json) -> Result<Json> {
     };
     Ok(Json::Array(rows))
 }
-/// The frozen Python baseline predates the queue command, so CLI output
-/// compared with it drops `queue` from the command choices.
 /// The CLI text without the native additions the frozen baseline lacks: the
 /// queue command and the ias profile.
 fn without_queue_command(text: &str) -> String {
