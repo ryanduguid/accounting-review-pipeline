@@ -14,7 +14,10 @@ use crate::{
     pyjson::Json,
     pytext, reconciliation,
 };
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+};
 
 pub const COLUMNS: [&str; 10] = [
     "Tenant",
@@ -90,6 +93,7 @@ fn load(
     let path = crate::pypath::text(&source.path);
     let mut tenant = None;
     let mut assets: Vec<Asset> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
     for row in loader::csv_rows(source, &COLUMNS, "Register")? {
         let row = row?;
         let name = row.text("Tenant", false)?;
@@ -100,7 +104,7 @@ fn load(
         }
         row.check_currency(currency)?;
         let asset = asset(&row, &path, report_date)?;
-        if assets.iter().any(|seen| seen.id == asset.id) {
+        if !seen_ids.insert(asset.id.clone()) {
             return Err(format!(
                 "{path}: row {} repeats AssetID {}.",
                 row.number,
@@ -577,5 +581,30 @@ mod tests {
         let error =
             fixed_assets(Path::new("register.csv"), Path::new("tb.csv"), "aud").unwrap_err();
         assert!(error.contains("three-letter currency"), "{error}");
+    }
+
+    #[test]
+    fn large_register_detects_duplicates_and_preserves_row_order() {
+        let rows: Vec<String> = (0..2_000)
+            .map(|i| {
+                format!(
+                    "Fabricated Varrock,FA-{i:04},Item {i},710,711,10.00,2.00,2025-01-01,,AUD\n"
+                )
+            })
+            .collect();
+        let all_unique = format!("{REGISTER}{}", rows.concat());
+        let tb = ledger(&[("710", "20000.00", "0.00"), ("711", "0.00", "4000.00")]);
+        let passed = run_text(&all_unique, &tb).unwrap();
+        assert!(passed.at("status").is_str("PASS"));
+        assert_eq!(pyjson::canonical(passed.at("assets_in_service")), "2000");
+
+        let dup = format!(
+            "{all_unique}Fabricated Varrock,FA-1999,Dup,710,711,10.00,2.00,2025-01-01,,AUD\n"
+        );
+        let error = run_text(&dup, &tb).unwrap_err();
+        assert!(
+            error.contains("row 2002 repeats AssetID 'FA-1999'."),
+            "{error}"
+        );
     }
 }

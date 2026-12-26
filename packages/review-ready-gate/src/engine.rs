@@ -13,7 +13,7 @@ use crate::{
 };
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -595,9 +595,10 @@ fn roll_forward_break(figures: &[String; 4], opening: Option<&Decimal>) -> Strin
     }
 }
 fn gst_accounts_missing(accounts: &BTreeSet<&str>, tb: &[TrialBalanceRow]) -> Option<Finding> {
+    let tb_ids: HashSet<&str> = tb.iter().map(|r| r.account_id.as_str()).collect();
     let missing: Vec<_> = accounts
         .iter()
-        .filter(|id| !tb.iter().any(|r| r.account_id == **id))
+        .filter(|id| !tb_ids.contains(**id))
         .map(|id| (*id).to_owned())
         .collect();
     (!missing.is_empty()).then(|| Finding::new(
@@ -716,11 +717,15 @@ fn apply_bank_rec(loaded: &Loaded, findings: &mut Vec<Finding>, tolerance: &Deci
     let (Some(bank), Some(tb)) = (&loaded.bank_rec, &loaded.trial_balance) else {
         return Ok(());
     };
+    let mut tb_by_id: HashMap<&str, &TrialBalanceRow> = HashMap::with_capacity(tb.len());
+    for r in tb {
+        tb_by_id.entry(r.account_id.as_str()).or_insert(r);
+    }
     for row in bank {
         if row.unverified {
             continue;
         }
-        let Some(account) = tb.iter().find(|r| r.account_id == row.account_id) else {
+        let Some(&account) = tb_by_id.get(row.account_id.as_str()) else {
             findings.push(Finding::new(
                 "BANK_REC_BREAK",
                 "NOT_READY",
@@ -835,9 +840,11 @@ fn mapping_coverage(
     balances: &Balances,
     findings: &mut Vec<Finding>,
 ) {
+    let line_names: HashSet<&str> = lines.iter().map(|l| l.statement_line.as_str()).collect();
+    let mapped_accounts: HashSet<&str> = mapping.iter().map(|m| m.account_id.as_str()).collect();
     for row in mapping {
         let line = pytext::repr(&row.statement_line);
-        if !lines.iter().any(|l| l.statement_line == row.statement_line) {
+        if !line_names.contains(row.statement_line.as_str()) {
             findings.push(mapping_finding(
                 "TIEOUT_BREAK",
                 format!(
@@ -858,7 +865,7 @@ fn mapping_coverage(
     }
     let unmapped: Vec<_> = balances
         .iter()
-        .filter(|(id, (net, _))| !net.is_zero() && !mapping.iter().any(|m| m.account_id == **id))
+        .filter(|(id, (net, _))| !net.is_zero() && !mapped_accounts.contains(**id))
         .map(|(id, (_, r))| format!("{id} ({})", r.account_name))
         .collect();
     if !unmapped.is_empty() {
@@ -2208,5 +2215,89 @@ Retained earnings,900,CREDIT
             error,
             "Document source must name original.txt or original.pdf."
         );
+    }
+
+    fn test_tb_row(i: usize, ytd_debit: &str) -> TrialBalanceRow {
+        TrialBalanceRow {
+            report_date: Date::new(2026, 3, 31).unwrap(),
+            tenant: "Demo".into(),
+            section: "Asset".into(),
+            account_id: format!("A-{i:04}"),
+            account_name: format!("Account {i}"),
+            account_code: format!("{i}"),
+            debit: Decimal::zero(),
+            credit: Decimal::zero(),
+            ytd_debit: Decimal::parse(ytd_debit).unwrap(),
+            ytd_credit: Decimal::zero(),
+        }
+    }
+
+    #[test]
+    fn indexed_tb_lookups_preserve_first_match_and_scale() {
+        let mut tb: Vec<TrialBalanceRow> = (0..1_000).map(|i| test_tb_row(i, "10.00")).collect();
+        // Duplicate AccountID: `apply_bank_rec` must match the first row (10.00), not 99.00.
+        tb.push(test_tb_row(5, "99.00"));
+        let accounts: BTreeSet<&str> = ["A-0005", "A-0999", "MISSING"].into_iter().collect();
+        let missing = gst_accounts_missing(&accounts, &tb).unwrap();
+        assert!(missing.reason.contains("MISSING"), "{}", missing.reason);
+        let loaded = Loaded {
+            trial_balance: Some(tb),
+            bank_rec: Some(vec![BankRecRow {
+                account_id: "A-0005".into(),
+                statement_balance: Decimal::parse("10.00").unwrap(),
+                gl_balance: Decimal::parse("10.00").unwrap(),
+                as_at: None,
+                unverified: false,
+                difference: false,
+            }]),
+            ..Loaded::default()
+        };
+        let mut findings = Vec::new();
+        apply_bank_rec(&loaded, &mut findings, &amount("0.01")).unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn mapping_coverage_reports_missing_lines_accounts_and_unmapped_balances() {
+        let tb: Vec<TrialBalanceRow> = (0..500)
+            .map(|i| test_tb_row(i, if i == 0 { "0.00" } else { "5.00" }))
+            .collect();
+        let balances: Balances = tb
+            .iter()
+            .map(|r| {
+                (
+                    r.account_id.as_str(),
+                    (r.ytd_debit.sub(&r.ytd_credit).value, r),
+                )
+            })
+            .collect();
+        let lines: Vec<TieOutRow> = (0..500)
+            .map(|i| TieOutRow {
+                statement_line: format!("L-{i:04}"),
+                statement_amount: Decimal::parse("5.00").unwrap(),
+                source_file: "tb.csv".into(),
+                workpaper_ref: "WP-1".into(),
+                status: "TIED".into(),
+            })
+            .collect();
+        let mut mapping: Vec<FsMappingRow> = (1..499)
+            .map(|i| FsMappingRow {
+                statement_line: format!("L-{i:04}"),
+                account_id: format!("A-{i:04}"),
+                credit: false,
+            })
+            .collect();
+        mapping.push(FsMappingRow {
+            statement_line: "NO-LINE".into(),
+            account_id: "NO-ACC".into(),
+            credit: false,
+        });
+        let mut findings = Vec::new();
+        mapping_coverage(&lines, &mapping, &balances, &mut findings);
+        assert_eq!(findings.len(), 3, "{findings:?}");
+        assert!(findings[0].reason.contains("NO-LINE"));
+        assert!(findings[1].reason.contains("NO-ACC"));
+        assert!(findings[2].reason.contains("A-0499"));
+        assert!(!findings[2].reason.contains("A-0000"));
     }
 }
