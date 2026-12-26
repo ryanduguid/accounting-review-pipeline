@@ -106,6 +106,107 @@ fn the_audit_line_names_the_ledger_entity_or_the_one_supplied() {
 }
 
 #[test]
+fn audit_log_aliases_never_modify_the_ledger_or_publish_a_pack() {
+    let tmp = TempDir::new();
+    let ledger = tmp.0.join("ledger.json");
+    let original =
+        r#"{"schema_version":1,"ledger_version":1,"entity_id":"ent_00000000000000c1","tasks":[]}"#;
+    fs::write(&ledger, original).expect("write ledger fixture");
+    let hard = tmp.0.join("hard.jsonl");
+    let link = tmp.0.join("link.csv");
+    fs::hard_link(&ledger, &hard).expect("link ledger fixture");
+    #[cfg(unix)]
+    let symlink = std::os::unix::fs::symlink(&ledger, &link);
+    #[cfg(windows)]
+    let symlink = std::os::windows::fs::symlink_file(&ledger, &link);
+    let optional_link = match symlink {
+        Ok(()) => Some(&link),
+        #[cfg(windows)]
+        Err(e) if e.raw_os_error() == Some(1314) => None, // ERROR_PRIVILEGE_NOT_HELD
+        Err(e) => panic!("symlink ledger fixture: {e}"),
+    };
+    let with_ledger = [
+        "--audit-key-env",
+        "RRG_TEST_AUDIT_KEY",
+        "--exception-ledger",
+        ledger.to_str().expect("UTF-8 ledger path"),
+    ];
+    let run = |log: &std::path::Path, out| {
+        let audit = ["--audit-log", log.to_str().expect("UTF-8 log path")];
+        run_gate(out, &[&with_ledger[..], &audit].concat())
+    };
+    let rejected = tmp.0.join("rejected");
+    for alias in [&ledger, &hard].into_iter().chain(optional_link) {
+        let result = run(alias, rejected.clone());
+        assert_eq!(result.status.code(), Some(1), "{alias:?}: {result:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("--audit-log") && error.contains("--exception-ledger"),
+            "{error}"
+        );
+        assert!(!rejected.exists(), "published a pack for {alias:?}");
+        assert_eq!(fs::read_to_string(alias).expect("read ledger"), original);
+    }
+    let log = tmp.0.join("separate.jsonl");
+    for output in ["first", "next"] {
+        let result = run(&log, tmp.0.join(output));
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+    }
+    let events = fs::read_to_string(log).expect("read audit");
+    assert_eq!(events.lines().count(), 2);
+    assert_eq!(fs::read_to_string(ledger).expect("read ledger"), original);
+}
+
+#[test]
+fn audit_cannot_append_to_key_material_or_create_an_absent_pack_input() {
+    let tmp = TempDir::new();
+    let keyring = write_keyring(&tmp);
+    let before = fs::read(&keyring).expect("read keyring fixture");
+    let key = keyring.to_str().expect("UTF-8 keyring path");
+    let output = tmp.0.join("output");
+    for flag in ["--audit-key-file", "--keyring"] {
+        let result = run_gate(
+            output.clone(),
+            &[
+                "--audit-log",
+                key,
+                flag,
+                key,
+                "--entity-id",
+                "ent_00000000000000c1",
+            ],
+        );
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains(flag));
+        assert_eq!(fs::read(&keyring).expect("read keyring fixture"), before);
+    }
+    let pack = tmp.0.join("input");
+    fs::create_dir(&pack).unwrap();
+    let evidence = pack.join("supporting.csv");
+    fs::write(&evidence, "original").unwrap();
+    let alias = tmp.0.join("alias.jsonl");
+    fs::hard_link(&evidence, &alias).unwrap();
+    let slot = pack.join("prior_findings.csv");
+    let schedule = pack.join("loan_schedule.csv");
+    for path in [&slot, &schedule, &evidence, &alias] {
+        let result = child_profile::command(env!("CARGO_BIN_EXE_review-ready"))
+            .args(["gate", "--profile", "month_end", "--pack"])
+            .arg(&pack)
+            .arg("--output")
+            .arg(&output)
+            .arg("--audit-log")
+            .arg(path)
+            .args(["--keyring", key, "--entity-id", "ent_00000000000000c1"])
+            .output()
+            .expect("run gate");
+        assert_eq!(result.status.code(), Some(1), "{path:?}: {result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--pack inputs"));
+        assert!(!output.exists() && !slot.exists() && !schedule.exists());
+        assert_eq!(fs::read(&evidence).unwrap(), b"original");
+    }
+}
+
+#[test]
 fn a_run_that_cannot_be_audited_publishes_nothing() {
     let tmp = TempDir::new();
     let audit = tmp.0.join("audit.jsonl");
