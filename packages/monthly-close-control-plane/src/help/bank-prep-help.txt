@@ -6,7 +6,7 @@ usage: close-control bank-prep [-h] --statement STATEMENT --ledger LEDGER
                                [--audit-log AUDIT_LOG] [--entity-id ID]
                                [--actor-id ID]
 
-Prepare a statement-vs-ledger bank reconciliation in exact integer cents and block sign-off on unexplained differences.
+Prepare a statement-vs-ledger bank reconciliation in exact integer cents and block sign-off on opening or unexplained differences.
 
 options:
   -h, --help            show this help message and exit

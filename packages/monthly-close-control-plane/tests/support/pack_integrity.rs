@@ -942,6 +942,46 @@ fn summary_status_and_source_digest_lines_must_have_one_consistent_witness() {
 }
 
 #[test]
+fn a_line_added_above_the_scope_or_among_the_digests_is_refused() {
+    let approval = "Reviewed and approved for sign-off.";
+    for baseline in [
+        query_pack(None),
+        evidence_pack(),
+        archived_query_pack(&query_pack(None)),
+    ] {
+        displayed(&baseline);
+        let doc = document(&baseline);
+        let (label, digest) = doc.at("source_sha256").as_object().unwrap().last().unwrap();
+        let digest = format!(
+            "- `{}`: `{}`\n",
+            label.os_text(),
+            digest.as_pystr().unwrap().os_text()
+        );
+        for (before, after, diagnostic) in [
+            (
+                "## Scope\n",
+                format!("{approval}\n\n## Scope\n"),
+                "above the Scope section",
+            ),
+            (
+                "# Monthly Close Review Pack\n",
+                format!("# Monthly Close Review Pack\n{approval}\n"),
+                "above the Scope section",
+            ),
+            (
+                &digest,
+                format!("{digest}- {approval}\n"),
+                "'Source evidence' section",
+            ),
+        ] {
+            let mut files = baseline.clone();
+            change_summary(&mut files, before, &after);
+            refused(&files, diagnostic);
+        }
+    }
+}
+
+#[test]
 fn a_question_reworded_in_only_csv_or_summary_is_refused() {
     for (name, diagnostic) in [
         (QUERIES, "question disagrees on client query 1"),

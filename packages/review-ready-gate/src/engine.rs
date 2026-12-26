@@ -174,10 +174,6 @@ fn required_control_names(names: &[String]) -> Result<Vec<String>> {
 
 /// `review_pack`, with a `NOT_READY` finding for each named control that was
 /// skipped or failed, including one the engagement profile does not have.
-#[expect(
-    clippy::too_many_lines,
-    reason = "runs the readiness checks on one pack"
-)]
 pub fn review_requiring(
     profile: &str,
     pack_dir: &Path,
@@ -185,6 +181,31 @@ pub fn review_requiring(
     tolerance: Decimal,
     document_paths: &[PathBuf],
     required_controls: &[String],
+) -> Result<ReadinessPack> {
+    review_with_ledger(
+        profile,
+        pack_dir,
+        acknowledgement_path,
+        tolerance,
+        document_paths,
+        required_controls,
+        None,
+    )
+}
+
+/// `review_requiring`, with the exception ledger's findings.
+#[expect(
+    clippy::too_many_lines,
+    reason = "runs the readiness checks on one pack"
+)]
+pub(crate) fn review_with_ledger(
+    profile: &str,
+    pack_dir: &Path,
+    acknowledgement_path: Option<&Path>,
+    tolerance: Decimal,
+    document_paths: &[PathBuf],
+    required_controls: &[String],
+    exception_ledger: Option<crate::exceptions::LedgerReview>,
 ) -> Result<ReadinessPack> {
     crate::redact::begin();
     let required_names = required_control_names(required_controls)?;
@@ -268,6 +289,13 @@ pub fn review_requiring(
             ran.insert(slot.name);
         } else {
             failed.insert(slot.name);
+            if !slot.required {
+                controls.push(ControlNotRun {
+                    slot: slot.name.into(),
+                    filename: slot.filename.into(),
+                    reason: "the file supplied holds no rows".into(),
+                });
+            }
         }
     }
     manifest::load(pack_dir, &mut loaded, &mut evidence)?;
@@ -364,6 +392,10 @@ pub fn review_requiring(
         );
         findings.extend(extra);
         evidence.extend(sources);
+    }
+    if let Some(ledger) = exception_ledger {
+        findings.extend(ledger.findings);
+        evidence.push(ledger.source);
     }
     if let Some(prior) = &loaded.prior_findings {
         let open: BTreeSet<_> = prior
@@ -1138,6 +1170,22 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|c| c.slot == "prior_findings" && c.reason == "no file was supplied")
+        );
+    }
+    #[test]
+    fn prior_findings_with_no_rows_names_the_unrun_control() {
+        let tmp = TempDir::new();
+        let dir = tmp.join("pack");
+        test_support::copy_example("month-end-ready", &dir);
+        fs::write(dir.join("prior_findings.csv"), "FindingCode,Slot,Status\n").unwrap();
+        let pack = review("month_end", &dir).unwrap();
+        assert_eq!(pack.status, "READY");
+        let controls = pack.controls_not_run.unwrap();
+        assert!(
+            controls.iter().any(
+                |c| c.slot == "prior_findings" && c.reason == "the file supplied holds no rows"
+            ),
+            "{controls:?}"
         );
     }
     #[test]

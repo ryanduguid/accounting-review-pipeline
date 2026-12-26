@@ -261,9 +261,9 @@ pub fn is_valid_abn(raw: &str) -> bool {
 
 pub fn normalise_contact_name(raw: &str) -> String {
     let mut words: Vec<String> = raw
-        .to_ascii_lowercase()
+        .to_lowercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect::<String>()
         .split_whitespace()
         .map(str::to_owned)
@@ -322,8 +322,25 @@ fn emit_contact_group_findings(
     }
 }
 
+/// An export with a header and no rows checks nothing, so it must not pass. The
+/// ledger may hold none, so it is a finding to confirm and not a refusal.
+fn require_rows(key: &[u8], empty: bool, label: &str, findings: &mut Vec<HealthFinding>) {
+    if empty {
+        findings.push(HealthFinding {
+            finding_code: "MISSING_EVIDENCE",
+            risk: Risk::Medium,
+            opaque_ref: audit_log::hash_ref(key, "evd", label),
+            where_to_fix: format!("Confirm that the ledger has none, or export the {label} again"),
+            evidence_summary: format!(
+                "The {label} has no data rows, so nothing in it was checked."
+            ),
+        });
+    }
+}
+
 fn check_contacts(key: &[u8], path: &Path, findings: &mut Vec<HealthFinding>) -> Result<()> {
     let table = CsvTable::load(path, &["ContactName", "TaxNumber"], "contacts CSV")?;
+    require_rows(key, table.rows().is_empty(), "contacts CSV", findings);
     let mut by_abn: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut by_norm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (row_num, row) in table.rows() {
@@ -926,10 +943,15 @@ fn parse_xero_tb_v1_row<'a>(
     })
 }
 
-pub(crate) fn load_xero_tb_v1_rows<'a>(table: &'a CsvTable) -> Result<Vec<XeroTbRow<'a>>> {
+fn require_tb_rows(table: &CsvTable) -> Result<()> {
     if table.rows().is_empty() {
         return Err("trial balance CSV contains no data rows".into());
     }
+    Ok(())
+}
+
+pub(crate) fn load_xero_tb_v1_rows<'a>(table: &'a CsvTable) -> Result<Vec<XeroTbRow<'a>>> {
+    require_tb_rows(table)?;
     let mut state = XeroTbValidation {
         seen_ids: BTreeSet::new(),
         seen_codes: BTreeSet::new(),
@@ -953,6 +975,7 @@ pub(crate) fn load_xero_tb_v1_rows<'a>(table: &'a CsvTable) -> Result<Vec<XeroTb
 }
 
 fn load_legacy_tb_rows<'a>(table: &'a CsvTable) -> Result<Vec<XeroTbRow<'a>>> {
+    require_tb_rows(table)?;
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut out = Vec::with_capacity(table.rows().len());
     for (row_num, row) in table.rows() {
@@ -1043,6 +1066,7 @@ fn check_bank_summary(
         "Reconciled",
     ];
     let table = CsvTable::load(path, &REQ, "bank summary CSV")?;
+    require_rows(key, table.rows().is_empty(), "bank summary CSV", findings);
     let as_of_ord = i64::from(isodate::ordinal(as_of));
     let stale_limit = i64::from(stale_days);
     for (row_num, row) in table.rows() {
@@ -1159,6 +1183,7 @@ pub fn run(config: &HealthCheckConfig<'_>) -> Result<Json> {
         if inferred_as_of.is_none() {
             inferred_as_of = txs.iter().map(|t| t.date).max();
         }
+        require_rows(key, txs.is_empty(), "transactions CSV", &mut findings);
         check_gst_codes(key, &txs, &mut findings);
         check_duplicate_expenses(key, &txs, config.duplicate_window_days, &mut findings);
         check_concentration(key, &txs, config.concentration_pct, &mut findings)?;
@@ -1376,6 +1401,85 @@ mod tests {
         })
         .unwrap();
         assert!(pass.at("status").is_str("PASS"));
+    }
+
+    #[test]
+    fn contact_names_keep_letters_outside_ascii() {
+        assert_eq!(
+            normalise_contact_name("\u{674e}\u{4f1f}"),
+            "\u{674e}\u{4f1f}"
+        );
+        assert_eq!(
+            normalise_contact_name("CAF\u{c9} Noir Pty Ltd"),
+            "caf\u{e9} noir"
+        );
+        assert_ne!(
+            normalise_contact_name("Zo\u{eb} Trading"),
+            normalise_contact_name("Zo\u{e9} Trading")
+        );
+        let dir = TempDir::new();
+        let txs = dir.join("transactions.csv");
+        fs::write(
+            &txs,
+            "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n\
+             2026-10-01,400,\u{674e}\u{4f1f},Fabricated,INV-1,GST on Expenses,100.00,\n\
+             2026-10-02,400,\u{674e}\u{4f1f},Fabricated,INV-1,GST on Expenses,100.00,\n",
+        )
+        .unwrap();
+        let result = run(&HealthCheckConfig {
+            transactions: Some(&txs),
+            ..HealthCheckConfig::default()
+        })
+        .unwrap();
+        assert!(result.at("status").is_str("REVIEW"));
+        assert!(pyjson::dumps(&result, false).contains("POSSIBLE_DUPLICATE_EXPENSE"));
+    }
+
+    #[test]
+    fn an_export_with_no_rows_does_not_pass() {
+        let dir = TempDir::new();
+        let file = |name: &str, header: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!("{header}\n")).unwrap();
+            path
+        };
+        let contacts = file("contacts.csv", "ContactName,TaxNumber");
+        let transactions = file(
+            "transactions.csv",
+            "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit",
+        );
+        let trial_balance = file(
+            "tb.csv",
+            "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance",
+        );
+        let bank_summary = file(
+            "bank.csv",
+            "BankAccount,Date,Description,Reference,Amount,Reconciled",
+        );
+        let result = run(&HealthCheckConfig {
+            contacts: Some(&contacts),
+            transactions: Some(&transactions),
+            bank_summary: Some(&bank_summary),
+            as_of: isodate::date_fromisoformat("2026-10-31"),
+            ..HealthCheckConfig::default()
+        })
+        .unwrap();
+        assert!(result.at("status").is_str("REVIEW"));
+        let findings = result.at("findings").as_array().unwrap();
+        assert_eq!(findings.len(), 3);
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.at("finding_code").is_str("MISSING_EVIDENCE"))
+        );
+        assert_eq!(
+            run(&HealthCheckConfig {
+                trial_balance: Some(&trial_balance),
+                ..HealthCheckConfig::default()
+            })
+            .unwrap_err(),
+            "trial balance CSV contains no data rows"
+        );
     }
 
     #[test]

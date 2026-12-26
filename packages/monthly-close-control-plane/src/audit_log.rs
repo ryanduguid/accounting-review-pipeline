@@ -13,8 +13,8 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    fs::OpenOptions,
-    io::Write,
+    fs::{File, OpenOptions},
+    io::{Read, Write},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -100,7 +100,9 @@ pub fn hash_ref(key: &[u8], domain: &str, raw: &str) -> String {
 
 pub fn validate_timestamp(ts: &str) -> Result<()> {
     let b = ts.as_bytes();
+    // `parse` takes a leading `+`.
     let ok = b.len() == 20
+        && !ts.contains('+')
         && b[10] == b'T'
         && b[13] == b':'
         && b[16] == b':'
@@ -115,9 +117,9 @@ pub fn validate_timestamp(ts: &str) -> Result<()> {
     Ok(())
 }
 
-const OPAQUE_PREFIXES: [&str; 17] = [
+const OPAQUE_PREFIXES: [&str; 20] = [
     "prn", "rec", "cnt", "abn", "txn", "dup", "acc", "bnk", "sch", "tim", "stm", "ent", "ex",
-    "tsk", "org", "ref", "run",
+    "tsk", "org", "ref", "run", "evd", "cov", "oop",
 ];
 
 fn is_valid_hex_hash(
@@ -274,17 +276,38 @@ fn io_err(e: std::io::Error) -> String {
     format!("audit log I/O error: {e}")
 }
 
+/// Refuses to append to a file that holds something else, such as the ledger. A
+/// log that may be written but not read is taken on trust.
+fn check_log(path: &Path) -> Result<()> {
+    let mut start = Vec::new();
+    let read = path.is_file()
+        && File::open(path).is_ok_and(|file| file.take(16).read_to_end(&mut start).is_ok());
+    let start = String::from_utf8_lossy(&start);
+    let start = start.trim_start_matches('\u{feff}');
+    let known = ["timestamp,", "{\"timestamp\""];
+    if read && !start.is_empty() && !known.iter().any(|head| start.starts_with(head)) {
+        return Err("the --audit-log file is not an audit log; nothing was added to it".into());
+    }
+    Ok(())
+}
+
+/// The log open to append to, created if there is none.
+pub fn open(path: &Path) -> Result<File> {
+    check_log(path)?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(io_err)
+}
+
 pub fn append_event(path: &Path, event: &AuditEvent<'_>) -> Result<()> {
     validate_event(event)?;
     let is_csv = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(io_err)?;
+    let mut file = open(path)?;
     let line = if is_csv {
         if file.metadata().map_err(io_err)?.len() == 0 {
             writeln!(
@@ -341,6 +364,7 @@ mod tests {
         assert_eq!(hmac_sha256(&[0xaa; 80], b"data").len(), 64);
         assert!(validate_timestamp(&utc_now()).is_ok());
         assert!(validate_timestamp("2026-13-01T00:00:00Z").is_err());
+        assert!(validate_timestamp("2026-12-07T+1:+2:+3Z").is_err());
 
         let dir = TempDir::new();
         let k1 = ephemeral_hash_key().unwrap();

@@ -455,7 +455,7 @@ fn reject_pii_tree(value: &Json, parent_key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn check_allowed_keys(obj: &Json, allowed: &[&str], context: &str) -> Result<()> {
+pub(crate) fn check_allowed_keys(obj: &Json, allowed: &[&str], context: &str) -> Result<()> {
     let pairs = obj
         .as_object()
         .ok_or_else(|| format!("{context} must be a JSON object"))?;

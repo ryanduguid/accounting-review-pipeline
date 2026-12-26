@@ -494,13 +494,25 @@ fn gate(args: &Arguments) -> i32 {
         || Decimal::parse("0.01").unwrap(),
         |text| parse_tolerance(text).unwrap(),
     );
-    let mut pack = match engine::review_requiring(
+    let ledger = exc_ledger
+        .as_deref()
+        .map(|path| exceptions::review_ledger(path, keyring_path.as_deref()));
+    let ledger = match ledger.transpose() {
+        Ok(ledger) => ledger,
+        Err(e) => {
+            crate::errln!("review-ready: input error: {e}");
+            return 1;
+        }
+    };
+    let ledger_entity = ledger.as_ref().map(|ledger| ledger.entity.clone());
+    let mut pack = match engine::review_with_ledger(
         args.text("--profile"),
         &pack_dir,
         note.as_deref(),
         tolerance,
         &args.documents,
         &args.required_controls,
+        ledger,
     ) {
         Ok(pack) => pack,
         Err(e) => {
@@ -508,23 +520,8 @@ fn gate(args: &Arguments) -> i32 {
             return 1;
         }
     };
-    let mut ledger_entity = None;
-    if let Some(ledger_path) = &exc_ledger {
-        match exceptions::exception_ledger_findings(ledger_path, keyring_path.as_deref()) {
-            Ok((entity, extra)) => {
-                ledger_entity = Some(entity);
-                if !extra.is_empty() {
-                    pack.findings.extend(extra);
-                    pack.status = engine::overall(&pack.findings).into();
-                }
-            }
-            Err(e) => {
-                crate::errln!("review-ready: input error: {e}");
-                return 1;
-            }
-        }
-    }
     let audit = audit_log_path.map(|log_path| {
+        exceptions::check_log(&log_path)?;
         audit_identity(
             args,
             audit_key_path.as_deref(),

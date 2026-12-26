@@ -283,6 +283,7 @@ fn validate_period(text: &str) -> Result<()> {
             .parse::<u16>()
             .is_ok_and(|y| (1900..=2999).contains(&y))
         && text.as_bytes()[4] == b'-'
+        && matches!(text.as_bytes()[5], b'0' | b'1')
         && text[5..7]
             .parse::<u8>()
             .is_ok_and(|m| (1..=12).contains(&m));
@@ -657,6 +658,10 @@ fn parse_input_doc(raw: &str) -> Result<ParsedInputDoc> {
             "query-digest input missing 'queries', 'client_queries', 'exceptions' or 'findings' array"
                 .into(),
         );
+    }
+    let status = pick_consistent_alias(&doc, &["status", "overall_status"], "status")?;
+    if items.is_empty() && status.is_some_and(|s| !s.eq_ignore_ascii_case("PASS")) {
+        return Err("workpaper status is not PASS, but it lists no query".into());
     }
     Ok(ParsedInputDoc {
         doc,
@@ -1748,5 +1753,34 @@ mod tests {
                 "",
             ),
         ]);
+    }
+
+    #[test]
+    fn a_period_month_is_2_digits() {
+        assert!(validate_period("2026-05").is_ok());
+        assert!(validate_period("2026-+5").is_err());
+    }
+
+    #[test]
+    fn a_workpaper_that_did_not_pass_must_list_a_query() {
+        let digest =
+            |fields: &str| run_from_inputs(&[&format!(r#"{{"schema_version":1,{fields}}}"#)]);
+        for (key, status) in [
+            ("status", "BLOCKED"),
+            ("overall_status", "review"),
+            ("status", "DRAFT_READY"),
+        ] {
+            assert_eq!(
+                digest(&format!(r#""{key}":"{status}","queries":[]"#)).err(),
+                Some("workpaper status is not PASS, but it lists no query".to_owned())
+            );
+        }
+        for fields in [
+            r#""status":"PASS","queries":[]"#,
+            r#""queries":[]"#,
+            r#""entity_id":"ENT-001","tenant_id":"TNT-001","period":"2026-Q4","source_control":"bas","status":"REVIEW","queries":[{"query_id":"Q-001","status":"closed","question":"confirm the lodged figure"}]"#,
+        ] {
+            assert!(digest(fields).unwrap().json.at("status").is_str("PASS"));
+        }
     }
 }

@@ -78,6 +78,51 @@ fn cli_health_check_and_help() {
     );
 }
 
+#[test]
+fn an_audited_health_check_still_reports_every_finding() {
+    let dir = temp::TempDir::new();
+    let file = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    let contacts = file("contacts.csv", "ContactName,TaxNumber\n");
+    let transactions = file(
+        "transactions.csv",
+        "Date,AccountCode,Contact,Description,Reference,TaxType,Debit,Credit\n2026-11-02,400,Fabricated Co,Fabricated supplies,R1,GST,10.00,0.00\n",
+    );
+    let tb = file(
+        "tb.csv",
+        "AccountCode,AccountName,OpeningBalance,Debit,Credit,ClosingBalance\n400,Fabricated supplies,0.00,10.00,0.00,10.00\n800,Fabricated creditors,0.00,0.00,10.00,-10.00\n",
+    );
+    let classes = file("classes.csv", "AccountCode,AccountClass\n400,Expense\n");
+    let (audit, key) = (dir.join("audit.jsonl"), write_audit_key(&dir));
+    for (inputs, finding) in [
+        (format!("--contacts {contacts}"), "MISSING_EVIDENCE"),
+        (
+            format!("--contacts {contacts} --period-end 2026-10-31"),
+            "MISSING_EVIDENCE",
+        ),
+        (
+            format!("--transactions {transactions} --period-end 2026-10-31"),
+            "OUT_OF_PERIOD_POSTING",
+        ),
+        (
+            format!("--trial-balance {tb} --account-classes {classes}"),
+            "UNMAPPED_ACCOUNT_COVERAGE",
+        ),
+    ] {
+        let out = run_line(&format!(
+            "health-check {inputs} --audit-log {} --audit-key-file {} --entity-id ent_000000000000000a --actor-id prep_a1",
+            audit.display(),
+            key.display()
+        ));
+        assert_eq!(out.status.code(), Some(2), "{inputs}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(finding));
+    }
+    assert_eq!(fs::read_to_string(&audit).unwrap().lines().count(), 4);
+}
+
 fn must_exc(l: &std::path::Path, rest: &str, expected: i32) {
     assert_eq!(
         code(&format!("exceptions --ledger {} {rest}", l.display())),
@@ -211,7 +256,7 @@ fn cli_exceptions_refusals_name_an_authenticated_actor() {
     }
     let error = refused("prep_a1:s-a1", &dir.0);
     assert!(
-        error.contains("CAS version conflict") && error.contains("the audit log was not written"),
+        error.contains("nothing was changed and the audit log was not written"),
         "{error}"
     );
     let out = child_profile::command(env!("CARGO_BIN_EXE_close-control"))
@@ -273,6 +318,88 @@ fn cli_exceptions_log_a_refusal_without_a_keyring() {
         assert!(error.contains("the audit log was not written"), "{error}");
     }
     assert_eq!(fs::read_to_string(&audit).unwrap(), log);
+}
+
+#[test]
+fn an_exceptions_change_that_cannot_be_audited_is_not_made() {
+    let dir = temp::TempDir::new();
+    let (ledger, audit) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
+    let (l, a) = (ledger.display(), audit.display());
+    let no_folder = dir.join("absent").join("audit.jsonl");
+    let key = write_audit_key(&dir);
+    let refused = |rest: &str| {
+        let out = run_line(&format!("exceptions --ledger {l} {rest}"));
+        assert_eq!(out.status.code(), Some(1), "{rest}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("audit log"), "{error}");
+    };
+    let init = "--action init --entity-id ent_000000000000000a";
+    refused(&format!("{init} --audit-log {a}"));
+    refused(&format!(
+        "{init} --audit-log {a} --audit-key-file {}",
+        key.display()
+    ));
+    refused(&format!(
+        "{init} --audit-log {} --audit-key-file {}",
+        no_folder.display(),
+        key.display()
+    ));
+    assert!(!ledger.exists());
+
+    must_exc(&ledger, init, 0);
+    let before = fs::read(&ledger).unwrap();
+    let (kr, token) = (write_keyring(&dir), dir.join("prep.tok"));
+    fs::write(&token, "prep_a1:s-a1\n").unwrap();
+    let create = format!(
+        "--action create --keyring {} --actor-token-file {} --expected-version 1 --task-id ex_000000000000000a --opaque-ref evd_000000000000000a --assignee prep_a1 --reviewer rev_b1 --source-ref tb:1 --decision-owner rev_b1",
+        kr.display(),
+        token.display()
+    );
+    refused(&format!(
+        "{create} --audit-log {a} --timestamp 2026-12-07T1:2:3Z"
+    ));
+    refused(&format!("{create} --audit-log {}", no_folder.display()));
+    refused(&format!("{create} --audit-log {l}"));
+    refused(&format!(
+        "--action verify --keyring {} --audit-log {l}",
+        kr.display()
+    ));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    must_exc(&ledger, &format!("{create} --audit-log {a}"), 0);
+}
+
+#[test]
+fn an_edited_task_the_audit_log_would_refuse_is_not_changed() {
+    let dir = temp::TempDir::new();
+    let (ledger, audit) = (dir.join("exceptions.json"), dir.join("audit.jsonl"));
+    let (kr, token) = (write_keyring(&dir), dir.join("actor.tok"));
+    for (state, change) in [
+        ("to_do", "--action transition --state in_review"),
+        ("in_review", "--action approve"),
+    ] {
+        for (task_id, opaque_ref) in [
+            ("ex_000000000000000a", "Fabricated-Varrock"),
+            ("Fabricated-Varrock", "acc_000000000000000a"),
+        ] {
+            let text = format!(
+                r#"{{"schema_version":1,"ledger_version":1,"entity_id":"ent_000000000000000a","tasks":[{{"task_id":"{task_id}","opaque_ref":"{opaque_ref}","state":"{state}","preparer_principal":"prep_a1","assignee_principal":"prep_a1","reviewer_principal":"rev_b1","source_ref":"tb:1","proposed_treatment":"","rationale":"","decision_owner":"rev_b1","requires_review":true,"approved_by_principal":null,"approved_at":null,"approval_mac":null,"version":1}}]}}"#
+            );
+            fs::write(&ledger, &text).unwrap();
+            let secret = ["prep_a1:s-a1", "rev_b1:s-b1"][usize::from(state == "in_review")];
+            fs::write(&token, secret).unwrap();
+            let out = run_line(&format!(
+                "exceptions --ledger {} {change} --keyring {} --actor-token-file {} --expected-version 1 --task-id {task_id} --audit-log {}",
+                ledger.display(),
+                kr.display(),
+                token.display(),
+                audit.display()
+            ));
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(fs::read_to_string(&ledger).unwrap(), text, "{change}");
+        }
+    }
+    let log = fs::read_to_string(&audit).unwrap();
+    assert_eq!(log.matches("\"outcome\": \"refused\"").count(), 4, "{log}");
 }
 
 #[test]

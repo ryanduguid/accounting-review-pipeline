@@ -1077,6 +1077,25 @@ fn resolve_timestamp(args: &Arguments) -> Result<String> {
     }
 }
 
+fn audit_actor<'a>(args: &'a Arguments, known: Option<&'a str>) -> Result<&'a str> {
+    known
+        .or_else(|| args.opt("--actor-id"))
+        .ok_or_else(|| "--audit-log requires --actor-id or an authenticated principal".into())
+}
+
+/// Refuses a change that `--audit-log` could not record, before it is made.
+fn check_audit(args: &Arguments, key_fallback: Option<&[u8]>, actor: Option<&str>) -> Result<()> {
+    let Some(path) = args.optional_path("--audit-log") else {
+        return Ok(());
+    };
+    load_audit_key(args, key_fallback)
+        .and_then(|_| resolve_timestamp(args))
+        .and_then(|_| audit_actor(args, actor))
+        .and_then(|_| audit_log::open(&path))
+        .map(drop)
+        .map_err(|e| format!("nothing was changed and the audit log was not written: {e}"))
+}
+
 fn maybe_audit_bound(
     args: &Arguments,
     key_fallback: Option<&[u8]>,
@@ -1094,9 +1113,7 @@ fn maybe_audit_bound(
     let entity = entity_override
         .or_else(|| args.opt("--entity-id"))
         .ok_or("--audit-log requires --entity-id")?;
-    let actor = actor_override
-        .or_else(|| args.opt("--actor-id"))
-        .ok_or("--audit-log requires --actor-id or an authenticated principal")?;
+    let actor = audit_actor(args, actor_override)?;
     let event = audit_log::AuditEvent {
         timestamp: &ts,
         actor_hash: &audit_log::pseudonymise_principal(&key, actor),
@@ -1301,6 +1318,7 @@ fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> R
         let actor = Some("unauthenticated");
         refuse_exceptions(ledger_path, args, None, actor, &audit_action, err)
     })?;
+    check_audit(args, Some(keyring.hmac_key()), Some("unauthenticated"))?;
     match run_exceptions_mutate(ledger_path, action, args, &keyring) {
         Ok((ledger, actor, rec_ids)) => {
             maybe_audit_bound(
@@ -1331,36 +1349,42 @@ fn run_exceptions_write(ledger_path: &Path, action: &str, args: &Arguments) -> R
     }
 }
 
+fn init_exceptions(ledger_path: &Path, args: &Arguments, audit_action: &str) -> Result<i32> {
+    // A ledger that exists is refused below, and that refusal is logged.
+    if !ledger_path.exists() {
+        check_audit(args, None, None)?;
+    }
+    let ledger = req_opt(args, "--entity-id")
+        .and_then(|entity| exceptions::init_ledger(ledger_path, entity))
+        .map_err(|err| {
+            refuse_exceptions(
+                ledger_path,
+                args,
+                None,
+                Some("unauthenticated"),
+                audit_action,
+                err,
+            )
+        })?;
+    maybe_audit_bound(
+        args,
+        None,
+        Some(&ledger.entity_id),
+        None,
+        audit_action,
+        &[],
+        "ok",
+    )?;
+    crate::outln!("{}", pyjson::dumps(&ledger.to_json(), true));
+    Ok(0)
+}
+
 fn run_exceptions(args: &Arguments) -> Result<i32> {
     let ledger_path = args.path("--ledger");
     let action = req_opt(args, "--action")?;
     let audit_action = format!("exceptions_{action}");
     match action {
-        "init" => {
-            let ledger = req_opt(args, "--entity-id")
-                .and_then(|entity| exceptions::init_ledger(&ledger_path, entity))
-                .map_err(|err| {
-                    refuse_exceptions(
-                        &ledger_path,
-                        args,
-                        None,
-                        Some("unauthenticated"),
-                        &audit_action,
-                        err,
-                    )
-                })?;
-            maybe_audit_bound(
-                args,
-                None,
-                Some(&ledger.entity_id),
-                None,
-                &audit_action,
-                &[],
-                "ok",
-            )?;
-            crate::outln!("{}", pyjson::dumps(&ledger.to_json(), true));
-            Ok(0)
-        }
+        "init" => init_exceptions(&ledger_path, args, &audit_action),
         "verify" => {
             let keyring = exceptions::PrincipalKeyring::load(&args.path("--keyring"))?;
             let ledger = exceptions::ExceptionLedger::load(&ledger_path)?;

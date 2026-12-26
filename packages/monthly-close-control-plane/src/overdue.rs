@@ -77,7 +77,10 @@ fn load(source: &SourceSnapshot, currency: &str, as_at: Date) -> Result<(String,
                 .map_err(|what| format!("{path}: row {} {what}", row.number))?,
         );
     }
-    Ok((tenant.unwrap_or_default(), invoices))
+    match tenant {
+        Some(tenant) => Ok((tenant, invoices)),
+        None => Err(format!("{path}: no invoices were supplied.")),
+    }
 }
 
 /// One register row's invoice, or the reason it is refused.
@@ -467,5 +470,10 @@ mod tests {
             let error = run(row).unwrap_err().to_string();
             assert!(error.contains(expected), "{row}: {error}");
         }
+    }
+
+    #[test]
+    fn a_register_with_no_invoices_is_refused() {
+        assert_eq!(run("").unwrap_err(), "r.csv: no invoices were supplied.");
     }
 }

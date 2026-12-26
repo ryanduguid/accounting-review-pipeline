@@ -19,7 +19,8 @@ each group. Query comparisons use the existing stable query IDs. Changes are
 NEW, RECURRING, CHANGED, NOT_RAISED or NOT_COMPARABLE. NOT_RAISED means absent
 from the later run, not resolved. A changed threshold, mapping, omitted-control
 coverage, required calculation, financial-year-reset context, non-contiguous
-period or blocked run is named under scope_changes. An absent finding under
+period, blocked run, or contacts or calculation evidence file supplied to 1 run
+only is named under scope_changes. An absent finding under
 changed scope is NOT_COMPARABLE. Amount changes remain visible even when scope
 differs; interpret them alongside that scope list. A changed source's completeness
 is not established by matching totals, and the comparison does not authenticate

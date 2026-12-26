@@ -13,6 +13,7 @@ use crate::{
         format_cents, has_digit_run_pii, is_item_id_segment, read_input_no_follow, req_i64_for,
         req_str_for, resolve_output_paths, to_utf8_str, validate_account_code, write_atomic,
     },
+    entity_register::check_allowed_keys,
     isodate::{self, Date},
     pyjson,
     pyjson::Json,
@@ -48,6 +49,51 @@ const ENTITY_TYPES: &[&str] = &[
 ];
 const TRUST_CAPACITIES: &[&str] = &["corporate_trustee", "individual_trustee", "bare_trustee"];
 const NON_TRUST_CAPACITY: &str = "own_capacity";
+const ROOT_KEYS: &[&str] = &[
+    "reporting_period",
+    "period_start_date",
+    "currency",
+    "max_timing_days",
+    "statutory_snapshot_id",
+    "ai_involvement_declaration",
+    "entities",
+];
+const ENTITY_KEYS: &[&str] = &[
+    "entity_id",
+    "counterparty_id",
+    "entity_type",
+    "tenant_id",
+    "trustee_capacity",
+    "reporting_period",
+    "currency",
+    "account_code",
+    "opening_balance_cents",
+    "closing_balance_cents",
+    "accounts",
+    "account_codes",
+    "source_fingerprint",
+    "loan_agreement_on_file",
+    "is_upe_balance",
+    "movements",
+];
+const ACCOUNT_KEYS: &[&str] = &[
+    "account_code",
+    "entity_id",
+    "counterparty_id",
+    "tenant_id",
+    "trustee_capacity",
+    "opening_balance_cents",
+    "closing_balance_cents",
+];
+const MOVEMENT_KEYS: &[&str] = &[
+    "tx_id",
+    "account_code",
+    "date",
+    "amount_cents",
+    "reference",
+    "evidence",
+    "out_of_scope",
+];
 const AI_DECLARATIONS: &[&str] = &[
     "none_declared",
     "ai_assisted_preparation_human_reviewed",
@@ -355,6 +401,7 @@ fn sum_i128_to_i64(values: impl Iterator<Item = i64>, label: &str) -> Result<i64
 }
 
 fn parse_account_entry(item: &Json, id: &EntityIdentity<'_>) -> Result<AccountBalance> {
+    check_allowed_keys(item, ACCOUNT_KEYS, "entity account")?;
     let account_code = req_str(item, "account_code")?;
     validate_account_code(&account_code)?;
     check_opt_field_eq(item, "entity_id", Some(id.entity_id))?;
@@ -497,6 +544,7 @@ fn parse_movement(
     declared: &BTreeSet<&str>,
     default_code: Option<&str>,
 ) -> Result<Movement> {
+    check_allowed_keys(raw, MOVEMENT_KEYS, "movement")?;
     let tx_id = req_str(raw, "tx_id")?;
     validate_coded_id(&tx_id, TX_PREFIXES, "tx_id")?;
     let account_code = resolve_movement_account(raw, declared, default_code)?;
@@ -642,6 +690,7 @@ fn parse_entity(
     period_start: Option<Date>,
     expected_currency: &str,
 ) -> Result<EntityLedger> {
+    check_allowed_keys(raw, ENTITY_KEYS, "entity")?;
     let pid = parse_entity_identity(raw, expected_period, expected_currency)?;
     let id = EntityIdentity {
         entity_id: &pid.entity_id,
@@ -899,21 +948,35 @@ fn classify_groups(
     Ok(items)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// In rising order, so the greatest of a company's accounts is the company's.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum LendingExposure {
     None,
-    Definite,
     AmbiguousSameDay,
+    Definite,
 }
 
+/// Each account is screened alone: what a company owes in one account does not
+/// repay a loan it made in another.
 fn company_lending_exposure(e: &EntityLedger) -> LendingExposure {
     if e.entity_type != "private_company" {
         return LendingExposure::None;
     }
-    let mut definite = e.opening_balance_cents > 0 || e.closing_balance_cents > 0;
+    e.accounts
+        .iter()
+        .map(|account| account_lending_exposure(account, &e.movements))
+        .max()
+        .unwrap_or(LendingExposure::None)
+}
+
+fn account_lending_exposure(account: &AccountBalance, movements: &[Movement]) -> LendingExposure {
+    let mut definite = account.opening_balance_cents > 0 || account.closing_balance_cents > 0;
     let mut ambiguous_same_day = false;
     let mut by_date: BTreeMap<Date, (i128, i128)> = BTreeMap::new();
-    for m in &e.movements {
+    for m in movements {
+        if m.account_code != account.account_code {
+            continue;
+        }
         let entry = by_date.entry(m.date).or_default();
         let amt = i128::from(m.amount_cents);
         if amt > 0 {
@@ -921,7 +984,7 @@ fn company_lending_exposure(e: &EntityLedger) -> LendingExposure {
         }
         entry.1 += amt;
     }
-    let mut running = i128::from(e.opening_balance_cents);
+    let mut running = i128::from(account.opening_balance_cents);
     for (day_pos, day_net) in by_date.into_values() {
         let day_high = running + day_pos;
         let day_end = running + day_net;
@@ -939,6 +1002,24 @@ fn company_lending_exposure(e: &EntityLedger) -> LendingExposure {
     } else {
         LendingExposure::None
     }
+}
+
+/// The balances an exposure was found in, by account where there are several, as
+/// their sum can be nil.
+fn exposed_balances(e: &EntityLedger) -> String {
+    let balances = e.accounts.iter().map(|a| {
+        let code = if e.is_multi_account {
+            format!("{} ", a.account_code)
+        } else {
+            String::new()
+        };
+        format!(
+            "{code}opening {}, closing {}",
+            format_cents(a.opening_balance_cents),
+            format_cents(a.closing_balance_cents)
+        )
+    });
+    balances.collect::<Vec<_>>().join("; ")
 }
 
 fn collect_company_exposures<'a>(
@@ -970,10 +1051,9 @@ fn classify_company_exposures(
             "definite"
         };
         anomalies.push(format!(
-            "Private company '{}' shows {label} lending exposure (opening {}, closing {}) with '{}' ({}).",
+            "Private company '{}' shows {label} lending exposure ({}) with '{}' ({}).",
             company.entity_id,
-            format_cents(company.opening_balance_cents),
-            format_cents(company.closing_balance_cents),
+            exposed_balances(company),
             borrower.entity_id,
             borrower.entity_type
         ));
@@ -1043,10 +1123,9 @@ fn classify_upe_with_exposures(
             "definite accounting"
         };
         anomalies.push(format!(
-            "Private company '{}' shows qualified potential lending exposure ({kind}; opening {}, closing {}) alongside UPE flag with '{}' ({}); not a Division 7A legal determination.",
+            "Private company '{}' shows qualified potential lending exposure ({kind}; {}) alongside UPE flag with '{}' ({}); not a Division 7A legal determination.",
             company.entity_id,
-            format_cents(company.opening_balance_cents),
-            format_cents(company.closing_balance_cents),
+            exposed_balances(company),
             borrower.entity_id,
             borrower.entity_type
         ));
@@ -1717,6 +1796,7 @@ fn parse_pair_entities(
 
 pub fn run_from_str(raw: &str) -> Result<InterEntityTieoutOutput> {
     let doc = pyjson::loads(raw).map_err(|e| format!("invalid inter-entity-tieout JSON: {e:?}"))?;
+    check_allowed_keys(&doc, ROOT_KEYS, "inter-entity-tieout input")?;
     let reporting_period = req_str(&doc, "reporting_period")?;
     let period_end = isodate::date_fromisoformat(&reporting_period)
         .ok_or("invalid ISO date for reporting_period")?;
@@ -2981,5 +3061,92 @@ mod tests {
             ),
             multi_a(&acct("501-004", min, 1), "", ""),
         ]);
+    }
+
+    #[test]
+    fn one_company_account_cannot_hide_a_loan_in_another() {
+        let screened = |accounts: &str, moves: &str| {
+            let out = run_from_str(&pair_doc(
+                &multi_ent(ENT_A, ENT_B, "private_company", accounts, moves, ""),
+                &ent(ENT_B, ENT_A, "individual_associate", 0, 0, "", ""),
+                "",
+            ))
+            .unwrap();
+            let outcome = out.json.at("evidence_payload").at("div7a_screening");
+            let outcome = to_utf8_str(outcome.at("outcome")).unwrap();
+            (outcome, out)
+        };
+        let (outcome, out) = screened(
+            concat!(
+                r#"{"account_code":"501-004","opening_balance_cents":10000000,"closing_balance_cents":10000000},"#,
+                r#"{"account_code":"503-004","opening_balance_cents":-10000000,"closing_balance_cents":-10000000}"#
+            ),
+            "",
+        );
+        assert_eq!(outcome, "loan_documentation_required");
+        assert!(out.json.at("status").is_str("REVIEW"));
+        assert!(
+            out.markdown.contains(
+                "(501-004 opening $100000.00, closing $100000.00; 503-004 opening -$100000.00, closing -$100000.00)"
+            ),
+            "{}",
+            out.markdown
+        );
+        // A loan drawn and repaid in one account on one day, against a debt in another.
+        let (outcome, _) = screened(
+            concat!(
+                r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0},"#,
+                r#"{"account_code":"503-004","opening_balance_cents":-90000,"closing_balance_cents":-90000}"#
+            ),
+            concat!(
+                r#"{"tx_id":"TX-001","account_code":"501-004","date":"2026-06-10","amount_cents":5000,"reference":"REF-001","evidence":["bank_transfer_receipt"]},"#,
+                r#"{"tx_id":"TX-002","account_code":"501-004","date":"2026-06-10","amount_cents":-5000,"reference":"REF-002","evidence":["bank_transfer_receipt"]}"#
+            ),
+        );
+        assert_eq!(outcome, "insufficient_evidence_for_classification");
+        // A company that only owes shows no exposure in either account.
+        let (outcome, out) = screened(
+            concat!(
+                r#"{"account_code":"501-004","opening_balance_cents":-5000,"closing_balance_cents":-5000},"#,
+                r#"{"account_code":"503-004","opening_balance_cents":0,"closing_balance_cents":0}"#
+            ),
+            "",
+        );
+        assert_eq!(outcome, "no_screening_indicator_detected");
+        assert!(!out.markdown.contains("lending exposure"));
+    }
+
+    #[test]
+    fn a_field_the_tie_out_does_not_read_is_refused() {
+        let b = ent(ENT_B, ENT_A, "trust", 0, 0, "", "");
+        let account = r#"{"account_code":"501-004","opening_balance_cents":0,"closing_balance_cents":0,"currency":"USD"}"#;
+        let movement = r#"{"tx_id":"TX-001","date":"2026-06-10","amount_cents":0,"reference":"REF-001","out_of_scop":true}"#;
+        for (context, a, extra) in [
+            (
+                "inter-entity-tieout input",
+                ent(ENT_A, ENT_B, "trust", 0, 0, "", ""),
+                r#","max_timing_day":0"#,
+            ),
+            (
+                "entity",
+                ent(ENT_A, ENT_B, "trust", 0, 0, "", r#","is_upe":true"#),
+                "",
+            ),
+            (
+                "entity account",
+                multi_ent(ENT_A, ENT_B, "trust", account, "", ""),
+                "",
+            ),
+            (
+                "movement",
+                ent(ENT_A, ENT_B, "trust", 0, 0, movement, ""),
+                "",
+            ),
+        ] {
+            assert_eq!(
+                run_from_str(&pair_doc(&a, &b, extra)).err(),
+                Some(format!("unexpected field in {context}"))
+            );
+        }
     }
 }

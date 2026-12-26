@@ -650,11 +650,12 @@ struct BankReconInput {
 }
 
 fn bank_str(obj: &Json, key: &str, path: &str) -> Result<String> {
-    let text = obj
+    let value = obj
         .get(key)
-        .and_then(|v| v.as_pystr().and_then(crate::pyjson::PyStr::to_utf8))
+        .filter(|v| v.as_pystr().is_some())
         .ok_or_else(|| format!("{path}: bank reconciliation missing string '{key}'."))?;
-    if text.trim().is_empty() {
+    let text = loader::json_input_text(value, key, 0, Path::new(path), true)?;
+    if text.is_empty() {
         return Err(format!(
             "{path}: bank reconciliation '{key}' must not be blank."
         ));
@@ -669,11 +670,12 @@ fn bank_str_set(obj: &Json, key: &str, path: &str) -> Result<BTreeSet<String>> {
         .ok_or_else(|| format!("{path}: bank reconciliation missing array '{key}'."))?;
     let mut set = BTreeSet::new();
     for item in arr {
-        let text = item
-            .as_pystr()
-            .and_then(crate::pyjson::PyStr::to_utf8)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| format!("{path}: '{key}' entries must be non-blank strings."))?;
+        let blank = || format!("{path}: '{key}' entries must be non-blank strings.");
+        item.as_pystr().ok_or_else(blank)?;
+        let text = loader::json_input_text(item, key, 0, Path::new(path), true)?;
+        if text.is_empty() {
+            return Err(blank());
+        }
         set.insert(text);
     }
     Ok(set)
@@ -1549,5 +1551,23 @@ mod tests {
             Date::new(2026, 9, 30).unwrap(),
         );
         assert!(decimal::with_precision(40, || draft(&sources, "AUD", period, false)).is_err());
+    }
+
+    #[test]
+    fn bank_reconciliation_text_is_read_as_other_inputs_are() {
+        let read = |row_id: &str, reference: &str| {
+            let bank = format!(
+                r#"{{"tenant":"T","currency":"AUD","period_start":"2026-07-01","period_end":"2026-09-30","reconciliation_state":"complete","accounts_expected":["B"],"accounts_reconciled":["B"],"unreconciled_lines":[{{"row_id":"{row_id}","bank_account":"B","date":"2026-08-01","amount":"1.00","classification":"timing_difference","reference":"{reference}"}}]}}"#
+            );
+            run_with_bank(&ledger(&[SALE, BUY]), MAP, None, Some(&bank), false)
+        };
+        let result = read("R1", "portal password: Wombat77plum").unwrap();
+        let result = pyjson::dumps(&result, false);
+        assert!(!result.contains("Wombat77plum"), "{result}");
+        assert!(result.contains("portal password: [REDACTED credential 1]"));
+        assert_eq!(
+            read("R\\u001b[2J", "CHQ-1042").unwrap_err(),
+            "bank.json: row 0 row_id contains a control or formatting character."
+        );
     }
 }

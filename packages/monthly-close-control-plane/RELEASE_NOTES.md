@@ -29,6 +29,54 @@ Dated 25 December 2026. Install together with `review-ready-gate` 1.5.0: a
   keyring cannot be read, if there is an audit key, and when `init` fails. A refusal that
   could not be written to the audit log now says so.
 
+# Unreleased
+
+- `health-check` compares contact names in any script. Before, it dropped letters outside
+  ASCII, so a contact named only in, for example, Chinese characters had no duplicate
+  payment, duplicate contact or concentration check, and 2 names that differ only in an
+  accented letter counted as 1.
+- `health-check` no longer passes an export that has a header and no rows. Contacts,
+  transactions and bank summary give a `MISSING_EVIDENCE` finding. A trial balance in the
+  `OpeningBalance` and `ClosingBalance` layout is refused, as one in the Xero export
+  layout already was.
+- `bank-prep` gives `REVIEW`, without sign-off, when the opening statement and ledger
+  balances differ. Before, it gave `PASS` if everything else agreed, and only listed the
+  difference.
+- `health-check --audit-log` prints its report when it finds missing evidence, an account
+  with no class or a posting outside the period. Before, it exited 1 with no report. A
+  ledger task may name such a finding, which needs the `review-ready-gate` released with
+  this version.
+- `exceptions --audit-log` checks the audit key, `--timestamp`, `--actor-id` and the log file
+  before it changes the ledger, and refuses to change a task whose edited IDs an audit line
+  cannot hold. Before, each of these exited 1 with the ledger changed and no audit line.
+- `--audit-log` refuses an existing file that is not an audit log, such as the ledger or an
+  input. Before, it added a line to the file.
+- `signoff` refuses to approve a JSON pack that starts with a byte-order mark, such as one
+  saved again from Windows PowerShell, under any file name. Before, without a `.json` name
+  its blocking holds were not read.
+- `inter-entity-tieout` screens each of a private company's loan accounts for Division 7A
+  exposure. Before, it screened their sum, so a loan the company made in one account was
+  not reported when the company owed as much in another. The exposure names each account's
+  balances.
+- `inter-entity-tieout` refuses a field it does not read, as `entity-register` does. Before,
+  a misspelt `is_upe_balance`, or a `currency` on one account, was ignored and the tie-out
+  could still pass. Remove any extra fields from existing inputs.
+- `bas --bank-reconciliation` replaces a credential in the reconciliation's text and refuses
+  a control or formatting character, as `bas` does for its ledger and tax-code map. Before,
+  a password typed in a `reference` was copied to the workpaper.
+- `query-digest` refuses a workpaper whose own status is not `PASS` but which lists no
+  query. Before, a `BLOCKED` workpaper with an empty list gave a `PASS` digest.
+- `overdue` refuses a register with no invoices. Before, it gave `PASS`.
+- `view`, `queue` and `compare` refuse a summary with a line added above its Scope section or
+  among its source digests. Before, a line such as 'Reviewed and approved for sign-off.'
+  could be added there and the pack still verified.
+- A timestamp such as `2026-12-07T+1:+2:+3Z` is refused by `signoff` and by every audit log,
+  and a period such as `2026-+5` by `query-digest`. Before, both were accepted.
+- `compare` names `contact_register_coverage` under `scope_changes` when only 1 of the runs
+  had a contacts file, and `calculation_evidence_coverage` when they had evidence for
+  different calculations. A finding missing from the later run is then `NOT_COMPARABLE`.
+  Before, it was `NOT_RAISED`.
+
 # v2.0.0
 
 `payment-check` refuses a baseline made for 1.9.0 or earlier, holds payments that rely

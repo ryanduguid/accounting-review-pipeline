@@ -36,7 +36,7 @@
 //! as an autonomous MCP or AI tool.
 
 use crate::{
-    Result, isodate,
+    Result, audit_log, isodate,
     pyjson::{self, Json},
 };
 use num_traits::ToPrimitive;
@@ -264,18 +264,8 @@ fn validate_timestamp(raw: &str) -> Result<()> {
     if raw.len() == 10 {
         return Ok(());
     }
-    let valid_utc = raw.len() == 20
-        && raw.as_bytes()[10] == b'T'
-        && raw.as_bytes()[13] == b':'
-        && raw.as_bytes()[16] == b':'
-        && raw.as_bytes()[19] == b'Z'
-        && raw[11..13].parse::<u8>().is_ok_and(|h| h < 24)
-        && raw[14..16].parse::<u8>().is_ok_and(|m| m < 60)
-        && raw[17..19].parse::<u8>().is_ok_and(|s| s < 60);
-    if !valid_utc {
-        return Err("timestamp must be YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ".into());
-    }
-    Ok(())
+    audit_log::validate_timestamp(raw)
+        .map_err(|_| "timestamp must be YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ".into())
 }
 
 fn validate_note(note: Option<&str>) -> Result<Option<String>> {
@@ -595,9 +585,10 @@ fn is_structured_json_artifact(path: &Path, bytes: &[u8]) -> bool {
     {
         return true;
     }
+    // A byte-order mark, or the zero byte of a UTF-16 character, must not hide the bracket.
     bytes
         .iter()
-        .find(|b| !b.is_ascii_whitespace())
+        .find(|b| !b.is_ascii_whitespace() && !matches!(b, 0 | 0xef | 0xbb | 0xbf | 0xfe | 0xff))
         .is_some_and(|&b| matches!(b, b'{' | b'['))
 }
 
@@ -1118,6 +1109,32 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_order_mark_does_not_hide_a_structured_artifact() {
+        let dir = TempDir::new();
+        let path = dir.join("pack.txt");
+        let text = r#"{"overall_status":"BLOCKED"}"#;
+        assert_eq!(
+            inspect_artifact_holds(&path, text.as_bytes()).unwrap().0,
+            ["STATUS_BLOCKED"]
+        );
+        let utf16 = |encode: fn(u16) -> [u8; 2]| {
+            let units = std::iter::once(0xfeff).chain(text.encode_utf16());
+            units.flat_map(encode).collect::<Vec<u8>>()
+        };
+        for bytes in [
+            format!("\u{feff}{text}").into_bytes(),
+            utf16(u16::to_le_bytes),
+            utf16(u16::to_be_bytes),
+        ] {
+            assert!(
+                inspect_artifact_holds(&path, &bytes)
+                    .unwrap_err()
+                    .contains("refusing to fail open")
+            );
+        }
+    }
+
+    #[test]
     fn a_blocked_row_holds_approval_whatever_status_is_stated() {
         let dir = TempDir::new();
         let path = dir.join("pack.json");
@@ -1204,6 +1221,8 @@ mod tests {
         assert!(validate_hex64("short", "expected_head_hash").is_err());
         assert!(validate_timestamp("2026-10-15").is_ok());
         assert!(validate_timestamp("2026-10-15T99:00:00Z").is_err());
+        assert!(validate_timestamp("2026-10-15T09:30:00Z").is_ok());
+        assert!(validate_timestamp("2026-10-15T+1:+2:+3Z").is_err());
         assert!(validate_timestamp("short").is_err());
         assert!(validate_note(None).unwrap().is_none());
         assert!(validate_note(Some("   ")).is_err());

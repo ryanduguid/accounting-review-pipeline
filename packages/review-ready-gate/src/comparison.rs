@@ -268,18 +268,30 @@ fn source_changes(previous: &Json, current: &Json) -> Vec<Json> {
         })
         .collect()
 }
+/// The slots `pack` did not check, with the exception ledger if it lists none.
+fn slots_not_run(pack: &Json) -> BTreeSet<PyStr> {
+    let slot = |item: &Json| item.at("slot").as_pystr().unwrap().clone();
+    let skipped = pack.get("controls_not_run").and_then(Json::as_array);
+    let mut slots: BTreeSet<_> = skipped.into_iter().flatten().map(slot).collect();
+    let sources = pack.get("source_sha256");
+    if sources
+        .and_then(|sources| sources.get("exception_ledger"))
+        .is_none()
+    {
+        slots.insert(PyStr::from("exception_ledger"));
+    }
+    slots
+}
 fn finding_changes(previous: &Json, current: &Json, unmatched: &BTreeSet<String>) -> Vec<Json> {
     let before = groups(previous);
     let after = groups(current);
     let thresholds_changed = thresholds_differ(previous, current);
     let coverage = current.get("controls_not_run");
-    let not_run: BTreeSet<_> = match coverage {
-        Some(Json::Array(items)) => items
-            .iter()
-            .map(|control| control.at("slot").as_pystr().unwrap())
-            .collect(),
-        _ => BTreeSet::new(),
-    };
+    let not_run = slots_not_run(current);
+    // Some controls read 2 files, so a file it lacked leaves any of them in doubt.
+    let lacked_a_file = after
+        .keys()
+        .any(|(code, _)| code.is("MISSING_ARTEFACT") || code.is("EMPTY_ARTEFACT"));
     let unmatched: BTreeSet<_> = unmatched
         .iter()
         .map(|slot| PyStr::from(slot.as_str()))
@@ -293,6 +305,7 @@ fn finding_changes(previous: &Json, current: &Json, unmatched: &BTreeSet<String>
                 (None, _) => "NEW",
                 (_, None)
                     if !thresholds_changed
+                        && !lacked_a_file
                         && coverage.is_some()
                         && !not_run.contains(slot)
                         && !unmatched.contains(slot) =>
@@ -479,6 +492,47 @@ mod tests {
         assert_eq!(coverage(&before), coverage(&reordered));
         assert_ne!(coverage(&before), coverage(&one_removed));
         assert_ne!(coverage(&pack(Vec::new())), coverage(&Json::Null));
+    }
+
+    #[test]
+    fn no_finding_is_cleared_by_a_run_that_lacked_a_file() {
+        let finding = |code: &str| {
+            let slot = if code == "RULE" {
+                "bank_rec"
+            } else {
+                "trial_balance"
+            };
+            Json::object([
+                ("code", Json::str(code)),
+                ("slot", Json::str(slot)),
+                ("status", Json::str("BLOCKED")),
+                ("repeat", Json::str("false")),
+                ("reason", Json::str("Unmatched balance")),
+                ("reviewer_action", Json::str("Review source")),
+            ])
+        };
+        let pack = |codes: &[&str]| {
+            Json::object([
+                (
+                    "findings",
+                    Json::Array(codes.iter().copied().map(finding).collect()),
+                ),
+                ("controls_not_run", Json::Array(Vec::new())),
+                (
+                    "thresholds",
+                    Json::object([("tieout_tolerance", Json::str("0.01"))]),
+                ),
+            ])
+        };
+        for (later, change) in [
+            ("OTHER_RULE", "NOT_RAISED"),
+            ("MISSING_ARTEFACT", "NOT_COMPARABLE"),
+            ("EMPTY_ARTEFACT", "NOT_COMPARABLE"),
+        ] {
+            let changes = finding_changes(&pack(&["RULE"]), &pack(&[later]), &BTreeSet::new());
+            let rule = changes.iter().find(|item| item.at("code").is_str("RULE"));
+            assert!(rule.unwrap().at("change").is_str(change), "{later}");
+        }
     }
 
     #[test]
