@@ -4,13 +4,9 @@
 
 use crate::pytext;
 
-fn is_word(c: char) -> bool {
-    pytext::is_word(c as u32)
-}
-
 /// `[^\d\W]` in Python's regex syntax: a word character that is not a digit.
 fn is_letter(c: char) -> bool {
-    is_word(c) && pytext::decimal_value(c as u32).is_none()
+    pytext::is_word(c as u32) && pytext::decimal_value(c as u32).is_none()
 }
 
 /// `TextWrapper.wordsep_re.split`: runs of spaces, and words split after a
