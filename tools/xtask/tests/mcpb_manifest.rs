@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::Path;
 
-use regex::Regex;
+use regex::RegexBuilder;
 use serde_json::{Map, Value, json};
 
 const KNOWN_KEYWORDS: &[&str] = &[
@@ -49,14 +49,74 @@ fn type_matches(kind: &str, value: &Value) -> bool {
 
 fn format_ok(format: &str, text: &str) -> bool {
     match format {
-        "uri" => text.starts_with("https://") || text.starts_with("http://"),
+        "uri" => {
+            let rest = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://"));
+            rest.is_some_and(|body| !body.is_empty() && !body.chars().any(char::is_whitespace))
+        }
         "email" => {
             let Some((local, domain)) = text.split_once('@') else {
                 return false;
             };
-            !local.is_empty() && domain.contains('.') && !domain.contains('@')
+            !local.is_empty()
+                && !domain.is_empty()
+                && !text.chars().any(char::is_whitespace)
+                && domain.split('.').all(|part| !part.is_empty())
+                && domain.contains('.')
+                && !domain.contains('@')
         }
         other => panic!("unsupported schema format: {other}"),
+    }
+}
+
+fn compile_ascii_regex(pattern: &str) -> regex::Regex {
+    RegexBuilder::new(pattern)
+        .unicode(false)
+        .build()
+        .unwrap_or_else(|e| panic!("pattern {pattern}: {e}"))
+}
+
+fn check_schema_tree(root: &Value, node: &Value, at: &str) {
+    let map = node.as_object().expect("schema node must be an object");
+    for key in map.keys() {
+        assert!(
+            KNOWN_KEYWORDS.contains(&key.as_str()),
+            "unsupported schema keyword '{key}' at {at}"
+        );
+    }
+    if let Some(target) = map.get("$ref").and_then(Value::as_str) {
+        let ptr = target.strip_prefix('#').expect("local JSON pointer $ref");
+        assert!(root.pointer(ptr).is_some(), "unresolved $ref {target} at {at}");
+    }
+    if let Some(kind) = map.get("type").and_then(Value::as_str) {
+        assert!(
+            ["object", "array", "string", "boolean", "number"].contains(&kind),
+            "unsupported schema type '{kind}' at {at}"
+        );
+    }
+    if let Some(fmt) = map.get("format").and_then(Value::as_str) {
+        assert!(
+            ["uri", "email"].contains(&fmt),
+            "unsupported schema format '{fmt}' at {at}"
+        );
+    }
+    if let Some(pat) = map.get("pattern").and_then(Value::as_str) {
+        let _ = compile_ascii_regex(pat);
+    }
+    if let Some(props) = map.get("properties").and_then(Value::as_object) {
+        for (name, sub) in props {
+            check_schema_tree(root, sub, &format!("{at}/properties/{name}"));
+        }
+    }
+    if let Some(sub) = map.get("additionalProperties").filter(|v| v.is_object()) {
+        check_schema_tree(root, sub, &format!("{at}/additionalProperties"));
+    }
+    if let Some(sub) = map.get("items") {
+        check_schema_tree(root, sub, &format!("{at}/items"));
+    }
+    if let Some(branches) = map.get("anyOf").and_then(Value::as_array) {
+        for (idx, sub) in branches.iter().enumerate() {
+            check_schema_tree(root, sub, &format!("{at}/anyOf/{idx}"));
+        }
     }
 }
 
@@ -66,11 +126,10 @@ fn check_string(schema: &Map<String, Value>, text: &str, at: &str, errors: &mut 
     {
         errors.push(format!("{at}: shorter than minLength {min}"));
     }
-    if let Some(pat) = schema.get("pattern").and_then(Value::as_str) {
-        let re = Regex::new(pat).unwrap_or_else(|e| panic!("pattern {pat}: {e}"));
-        if !re.is_match(text) {
-            errors.push(format!("{at}: does not match pattern {pat}"));
-        }
+    if let Some(pat) = schema.get("pattern").and_then(Value::as_str)
+        && !compile_ascii_regex(pat).is_match(text)
+    {
+        errors.push(format!("{at}: does not match pattern {pat}"));
     }
     if let Some(fmt) = schema.get("format").and_then(Value::as_str)
         && !format_ok(fmt, text)
@@ -107,15 +166,6 @@ fn check_object(
     }
 }
 
-fn check_keywords(map: &Map<String, Value>, at: &str) {
-    for key in map.keys() {
-        assert!(
-            KNOWN_KEYWORDS.contains(&key.as_str()),
-            "unsupported schema keyword '{key}' at {at}"
-        );
-    }
-}
-
 fn check_any_of(root: &Value, map: &Map<String, Value>, value: &Value, at: &str, errors: &mut Vec<String>) {
     if let Some(branches) = map.get("anyOf").and_then(Value::as_array)
         && !branches.iter().any(|sub| {
@@ -130,7 +180,6 @@ fn check_any_of(root: &Value, map: &Map<String, Value>, value: &Value, at: &str,
 
 fn validate_node(root: &Value, schema: &Value, value: &Value, at: &str, errors: &mut Vec<String>) {
     let map = schema.as_object().expect("schema node must be an object");
-    check_keywords(map, at);
     if let Some(target) = map.get("$ref").and_then(Value::as_str) {
         let ptr = target.strip_prefix('#').expect("local JSON pointer $ref");
         let resolved = root.pointer(ptr).unwrap_or_else(|| panic!("unresolved $ref {target}"));
@@ -169,6 +218,7 @@ fn validate_node(root: &Value, schema: &Value, value: &Value, at: &str, errors: 
 }
 
 fn validate(schema: &Value, instance: &Value) -> Vec<String> {
+    check_schema_tree(schema, schema, "#");
     let mut errors = Vec::new();
     validate_node(schema, schema, instance, "", &mut errors);
     errors
@@ -196,7 +246,7 @@ fn a_manifest_that_breaks_the_schema_is_refused() {
             m["manifest_version"] = json!("0.2");
         }),
         ("missing required key", |m: &mut Value| {
-            m.as_object_mut().unwrap().remove("description");
+            m.as_object_mut().expect("manifest root object").remove("description");
         }),
         ("unknown top-level key", |m: &mut Value| {
             m["unknownKey"] = json!(1);
@@ -205,10 +255,10 @@ fn a_manifest_that_breaks_the_schema_is_refused() {
             m["server"]["type"] = json!("ruby");
         }),
         ("bad uri format", |m: &mut Value| {
-            m["homepage"] = json!("not-a-uri");
+            m["homepage"] = json!("https://");
         }),
         ("bad email format", |m: &mut Value| {
-            m["author"]["email"] = json!("missing-at");
+            m["author"]["email"] = json!("a@.b");
         }),
         ("bad icon size pattern and empty theme", |m: &mut Value| {
             m["icons"] = json!([{"src": "a.png", "size": "big", "theme": ""}]);
@@ -225,4 +275,12 @@ fn a_manifest_that_breaks_the_schema_is_refused() {
         mutate(&mut candidate);
         assert!(!validate(&schema, &candidate).is_empty(), "{label}");
     }
+}
+
+#[test]
+#[should_panic(expected = "unsupported schema keyword")]
+fn unsupported_keyword_in_unused_schema_branch_fails_closed() {
+    let mut candidate = schema();
+    candidate["properties"]["icons"]["maxItems"] = json!(5);
+    let _ = validate(&candidate, &manifest());
 }
