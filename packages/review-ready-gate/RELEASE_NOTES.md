@@ -1,21 +1,3 @@
-# Unreleased
-
-- `gate --exception-ledger` accepts a task that names a missing evidence, account coverage or
-  out-of-period finding from `close-control health-check`.
-- A `prior_findings.csv` with a header and no rows is listed under 'Controls not run', as the
-  README says. Before, the summary said that every control ran. The status is unchanged.
-- `compare` gives `NOT_COMPARABLE` for every finding absent from a later run that has a
-  missing or empty file. Before, it gave `NOT_RAISED`, as if the file had been checked.
-- A pack made with `--exception-ledger` lists the ledger's SHA-256 in its source evidence as
-  `exception_ledger`, without the file's own name. `compare` gives `NOT_COMPARABLE` for a ledger finding when the later pack lists no
-  ledger, which includes every pack made before this version.
-- A ledger finding that was `OPEN` in `prior_findings.csv` is marked `repeat`, as others are.
-- A finding on a ledger task whose ID is not an opaque identifier gives the task's position in
-  the ledger, and a state the ledger does not define is not quoted. Before, both were copied
-  to the pack.
-- `--audit-log` refuses an existing file that is not an audit log, such as the ledger. Before,
-  it added a line to the file.
-
 # v1.5.0
 
 Dated 25 December 2026. Install together with `monthly-close-control-plane` 2.1.0:
@@ -41,6 +23,24 @@ Dated 25 December 2026. Install together with `monthly-close-control-plane` 2.1.
 - The audit key must be at least 16 bytes. The key and the entity are checked before the
   pack is written.
 - `gate` accepts `--audit-key-env`, which the v1.2.0 notes listed but the command refused.
+
+# Unreleased
+
+- `gate --exception-ledger` accepts a task that names a missing evidence, account coverage or
+  out-of-period finding from `close-control health-check`.
+- A `prior_findings.csv` with a header and no rows is listed under 'Controls not run', as the
+  README says. Before, the summary said that every control ran. The status is unchanged.
+- `compare` gives `NOT_COMPARABLE` for every finding absent from a later run that has a
+  missing or empty file. Before, it gave `NOT_RAISED`, as if the file had been checked.
+- A pack made with `--exception-ledger` lists the ledger's SHA-256 in its source evidence as
+  `exception_ledger`, without the file's own name. `compare` gives `NOT_COMPARABLE` for a ledger finding when the later pack lists no
+  ledger, which includes every pack made before this version.
+- A ledger finding that was `OPEN` in `prior_findings.csv` is marked `repeat`, as others are.
+- A finding on a ledger task whose ID is not an opaque identifier gives the task's position in
+  the ledger, and a state the ledger does not define is not quoted. Before, both were copied
+  to the pack.
+- `--audit-log` refuses an existing file that is not an audit log, such as the ledger. Before,
+  it added a line to the file.
 
 # v1.4.2
 
