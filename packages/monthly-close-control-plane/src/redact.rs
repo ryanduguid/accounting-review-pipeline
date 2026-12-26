@@ -349,13 +349,16 @@ fn loose_separator(bytes: &[u8], at: usize) -> Option<usize> {
 
 /// Byte length of an unencoded `[REDACTED credential N]` marker issued by an
 /// earlier pass starting at `at` in `bytes`, or `0`.
-fn written_marker(bytes: &[u8], starts: &[usize], at: usize) -> usize {
+fn written_marker(bytes: &[u8], starts: Option<&[usize]>, at: usize) -> usize {
     let Some(tail) = bytes[at..].strip_prefix(MARKER.as_bytes()) else {
         return 0;
     };
     let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
     let len = MARKER.len() + digits + 1;
-    if digits > 0 && tail.get(digits) == Some(&b']') && starts[at + len] - starts[at] == len {
+    if digits > 0
+        && tail.get(digits) == Some(&b']')
+        && starts.is_none_or(|s| s[at + len] - s[at] == len)
+    {
         len
     } else {
         0
@@ -364,7 +367,7 @@ fn written_marker(bytes: &[u8], starts: &[usize], at: usize) -> usize {
 
 /// The value at `start` up to the next white space, quote, backslash, `,`,
 /// `;`, `&`, `<` or `>`, without a closing bracket or punctuation.
-fn word_end(bytes: &[u8], starts: &[usize], start: usize) -> (usize, usize) {
+fn word_end(bytes: &[u8], starts: Option<&[usize]>, start: usize) -> (usize, usize) {
     let mut end = start;
     while bytes.get(end).is_some_and(|b| {
         written_marker(bytes, starts, end) == 0
@@ -547,7 +550,10 @@ fn escaped_quote(bytes: &[u8], at: usize) -> Option<u8> {
 /// `text` with its `%XX` escapes decoded, again until none is left or 3
 /// times, and where in `text` each decoded byte starts, with `text`'s length
 /// last.
-fn percent_decoded(text: &str) -> (Vec<u8>, Vec<usize>) {
+fn percent_decoded(text: &str) -> (std::borrow::Cow<'_, [u8]>, Option<Vec<usize>>) {
+    if !text.as_bytes().contains(&b'%') {
+        return (std::borrow::Cow::Borrowed(text.as_bytes()), None);
+    }
     let mut bytes = text.as_bytes().to_vec();
     let mut starts: Vec<usize> = (0..=bytes.len()).collect();
     for _ in 0..3 {
@@ -575,7 +581,7 @@ fn percent_decoded(text: &str) -> (Vec<u8>, Vec<usize>) {
         moved.push(text.len());
         (bytes, starts) = (decoded, moved);
     }
-    (bytes, starts)
+    (std::borrow::Cow::Owned(bytes), Some(starts))
 }
 
 /// Where an `Authorization` header's value starting at `value` starts and is
@@ -607,7 +613,7 @@ fn header_scan(bytes: &[u8], value: usize) -> (usize, usize) {
 /// on a line such as `pass: a pass: a …`.
 fn secret_value(
     bytes: &[u8],
-    starts: &[usize],
+    starts: Option<&[usize]>,
     at: usize,
     name: &str,
     digit_free: &mut std::ops::Range<usize>,
@@ -651,13 +657,14 @@ fn secret_value(
 /// its percent escapes decoded.
 fn keyed(text: &str) -> String {
     let (bytes, starts) = percent_decoded(text);
+    let starts = starts.as_deref();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     let mut at = 0;
     let mut digit_free = 0..0;
     while at < bytes.len() {
         // A marker's words are not a key name.
-        let skip = written_marker(&bytes, &starts, at);
+        let skip = written_marker(&bytes, starts, at);
         if skip > 0 {
             at += skip;
             continue;
@@ -679,10 +686,11 @@ fn keyed(text: &str) -> String {
         if !secret_key(&name) && !ends_secret(&phrase) {
             continue;
         }
-        let Some((from, to)) = secret_value(&bytes, &starts, at, &name, &mut digit_free) else {
+        let Some((from, to)) = secret_value(&bytes, starts, at, &name, &mut digit_free) else {
             continue;
         };
-        let (from_text, to_text) = (starts[from], starts[to]);
+        let origin = |i| starts.map_or(i, |s| s[i]);
+        let (from_text, to_text) = (origin(from), origin(to));
         out.push_str(&text[copied..from_text]);
         out.push_str(&marker(&text[from_text..to_text]));
         copied = to_text;
@@ -819,15 +827,34 @@ fn holds_guid(word: &str) -> bool {
 /// 32 or more hexadecimal digits that mix digits and letters, in one run or
 /// in hyphen-separated groups that are not a GUID.
 fn hex(word: &str) -> bool {
-    let mixed = |digits: &[u8]| {
-        digits.iter().any(u8::is_ascii_digit) && digits.iter().any(u8::is_ascii_alphabetic)
-    };
+    if word.len() < 32 {
+        return false;
+    }
     word.split(|c: char| !c.is_ascii_hexdigit() && c != '-')
         .any(|run| {
-            let groups: Vec<&[u8]> = run.as_bytes().split(|&b| b == b'-').collect();
-            let digits: Vec<u8> = groups.concat();
-            groups.iter().any(|group| group.len() >= 32 && mixed(group))
-                || (digits.len() >= 32 && mixed(&digits) && !holds_guid(run))
+            if run.len() < 32 {
+                return false;
+            }
+            let (mut group_len, mut group_digit, mut group_alpha) = (0usize, false, false);
+            let (mut total_len, mut total_digit, mut total_alpha) = (0usize, false, false);
+            for &b in run.as_bytes() {
+                if b == b'-' {
+                    if group_len >= 32 && group_digit && group_alpha {
+                        return true;
+                    }
+                    (group_len, group_digit, group_alpha) = (0, false, false);
+                    continue;
+                }
+                let digit = b.is_ascii_digit();
+                group_len += 1;
+                group_digit |= digit;
+                group_alpha |= !digit;
+                total_len += 1;
+                total_digit |= digit;
+                total_alpha |= !digit;
+            }
+            (group_len >= 32 && group_digit && group_alpha)
+                || (total_len >= 32 && total_digit && total_alpha && !holds_guid(run))
         })
 }
 
@@ -840,37 +867,59 @@ fn reference(word: &str) -> bool {
             .all(|part| part.len() <= 16 || part.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn entropy_shaped(bytes: &[u8]) -> bool {
+    // Upper case, lower case or digit for each alphanumeric byte. A random token
+    // switches class every few characters; hyphenated prose with a year rarely
+    // does, and camel-case prose switches about once every 3 letters.
+    let (mut len, mut switches, mut prev) = (0usize, 0usize, 3u8);
+    let (mut has_upper, mut has_lower, mut has_digit) = (false, false, false);
+    for &b in bytes {
+        let class = match b {
+            b'A'..=b'Z' => {
+                has_upper = true;
+                0
+            }
+            b'a'..=b'z' => {
+                has_lower = true;
+                1
+            }
+            b'0'..=b'9' => {
+                has_digit = true;
+                2
+            }
+            _ => continue,
+        };
+        if len > 0 && class != prev {
+            switches += 1;
+        }
+        prev = class;
+        len += 1;
+    }
+    if has_digit {
+        (has_upper || has_lower) && switches * 4 >= len
+    } else {
+        has_upper && has_lower && switches * 3 >= len
+    }
+}
+
 fn shaped(word: &str) -> bool {
     let bytes = word.as_bytes();
+    if bytes.len() < 20 {
+        return false;
+    }
     let aws = bytes.windows(20).any(|w| {
         (w.starts_with(b"AKIA") || w.starts_with(b"ASIA"))
             && w[4..]
                 .iter()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
     });
-    let provider = word.len() >= 20 && PREFIXES.iter().any(|prefix| word.starts_with(prefix));
-    // Upper case, lower case or digit for each alphanumeric byte. A random token
-    // switches class every few characters; hyphenated prose with a year rarely
-    // does, and camel-case prose switches about once every 3 letters.
-    let classes: Vec<u8> = bytes
-        .iter()
-        .filter(|b| b.is_ascii_alphanumeric())
-        .map(|b| match b {
-            b'A'..=b'Z' => 0,
-            b'a'..=b'z' => 1,
-            _ => 2,
-        })
-        .collect();
-    let switches = classes.windows(2).filter(|pair| pair[0] != pair[1]).count();
-    let digit = classes.contains(&2);
-    let cased = classes.contains(&0) && classes.contains(&1);
-    let mixed = if digit {
-        classes.iter().any(|&class| class < 2) && switches * 4 >= classes.len()
-    } else {
-        cased && switches * 3 >= classes.len()
-    };
-    let long = word.len() >= 32 && mixed && !reference(word) && !holds_guid(word);
-    aws || provider || hex(word) || long
+    if aws || PREFIXES.iter().any(|prefix| word.starts_with(prefix)) {
+        return true;
+    }
+    if bytes.len() < 32 {
+        return false;
+    }
+    hex(word) || (entropy_shaped(bytes) && !reference(word) && !holds_guid(word))
 }
 
 #[cfg(test)]

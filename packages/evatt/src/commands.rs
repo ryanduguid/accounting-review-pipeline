@@ -174,47 +174,80 @@ fn ambiguous_locations(text: &str) -> Result<HashMap<String, VecDeque<usize>>> {
     Ok(found)
 }
 
-fn line_feeds(bytes: &[u8]) -> usize {
-    bytes.iter().filter(|&&byte| byte == b'\n').count()
+fn can_match_earlier(text: &str, needle: &str, at: usize) -> bool {
+    if at == 0 {
+        return false;
+    }
+    if !needle.is_ascii() {
+        return true;
+    }
+    let lead = needle
+        .as_bytes()
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric())
+        .count();
+    let limit = (at + lead - 1).min(text.len());
+    let Some(hay) = text.get(..limit).filter(|s| s.is_ascii()) else {
+        return true;
+    };
+    let first = &needle.as_bytes()[..lead];
+    hay.as_bytes().windows(lead).any(|w| w.eq_ignore_ascii_case(first))
+}
+
+fn literal_find(text: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty()
+        || needle.starts_with(['*', '_'])
+        || needle.ends_with(['*', '_'])
+        || !needle.as_bytes()[0].is_ascii_alphanumeric()
+    {
+        return None;
+    }
+    let mut from = 0;
+    while let Some(offset) = text[from..].find(needle) {
+        let at = from + offset;
+        let end = at + needle.len();
+        let before = text[..at].chars().next_back();
+        let after = text[end..].chars().next();
+        if !before.is_some_and(|c| crate::pytext::is_word(c as u32))
+            && !after.is_some_and(|c| crate::pytext::is_word(c as u32))
+        {
+            return (!can_match_earlier(text, needle, at)).then_some(at);
+        }
+        from = at + text[at..].chars().next().unwrap().len_utf8();
+    }
+    None
 }
 
 fn verify_command(text: &str, entries: &[Entity], stdout: &mut dyn Write) -> Result<i32> {
-    const BLOCK_BYTES: usize = 4096;
-    let found = verify::findings(text, entries)?;
+    let found = verify::findings_with_lines(text, entries)?;
     if found.is_empty() {
         let _ = writeln!(stdout, "no findings");
         return Ok(0);
     }
     let mut ambiguous = ambiguous_locations(text)?;
     let mut block_lines = None;
-    for finding in &found {
+    for (finding, hint_line) in &found {
         let locations = if finding.kind == "number" {
             ambiguous.get_mut(&finding.value)
         } else {
             None
         };
-        let line = locations.and_then(|q| q.pop_front());
+        let line = locations.and_then(|q| q.pop_front()).or(*hint_line);
         let location = if let Some(line) = line {
             format!("line {line}")
         } else {
-            let pattern = patterns::value_pattern(&finding.value)?;
-            let matched = pattern.find(text).map_err(patterns::runtime)?;
-            matched.map_or_else(
+            let start = match literal_find(text, &finding.value) {
+                Some(at) => Some(at),
+                None => patterns::value_pattern(&finding.value)?
+                    .find(text)
+                    .map_err(patterns::runtime)?
+                    .map(|m| m.start()),
+            };
+            start.map_or_else(
                 || "detected in input".into(),
-                |m| {
-                    let lines = block_lines.get_or_insert_with(|| {
-                        text.as_bytes()
-                            .chunks(BLOCK_BYTES)
-                            .scan(1, |line, block| {
-                                let first_line = *line;
-                                *line += line_feeds(block);
-                                Some(first_line)
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                    let block = m.start() / BLOCK_BYTES;
-                    let prefix = &text.as_bytes()[block * BLOCK_BYTES..m.start()];
-                    format!("line {}", lines[block] + line_feeds(prefix))
+                |at| {
+                    let lines = block_lines.get_or_insert_with(|| verify::block_lines(text));
+                    format!("line {}", verify::line_at(text, lines, at))
                 },
             )
         };
@@ -454,6 +487,48 @@ mod verify_tests {
         assert_eq!(
             String::from_utf8(stdout).unwrap(),
             "client: line 2\nclient: line 3\nclient: detected in input\n3 finding(s); this file is not ready to send\n"
+        );
+    }
+
+    #[test]
+    fn literal_find_respects_boundaries_and_verify_reports_residual_and_case_fallback() {
+        assert_eq!(literal_find("abc", ""), None);
+        assert_eq!(literal_find("*abc*", "*abc*"), None);
+        assert_eq!(literal_find(" \t", " \t"), None);
+        assert_eq!(literal_find("Intro then Jane Roe.", "Jane Roe"), Some(11));
+        assert_eq!(literal_find("XJane Roe then Jane Roe.", "Jane Roe"), None);
+        assert_eq!(literal_find("caf\u{00e9} Jane Roe", "Jane Roe"), None);
+        assert_eq!(literal_find("x Caf\u{00e9}", "Caf\u{00e9}"), None);
+        assert_eq!(literal_find("jane roe", "Jane Roe"), None);
+        assert_eq!(literal_find("Jane Roe", "Jane Roe"), Some(0));
+        assert_eq!(
+            literal_find("harbour workshop\nHarbour Workshop\n", "Harbour Workshop"),
+            None
+        );
+
+        let entry = Entity {
+            value: "Harbour Workshop".into(),
+            placeholder: "CLIENT_01".into(),
+            kind: "client".into(),
+            added: "2026-09-09".into(),
+        };
+        let mut stdout = Vec::new();
+        let text = "Intro line\nharbour workshop\nJane Roe\n";
+        assert_eq!(
+            verify_command(text, std::slice::from_ref(&entry), &mut stdout).unwrap(),
+            2
+        );
+        assert_eq!(
+            String::from_utf8(stdout).unwrap(),
+            "client: line 2\nname: line 3\n2 finding(s); this file is not ready to send\n"
+        );
+
+        let mut stdout = Vec::new();
+        let earlier = "harbour workshop\nHarbour Workshop\n";
+        assert_eq!(verify_command(earlier, &[entry], &mut stdout).unwrap(), 2);
+        assert_eq!(
+            String::from_utf8(stdout).unwrap(),
+            "client: line 1\n1 finding(s); this file is not ready to send\n"
         );
     }
 }
