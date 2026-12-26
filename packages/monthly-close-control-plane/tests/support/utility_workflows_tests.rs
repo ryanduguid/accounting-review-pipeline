@@ -25,10 +25,6 @@ impl Ops for HostOps {
     }
 }
 
-fn sys_ops() -> HostOps {
-    HostOps
-}
-
 type StubHandler =
     Box<dyn Fn(&[String], &Path, &[(String, String)], f64) -> Result<Captured, CaptureError>>;
 type SeenCall = (Vec<String>, Vec<(String, String)>);
@@ -58,7 +54,7 @@ impl Ops for StubOps {
 }
 
 fn init_git_repo(root: &Path) {
-    let ops = sys_ops();
+    let ops = HostOps;
     git_output(&ops, root, &["init"]).unwrap();
 }
 
@@ -80,7 +76,7 @@ fn seed_wip_and_fpa_only(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
 fn missing_companion_fails_before_creating_outputs() {
     let temp = temp::TempDir::new();
     let (close, fpa, accounting, _) = seed_wip_and_fpa_only(&temp.0);
-    let ops = sys_ops();
+    let ops = HostOps;
     let output = temp.join("output");
     let envs = temp.join("environments");
     let err = prepare(
@@ -106,7 +102,7 @@ fn missing_companion_fails_before_creating_outputs() {
 fn dest_guards_fail_before_creating_outputs() {
     let temp = temp::TempDir::new();
     let (close, fpa, _, _) = seed_wip_and_fpa_only(&temp.0);
-    let ops = sys_ops();
+    let ops = HostOps;
     assert!(
         prepare(
             &ops,
@@ -150,7 +146,7 @@ fn fresh_environments_cannot_overlap_outputs() {
     let output = temp.join("results");
     for envs in [output.clone(), output.join("envs"), temp.0.clone()] {
         let err = prepare(
-            &sys_ops(),
+            &HostOps,
             &close,
             &output,
             &fpa,
@@ -185,7 +181,7 @@ fn provenance_uses_workspace_lock_and_tracks_uncommitted_and_deleted_sources() {
     fs::write(child.join("uv.lock"), "standalone resolution").unwrap();
     let source = child.join("example.py");
     fs::write(&source, "first = 1\n").unwrap();
-    let ops = sys_ops();
+    let ops = HostOps;
     let before = project_evidence(&ops, &child).unwrap();
     assert!(before.at("lockfile").is_str("uv.lock") && before.at("lock_scope").is_str("workspace"));
     assert!(matches!(before.at("revision"), Json::Null));
@@ -231,7 +227,7 @@ fn native_project_provenance_uses_cargo_lock_and_missing_lock_fails() {
     fs::create_dir_all(&native).unwrap();
     fs::write(native.join("Cargo.toml"), "[package]\nname = \"fixture\"\n").unwrap();
     fs::write(native.join("Cargo.lock"), "Native resolution").unwrap();
-    let ops = sys_ops();
+    let ops = HostOps;
     let ev = project_evidence(&ops, &native).unwrap();
     assert!(
         ev.at("lockfile").is_str("packages/native/Cargo.lock")
@@ -302,7 +298,7 @@ fn native_wip_requires_job_to_cash_rs() {
     let out = temp.join("out");
     assert!(
         prepare(
-            &sys_ops(),
+            &HostOps,
             &close,
             &out,
             &fpa,
@@ -316,7 +312,7 @@ fn native_wip_requires_job_to_cash_rs() {
     fs::remove_file(wip.join("examples/job_to_cash.rs")).unwrap();
     assert!(
         prepare(
-            &sys_ops(),
+            &HostOps,
             &close,
             &out,
             &fpa,
@@ -493,13 +489,6 @@ fn handle_stub_command(cmd: &[String]) -> Result<Captured, CaptureError> {
             stderr: String::new(),
         });
     }
-    respond_remaining_commands(cmd, out_path)
-}
-
-fn respond_remaining_commands(
-    cmd: &[String],
-    out_path: Option<PathBuf>,
-) -> Result<Captured, CaptureError> {
     let joined = cmd.join(" ");
     if let Some(target) = out_path {
         return respond_output_command(&joined, &target);
@@ -728,7 +717,7 @@ fn run_cli_case(root: &Path, args: &[&str]) -> (i32, String, String) {
     let vec_args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = run_main(
-        &sys_ops(),
+        &HostOps,
         root,
         "utility_workflows",
         &vec_args,
