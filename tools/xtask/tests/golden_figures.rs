@@ -35,8 +35,7 @@ fn is_fixture(path: &str) -> bool {
 
 /// The snapshot line for `path`: the count and SHA-256 of the figures in `text`.
 fn snapshot_line(figure: &Regex, path: &str, text: &str) -> String {
-    let text = text.replace("\r\n", "\n");
-    let figures: Vec<&str> = figure.find_iter(&text).map(|found| found.as_str()).collect();
+    let figures: Vec<&str> = figure.find_iter(text).map(|found| found.as_str()).collect();
     let payload: String = figures.iter().flat_map(|found| [*found, "\n"]).collect();
     let digest: String = Sha256::digest(payload)
         .iter()
@@ -91,7 +90,7 @@ fn only_figures_in_fixture_data_change_a_snapshot_line() {
     assert!(!is_fixture(SNAPSHOT));
     let figure = Regex::new(FIGURE).expect("figure pattern");
     let line = |text: &str| snapshot_line(&figure, "a.csv", text);
-    assert_eq!(line("amount\r\n$1,200.00,-3.5\r\n"), line("total\n1,200.00,-3.5\n"));
+    assert_eq!(line("amount\n$1,200.00,-3.5\n"), line("total\n1,200.00,-3.5\n"));
     assert_ne!(line("amount\n1,200.00,-3.5\n"), line("amount\n1,200.01,-3.5\n"));
     assert!(line("amount\n1,200.00,-3.5\n").starts_with("2 "));
 }

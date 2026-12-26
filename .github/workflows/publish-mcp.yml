@@ -62,6 +62,9 @@ jobs:
           version="$(cat packages/monthly-close-control-plane/VERSION)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION is not MAJOR.MINOR.PATCH" >&2; exit 1; }
           # mcp-publisher sends only the fields it knows, so an unknown key would be dropped silently.
+          # No packages: the official registry accepts an MCP Bundle only from a GitHub release
+          # asset whose tag has no '/', and this component's tags (monthly-close-control-plane/vX.Y.Z)
+          # contain one, so publishing packages first needs a release tagged without '/'.
           jq -e --arg name "$EXPECTED_SERVER_NAME" --arg repo "$EXPECTED_REPO_URL" --arg version "$version" \
             '(keys == (["$schema", "name", "title", "description", "websiteUrl", "repository", "version"] | sort))
              and (.repository | type == "object" and keys == (["url", "source", "subfolder"] | sort))
