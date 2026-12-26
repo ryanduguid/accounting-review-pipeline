@@ -26,7 +26,6 @@ impl PyStr {
         self.0.iter().copied().eq(text.chars().map(|ch| ch as u32))
     }
 
-    /// Text for output: lone surrogates written as `\udXXX`.
     /// The text with lone surrogates carried as escape pairs and a genuine
     /// escape doubled, for printing through the stdout and stderr writers.
     pub fn for_output(&self) -> String {

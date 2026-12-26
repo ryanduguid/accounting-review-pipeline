@@ -8,8 +8,7 @@
 //! deadline bounds, pipe collection included, and that is killed before the
 //! run returns.
 //!
-//! The setup and utility workflow examples each keep an identical copy of
-//! this file, as the standalone crates do for their other support modules.
+//! Each standalone crate keeps its own process helpers.
 
 #[cfg(windows)]
 use std::ffi::OsString;
