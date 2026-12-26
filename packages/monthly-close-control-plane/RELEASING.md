@@ -251,11 +251,14 @@ and `$version` as set there:
 ```bash
 git fetch origin tag "$tag"
 git tag -s "monthly-close-control-plane-v$version" -m "monthly-close-control-plane-v$version" "$tag^{commit}"
-git push origin "monthly-close-control-plane-v$version"
+git tag -v "monthly-close-control-plane-v$version" &&
+  test "$(git rev-parse "monthly-close-control-plane-v$version^{commit}")" = "$(git rev-parse "$tag^{commit}")" &&
+  git push origin "monthly-close-control-plane-v$version"
 gh workflow run publish-mcp.yml --repo ryanduguid/accounting-review-pipeline --ref main
 ```
 
-Its preflight refuses unless all of these hold; the publishing job checks the
+Push only a tag that passes the check: the tag ruleset stops it being moved or
+deleted afterwards. The workflow's preflight refuses unless all of these hold; the publishing job checks the
 first again:
 
 - the run is on `refs/heads/main` in this repository and its commit is still

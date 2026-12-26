@@ -875,14 +875,18 @@ fn registry_bundle_release_uses_a_tag_without_a_slash() {
         .expect("verify step");
     assert!(verify.contains("bundle_tag=\"monthly-close-control-plane-v$version\"\n"));
     assert!(verify.contains("/releases/download/$bundle_tag/$BUNDLE"));
+    assert!(verify.contains("select(.verification.verified) | .object.sha"));
+    assert!(verify.contains("test \"$bundle_commit\" = \"$commit\""));
     let copy = document["jobs"]["bundle"]["steps"][0]["run"]
         .as_str()
         .expect("copy step");
     for needle in [
         "sha256sum --check --strict",
         "gh attestation verify",
+        "--source-digest \"$COMMIT\"",
         "--verify-tag --latest=false",
         ".immutable == true",
+        "([.assets[] | [.name, .digest]] == [[$name, $digest]])",
     ] {
         assert!(copy.contains(needle), "{needle}");
     }
