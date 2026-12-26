@@ -327,6 +327,44 @@ fn a_quoted_value_inside_a_digit_free_value_is_read() {
     assert!(!replaced.contains("ter22"), "{replaced}");
 }
 
+#[test]
+fn complete_and_truncated_marker_text_is_quoted_once() {
+    for prefix in ["A ", "A%20"] {
+        for suffix in ["12]", "12", "", "12.", "0"] {
+            begin();
+            let input = format!("{prefix}{MARKER}{suffix}");
+            let expected = input.replace("[REDACTED", "[quoted REDACTED");
+            assert_eq!(credentials(&input), expected);
+            assert_eq!(take(), 0);
+        }
+    }
+}
+
+#[test]
+fn encoded_marker_text_is_unchanged_even_when_truncated() {
+    let encoded = MARKER.replace(' ', "%20");
+    for suffix in ["12]", "12", "", "12.", "0"] {
+        begin();
+        let input = format!("{encoded}{suffix}");
+        assert_eq!(credentials(&input), input);
+        assert_eq!(take(), 0);
+    }
+}
+
+#[test]
+fn ordinary_percent_text_does_not_create_markers() {
+    for text in [
+        "",
+        "30% of total",
+        "Item%20one and two",
+        "Payment 12 [review]",
+    ] {
+        begin();
+        assert_eq!(credentials(text), text);
+        assert_eq!(take(), 0);
+    }
+}
+
 /// A later redactor pass skips markers issued by an earlier pass instead of
 /// cutting `[REDACTED credential N]` in half at its internal space, whilst
 /// still redacting percent-encoded text that imitates a marker.

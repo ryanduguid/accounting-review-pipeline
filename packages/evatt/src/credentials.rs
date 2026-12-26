@@ -454,8 +454,7 @@ fn written_marker(bytes: &[u8], starts: Option<&[usize]>, at: usize) -> usize {
     };
     let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
     let len = MARKER.len() + digits + 1;
-    let unchanged = starts.is_none_or(|s| s[at + len] - s[at] == len);
-    if digits > 0 && tail.get(digits) == Some(&b']') && unchanged {
+    if digits > 0 && tail.get(digits) == Some(&b']') && starts.is_none_or(|s| s[at + len] - s[at] == len) {
         len
     } else {
         0
