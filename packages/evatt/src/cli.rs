@@ -577,7 +577,6 @@ fn parse_command(prog: &str, args: &[String], extras: &mut Vec<String>) -> Resul
     }
 }
 
-/// argparse's invalid-choice message, with Python 3.15's close-match suggestion.
 fn invalid_choice(token: &str) -> String {
     let names: Vec<&'static str> = COMMANDS.iter().map(|c| c.name).collect();
     let quoted: Vec<String> = names.iter().map(|n| pytext::repr(n)).collect();
