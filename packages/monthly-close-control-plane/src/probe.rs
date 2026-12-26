@@ -189,12 +189,7 @@ fn cli(request: &Json) -> Result<Json> {
                         let bytes = std::str::from_utf8(&bytes)
                             .map(|text| normalise(text.to_owned()).into_bytes())
                             .unwrap_or(bytes);
-                        (
-                            path.as_str().into(),
-                            Json::str(
-                                &bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
-                            ),
-                        )
+                        (path.as_str().into(), Json::str(&crate::hex(&bytes)))
                     })
                     .collect(),
             ),

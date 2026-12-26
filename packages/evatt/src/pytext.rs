@@ -223,6 +223,9 @@ fn final_sigma(chars: &[char], index: usize) -> bool {
 }
 
 pub fn lower(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     let chars: Vec<_> = text.chars().collect();
     let mut out = String::new();
     for (i, &ch) in chars.iter().enumerate() {
@@ -287,5 +290,16 @@ mod unicode_tests {
         ] {
             assert_eq!(nfc(raw), expected);
         }
+    }
+
+    #[test]
+    fn lower_ascii_fast_path_matches_table_and_handles_final_sigma() {
+        for byte in 0u8..=127 {
+            let bytes = [byte];
+            let s = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(lower(s), map_case(s, crate::tables::PY_LOWER));
+        }
+        assert_eq!(lower("AbC-123"), "abc-123");
+        assert_eq!(lower("ΟΣ ΣΟ ΟΣΑ Σ"), "ος σο οσα σ");
     }
 }

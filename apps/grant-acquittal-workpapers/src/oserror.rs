@@ -172,9 +172,7 @@ pub fn encode_os(text: &str) -> OsString {
     }
 }
 
-fn quoted(path: &str) -> String {
-    pytext::repr_os(path)
-}
+use pytext::repr_os as quoted;
 
 fn message(error: &io::Error) -> String {
     let mut text = error.to_string();

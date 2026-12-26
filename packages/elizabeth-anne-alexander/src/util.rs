@@ -182,15 +182,11 @@ impl Env {
         self.cwd.join("build")
     }
 
-    fn absolute(&self, path: &Path) -> PathBuf {
-        self.cwd.join(path)
-    }
-
     /// `path_within(path, build_root(), ...)` for a command-line path.
     pub fn within_build(&self, raw: &Path, label: &str, require_exists: bool) -> Result<PathBuf> {
         let root = pypath::resolve(&self.build_root(), false).unwrap_or_else(|_| self.build_root());
         let shown = pypath::display(&pypath::text(raw));
-        let resolved = match pypath::resolve(&self.absolute(raw), require_exists) {
+        let resolved = match pypath::resolve(&self.cwd.join(raw), require_exists) {
             Ok(resolved) => resolved,
             Err(ResolveError::NotFound) => return refuse(format!("{label} does not exist: {shown}.")),
             Err(ResolveError::Unusable) => return refuse(format!("{label} is not a usable path: {shown}.")),

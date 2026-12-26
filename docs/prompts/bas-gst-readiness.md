@@ -46,3 +46,37 @@ and it relies on your mapping and declaration, which it cannot verify. A clean
 result says the recorded GST is consistent with those inputs, not that the BAS
 is right. Drafting the labels is a separate step:
 [`close-control bas`](../../packages/monthly-close-control-plane/docs/bas-workpaper.md).
+
+## Before handing the draft to a reviewer
+
+Keep the trial balance check above separate. For a BAS handover, supply the
+original line export directly from the source system, the working ledger,
+the tax code map and the actual draft statement. Run this second check
+outside the checkout with the same tenant, dates, currency and basis.
+
+```text
+Record the export origin and reconcile its row count and control totals
+to the source report. Stop if the independent export or the period start
+is missing. A second copy of the working ledger cannot establish origin.
+
+Run close-control bas --ledger <working.csv> --source-ledger <original.csv>
+--tax-codes <map.csv> --currency <currency> --period-start <YYYY-MM-DD>
+--period-end <YYYY-MM-DD> --basis <cash or accruals> as one command.
+
+Keep the exit code, output, input digests and period together. Confirm
+source_sha256.source_ledger matches the retained original. If the command
+fails, the digest is missing or wrong, or the result is REVIEW or BLOCKED,
+return the work to the preparer. List every affected LineID and reason.
+Keep an unmatched or unplaced line open even if net GST balances.
+
+Check the actual statement stage and accounting basis against the
+declarations. Include period_start and period_end in self_review.json
+for the BAS profile. Require each skipped control in scope. If evidence
+is missing or inconsistent, say what is missing and stop the handover.
+Do not infer lodgement or approval from PASS or READY.
+```
+
+For example, swapping the treatment of 2 purchases of $1,375 can move
+$125 of GST each way. A net $425 still reconciles. Both line differences
+require review. After a correction, repeat the affected comparisons
+against the retained original and regenerate the readiness evidence.

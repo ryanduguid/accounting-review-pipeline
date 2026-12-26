@@ -3,8 +3,6 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Exercise `ci.yml`'s `dependency-audit` shell steps against disposable tracked trees.
-//!
-//! Replaces `tests/test_ci_audit.py`.
 
 use std::env;
 use std::fs;
@@ -301,4 +299,76 @@ fn one_failed_deny_check_fails_job_and_keeps_checking_other_locks() {
     assert!(!output.status.success(), "expected cargo-deny failure");
     let expected: Vec<String> = locks.into_iter().map(str::to_owned).collect();
     assert_eq!(sorted(read_nul_log(&log)), sorted(expected));
+}
+
+/// `gh` for the bundle step: `release view` finds a draft, the REST endpoint only a published
+/// release, and a release turns immutable on the second read after its creation.
+const FAKE_GH: &str = r##"#!/usr/bin/env bash
+echo "$1 $2" >> calls
+release() {
+  printf '{"draft":false,"prerelease":false,"immutable":%s,"assets":[{"name":"%s","digest":"sha256:%s"}]}' "$1" "$BUNDLE" "$SHA256"
+}
+case "$1 $2" in
+  "api "*)
+    if [[ "$CASE" == fault ]]; then echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; fi
+    if [[ -f published ]]; then release true
+    elif [[ -f created ]]; then mv created published; release false
+    else echo '{"message":"Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  "release view") [[ "$CASE" == draft || -f published ]] ;;
+  "release download") printf 'bundle' > "$BUNDLE" ;;
+  "attestation verify") ;;
+  "release create") touch created ;;
+  *) exit 9 ;;
+esac
+"##;
+
+#[test]
+fn bundle_release_is_created_only_when_none_is_published() {
+    let text = read(&root().join(".github/workflows/publish-mcp.yml"));
+    let step = Regex::new(
+        r"(?m)^      - name: Copy the bundle to its own release, once\n(?:        .*\n)*?        run: \|\n((?:          .*\n)*)",
+    )
+    .expect("re")
+    .captures(&text)
+    .expect("bundle step");
+    let script = dedent(&step[1]);
+    for (case, succeeds, creates) in [
+        ("none", true, true),
+        ("draft", true, true),
+        ("published", true, false),
+        ("fault", false, false),
+    ] {
+        let temp = TempDir::new("xtask-mcp-bundle");
+        let bin_dir = temp.path().join("bin");
+        fs::create_dir_all(&bin_dir).expect("bin dir");
+        for (name, body) in [("gh", FAKE_GH), ("sleep", "#!/usr/bin/env bash\n")] {
+            fs::write(bin_dir.join(name), body).expect("write fake");
+            make_executable(&bin_dir.join(name));
+        }
+        if case == "published" {
+            fs::write(temp.path().join("published"), "").expect("published");
+        }
+        let output = Command::new(find_bash())
+            .args(["-c", &script])
+            .current_dir(temp.path())
+            .env("PATH", prepend_path(&bin_dir))
+            .env("RUNNER_TEMP", to_posix(temp.path()))
+            .env("CASE", case)
+            .env("BUNDLE", "bundle.mcpb")
+            .env("BUNDLE_TAG", "component-v1.0.0")
+            .env("TAG", "component/v1.0.0")
+            .env("COMMIT", "0".repeat(40))
+            .env("GH_REPO", "owner/repo")
+            .env("GITHUB_SERVER_URL", "https://github.com")
+            // SHA-256 of "bundle".
+            .env(
+                "SHA256",
+                "1e6ed65d77d6364eeaed5a745ba5c4985ae2b700dd85d7cf7f027bdf294a33fc",
+            )
+            .output()
+            .expect("run bash");
+        let calls = read(&temp.path().join("calls"));
+        assert_eq!(output.status.success(), succeeds, "{case}: {output:?}\n{calls}");
+        assert_eq!(calls.contains("release create"), creates, "{case}: {calls}");
+    }
 }

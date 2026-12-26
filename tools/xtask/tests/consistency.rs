@@ -780,12 +780,15 @@ fn registry_listing_names_the_current_version_and_publishes_only_by_dispatch() {
     assert_eq!(document["on"], json!({"workflow_dispatch": null}));
     assert_eq!(document["permissions"], json!({"contents": "read"}));
     let jobs = document["jobs"].as_object().expect("jobs");
-    assert_eq!(jobs.keys().collect::<Vec<_>>(), ["preflight", "publish", "readback"]);
+    assert_eq!(
+        jobs.keys().collect::<Vec<_>>(),
+        ["bundle", "preflight", "publish", "readback"]
+    );
     for (name, job) in jobs {
-        let permissions = if name == "publish" {
-            json!({"contents": "read", "id-token": "write"})
-        } else {
-            json!({"contents": "read"})
+        let permissions = match name.as_str() {
+            "bundle" => json!({"attestations": "read", "contents": "write"}),
+            "publish" => json!({"contents": "read", "id-token": "write"}),
+            _ => json!({"contents": "read"}),
         };
         assert_eq!(job["permissions"], permissions, "{name}");
     }
@@ -805,6 +808,7 @@ fn registry_listing_has_exactly_the_keys_it_publishes() {
         server["repository"]["url"],
         "https://github.com/ryanduguid/accounting-review-pipeline"
     );
+    // publish-mcp.yml adds the package, because the bundle's digest exists only after the release.
     assert!(server.get("packages").is_none(), "packages");
     assert!(server.get("remotes").is_none(), "remotes");
     let top = [
@@ -842,7 +846,7 @@ fn registry_workflow_guards_main_and_repeats_safely() {
             assert!(guard.contains(needle), "{name}: {needle}");
         }
     }
-    for name in ["publish", "readback"] {
+    for name in ["bundle", "publish", "readback"] {
         let condition = jobs[name]["if"].as_str().expect("if");
         assert!(condition.contains("github.ref == 'refs/heads/main'"), "{name}");
     }
@@ -857,4 +861,33 @@ fn registry_workflow_guards_main_and_repeats_safely() {
             .any(|step| step["run"].as_str().is_some_and(|run| run.contains(publish))),
         "publish --skip-existing"
     );
+}
+
+/// The registry refuses a release tag containing '/', and the bundle release must only copy attested bytes.
+#[test]
+fn registry_bundle_release_uses_a_tag_without_a_slash() {
+    let document = yaml_file(&workflows().join("publish-mcp.yml"));
+    let steps = document["jobs"]["preflight"]["steps"].as_array().expect("steps");
+    let verify = steps
+        .iter()
+        .find(|step| step["id"] == "verify")
+        .and_then(|step| step["run"].as_str())
+        .expect("verify step");
+    assert!(verify.contains("bundle_tag=\"monthly-close-control-plane-v$version\"\n"));
+    assert!(verify.contains("/releases/download/$bundle_tag/$BUNDLE"));
+    assert!(verify.contains("select(.verification.verified) | .object.sha"));
+    assert!(verify.contains("test \"$bundle_commit\" = \"$commit\""));
+    let copy = document["jobs"]["bundle"]["steps"][0]["run"]
+        .as_str()
+        .expect("copy step");
+    for needle in [
+        "sha256sum --check --strict",
+        "gh attestation verify",
+        "--source-digest \"$COMMIT\"",
+        "--verify-tag --latest=false",
+        ".immutable == true",
+        "([.assets[] | [.name, .digest]] == [[$name, $digest]])",
+    ] {
+        assert!(copy.contains(needle), "{needle}");
+    }
 }

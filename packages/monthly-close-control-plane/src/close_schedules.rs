@@ -261,6 +261,18 @@ pub struct BankPrepInput<'a> {
 }
 
 fn match_lines(stmt: &[BankLine], led: &[BankLine]) -> (Vec<bool>, Vec<bool>, Vec<(usize, usize)>) {
+    // For short statements, scanning costs less than indexing a large ledger.
+    if stmt.len() <= 8 {
+        scan_matches(stmt, led)
+    } else {
+        indexed_matches(stmt, led)
+    }
+}
+
+fn scan_matches(
+    stmt: &[BankLine],
+    led: &[BankLine],
+) -> (Vec<bool>, Vec<bool>, Vec<(usize, usize)>) {
     let mut stmt_used = vec![false; stmt.len()];
     let mut led_used = vec![false; led.len()];
     let mut matched = Vec::new();
@@ -291,6 +303,76 @@ fn match_lines(stmt: &[BankLine], led: &[BankLine]) -> (Vec<bool>, Vec<bool>, Ve
             stmt_used[si] = true;
             led_used[li] = true;
             matched.push((si, li));
+        }
+    }
+    (stmt_used, led_used, matched)
+}
+
+fn reference_index(led: &[BankLine]) -> BTreeMap<(i128, &str), Vec<usize>> {
+    // Push in reverse so popping always takes the earliest eligible ledger row.
+    let mut by_reference: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    for (li, l) in led.iter().enumerate().rev() {
+        if !l.reference.is_empty() {
+            let key = (l.amount_cents, l.reference.as_str());
+            by_reference.entry(key).or_default().push(li);
+        }
+    }
+    by_reference
+}
+
+fn indexed_matches(
+    stmt: &[BankLine],
+    led: &[BankLine],
+) -> (Vec<bool>, Vec<bool>, Vec<(usize, usize)>) {
+    let mut stmt_used = vec![false; stmt.len()];
+    let mut led_used = vec![false; led.len()];
+    let mut matched = Vec::new();
+    let max_matches = stmt.len().min(led.len());
+    if max_matches == 0 {
+        return (stmt_used, led_used, matched);
+    }
+    let mut by_reference = reference_index(led);
+    for (si, s) in stmt.iter().enumerate() {
+        let key = (s.amount_cents, s.reference.as_str());
+        if let Some(li) = by_reference.get_mut(&key).and_then(Vec::pop) {
+            stmt_used[si] = true;
+            led_used[li] = true;
+            matched.push((si, li));
+        }
+    }
+    if matched.len() == max_matches {
+        return (stmt_used, led_used, matched);
+    }
+    drop(by_reference);
+
+    // Only unmatched rows qualify. Blank ledger references are in both lists,
+    // so skip any rows already taken through the other list.
+    let mut by_date: BTreeMap<_, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (li, l) in led.iter().enumerate().rev() {
+        if !led_used[li] {
+            let (all, blank) = by_date.entry((l.amount_cents, l.date)).or_default();
+            all.push(li);
+            if l.reference.is_empty() {
+                blank.push(li);
+            }
+        }
+    }
+    for (si, s) in stmt.iter().enumerate() {
+        if stmt_used[si] {
+            continue;
+        }
+        let Some((all, blank)) = by_date.get_mut(&(s.amount_cents, s.date)) else {
+            continue;
+        };
+        let rows = if s.reference.is_empty() { all } else { blank };
+        while let Some(li) = rows.pop() {
+            if led_used[li] {
+                continue;
+            }
+            stmt_used[si] = true;
+            led_used[li] = true;
+            matched.push((si, li));
+            break;
         }
     }
     (stmt_used, led_used, matched)
@@ -580,6 +662,58 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn indexed_bank_matches_follow_both_passes_in_file_order() {
+        let lines = |entries: [(&str, u32, i128); 8]| {
+            entries.map(|(reference, day, amount_cents)| BankLine {
+                row_num: 0,
+                date: Date {
+                    year: 2026,
+                    month: 1,
+                    day,
+                },
+                reference: reference.to_owned(),
+                amount_cents,
+            })
+        };
+        let stmt = lines([
+            ("", 1, 1),
+            ("A", 2, 1),
+            ("B", 1, 1),
+            ("", 1, 1),
+            ("A", 1, 1),
+            ("C", 1, 1),
+            ("", 2, -1),
+            ("", 1, 1),
+        ]);
+        let led = lines([
+            ("A", 1, 1),
+            ("", 1, 1),
+            ("X", 1, 1),
+            ("", 1, 1),
+            ("A", 2, 1),
+            ("", 2, -1),
+            ("Y", 1, 1),
+            ("", 2, 1),
+        ]);
+        for n in 0..=stmt.len() {
+            for m in 0..=led.len() {
+                assert_eq!(
+                    indexed_matches(&stmt[..n], &led[..m]),
+                    scan_matches(&stmt[..n], &led[..m]),
+                    "{n}/{m}"
+                );
+            }
+        }
+        assert_eq!(
+            match_lines(&stmt, &led).2,
+            [(1, 0), (4, 4), (0, 1), (2, 3), (3, 2), (6, 5), (7, 6)]
+        );
+        let mut nine = stmt.to_vec();
+        nine.push(led[2].clone());
+        assert_eq!(match_lines(&nine, &led), scan_matches(&nine, &led));
     }
 
     #[test]

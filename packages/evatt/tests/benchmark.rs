@@ -123,10 +123,6 @@ fn spelled(digits: &str, widths: &[usize], gap: &str) -> String {
     parts.join(gap)
 }
 
-fn grouped(digits: &str, widths: &[usize]) -> String {
-    spelled(digits, widths, " ")
-}
-
 fn person(rng: &mut Rng) -> String {
     format!("{} {}", rng.pick(&GIVEN), rng.pick(&FAMILY))
 }
@@ -147,7 +143,7 @@ fn identifier(kind: &str, rng: &mut Rng) -> Option<String> {
     let (_, count, widths) = IDENTIFIERS.iter().find(|identifier| identifier.0 == bare)?;
     let gap = (bare != kind).then(|| rng.pick(&SPLIT_GAPS));
     let digits = rng.checked(bare, *count);
-    Some(gap.map_or_else(|| grouped(&digits, widths), |gap| spelled(&digits, widths, gap)))
+    Some(spelled(&digits, widths, gap.unwrap_or(" ")))
 }
 
 /// A slot's text and class. An `entity` kind is what the map can hold.

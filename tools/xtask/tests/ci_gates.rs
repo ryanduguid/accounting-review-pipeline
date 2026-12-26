@@ -3,8 +3,6 @@
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 
 //! Gate pin consistency and moved-gate occupied-destination contract tests.
-//!
-//! Replaces `tests/test_ci_gates.py`.
 
 use std::collections::BTreeSet;
 use std::env;

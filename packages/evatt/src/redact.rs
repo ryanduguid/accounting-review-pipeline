@@ -924,6 +924,7 @@ pub struct Redaction {
     pub text: String,
     pub counts: Counts,
     pub unknowns: Vec<Unknown>,
+    pub(crate) residual_range: std::ops::Range<usize>,
     kept: Vec<bool>,
 }
 
@@ -969,7 +970,9 @@ pub(crate) fn redact_with_matchers(
     let redacted = second.text;
     let lines = Lines::new(&redacted);
     let mut unknowns = input_placeholders(&text, &redacted, &lines)?;
+    let residual_start = unknowns.len();
     unknowns.extend(residual_with_lines(&redacted, &lines)?);
+    let residual_end = unknowns.len();
     for u in &mut unknowns {
         u.spans = u.spans.iter().filter_map(|s| source_span(&origin, s.0, s.1)).collect();
     }
@@ -985,6 +988,7 @@ pub(crate) fn redact_with_matchers(
         text: redacted,
         counts,
         unknowns,
+        residual_range: residual_start..residual_end,
         kept,
     })
 }

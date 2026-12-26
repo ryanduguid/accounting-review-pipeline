@@ -98,17 +98,19 @@ fn the_example_ledger_drafts_every_label_and_blocks_on_its_unmapped_row() {
     );
 }
 
+fn clean_ledger(temp: &std::path::Path) -> PathBuf {
+    let clean = temp.join("ledger.csv");
+    let source = std::fs::read_to_string(example("bas_ledger.csv")).unwrap();
+    let kept: Vec<_> = source.lines().filter(|l| !l.contains(",U-1,")).collect();
+    std::fs::write(&clean, kept.join("\n") + "\n").unwrap();
+    clean
+}
+
 #[test]
 fn a_ledger_with_every_row_placed_exits_0() {
     let temp = std::env::temp_dir().join(format!("closecontrol-bas-{}", std::process::id()));
     std::fs::create_dir_all(&temp).unwrap();
-    let clean = temp.join("ledger.csv");
-    let source = std::fs::read_to_string(example("bas_ledger.csv")).unwrap();
-    let kept: Vec<_> = source
-        .lines()
-        .filter(|line| !line.contains(",U-1,"))
-        .collect();
-    std::fs::write(&clean, kept.join("\n") + "\n").unwrap();
+    let clean = clean_ledger(&temp);
     let output = child_profile::command(BIN)
         .args(["bas", "--ledger", clean.to_str().unwrap(), "--tax-codes"])
         .arg(example("bas_tax_codes.csv"))
@@ -240,10 +242,7 @@ fn run_bas_bank(ledger: &std::path::Path, bank: &std::path::Path) -> Output {
 fn bank_reconciliation_flag_enforces_hold_and_exits_2_on_unreconciled_lines() {
     let temp = std::env::temp_dir().join(format!("closecontrol-bas-bank-{}", std::process::id()));
     std::fs::create_dir_all(&temp).unwrap();
-    let clean = temp.join("ledger.csv");
-    let source = std::fs::read_to_string(example("bas_ledger.csv")).unwrap();
-    let kept: Vec<_> = source.lines().filter(|l| !l.contains(",U-1,")).collect();
-    std::fs::write(&clean, kept.join("\n") + "\n").unwrap();
+    let clean = clean_ledger(&temp);
 
     let complete = temp.join("bank-complete.json");
     std::fs::write(
@@ -279,10 +278,7 @@ fn bank_reconciliation_contradictory_accounts_exit_1() {
     let temp =
         std::env::temp_dir().join(format!("closecontrol-bas-bank-bad-{}", std::process::id()));
     std::fs::create_dir_all(&temp).unwrap();
-    let clean = temp.join("ledger.csv");
-    let source = std::fs::read_to_string(example("bas_ledger.csv")).unwrap();
-    let kept: Vec<_> = source.lines().filter(|l| !l.contains(",U-1,")).collect();
-    std::fs::write(&clean, kept.join("\n") + "\n").unwrap();
+    let clean = clean_ledger(&temp);
 
     for (name, payload) in [
         (
