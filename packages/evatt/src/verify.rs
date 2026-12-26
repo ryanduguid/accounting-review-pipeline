@@ -57,13 +57,61 @@ fn carried(text: &str, entries: &[Entity], matchers: &[Option<fancy_regex::Regex
     Ok(found)
 }
 
-pub fn findings(text: &str, entries: &[Entity]) -> Result<Vec<Finding>> {
+const BLOCK_BYTES: usize = 4096;
+
+fn line_feeds(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|&&byte| byte == b'\n').count()
+}
+
+pub(crate) fn block_lines(text: &str) -> Vec<usize> {
+    text.as_bytes()
+        .chunks(BLOCK_BYTES)
+        .scan(1, |line, block| {
+            let first_line = *line;
+            *line += line_feeds(block);
+            Some(first_line)
+        })
+        .collect()
+}
+
+pub(crate) fn line_at(text: &str, lines: &[usize], byte_pos: usize) -> usize {
+    let block = byte_pos / BLOCK_BYTES;
+    lines[block] + line_feeds(&text.as_bytes()[block * BLOCK_BYTES..byte_pos])
+}
+
+fn append_residual(found: &mut Vec<(Finding, Option<usize>)>, redacted: &redact::Redaction, include_lines: bool) {
+    let mut table = None;
+    for u in &redacted.unknowns[redacted.residual_range.clone()] {
+        let line = include_lines
+            .then(|| {
+                u.spans.first().map(|&(start, _)| {
+                    let lines = table.get_or_insert_with(|| block_lines(&redacted.source));
+                    line_at(&redacted.source, lines, start)
+                })
+            })
+            .flatten();
+        found.push((
+            Finding {
+                kind: u.kind.clone(),
+                value: u.value.clone(),
+            },
+            line,
+        ));
+    }
+}
+
+fn find(text: &str, entries: &[Entity], include_lines: bool) -> Result<Vec<(Finding, Option<usize>)>> {
     let text = pytext::nfc(&text.replace("\r\n", "\n"));
     let mut found: Vec<_> = patterns::structured_spans(&text)?
         .iter()
-        .map(|s| Finding {
-            kind: s.kind.clone(),
-            value: s.value.clone(),
+        .map(|s| {
+            (
+                Finding {
+                    kind: s.kind.clone(),
+                    value: s.value.clone(),
+                },
+                None,
+            )
         })
         .collect();
     let mut matchers = Vec::with_capacity(entries.len());
@@ -74,28 +122,37 @@ pub fn findings(text: &str, entries: &[Entity]) -> Result<Vec<Finding>> {
             Some(entities::matcher(e)?)
         };
         if mentions_with(&text, matcher.as_ref())? {
-            found.push(Finding {
-                kind: e.kind.clone(),
-                value: e.value.to_utf8().unwrap(),
-            });
+            found.push((
+                Finding {
+                    kind: e.kind.clone(),
+                    value: e.value.to_utf8().unwrap(),
+                },
+                None,
+            ));
         }
         matchers.push(matcher);
     }
-    found.extend(carried(&text, entries, &matchers)?);
-    found.extend(
-        crate::credentials::find_credentials(&text)
-            .into_iter()
-            .map(|value| Finding {
+    found.extend(carried(&text, entries, &matchers)?.into_iter().map(|f| (f, None)));
+    found.extend(crate::credentials::find_credentials(&text).into_iter().map(|value| {
+        (
+            Finding {
                 kind: "credential".into(),
                 value,
-            }),
-    );
-    let sanitised = redact::redact_with_matchers(&text, entries, Some(&matchers))?.text;
-    found.extend(redact::residual(&sanitised)?.iter().map(|u| Finding {
-        kind: u.kind.clone(),
-        value: u.value.clone(),
+            },
+            None,
+        )
     }));
+    let redacted = redact::redact_with_matchers(&text, entries, Some(&matchers))?;
+    append_residual(&mut found, &redacted, include_lines);
     Ok(found)
+}
+
+pub fn findings(text: &str, entries: &[Entity]) -> Result<Vec<Finding>> {
+    find(text, entries, false).map(|items| items.into_iter().map(|(f, _)| f).collect())
+}
+
+pub(crate) fn findings_with_lines(text: &str, entries: &[Entity]) -> Result<Vec<(Finding, Option<usize>)>> {
+    find(text, entries, true)
 }
 
 fn restored_value(entity: &Entity) -> Result<String> {
@@ -206,5 +263,23 @@ mod tests {
             restore("For CLIENT_\u{0660}\u{0661} only", &[non_ascii]).unwrap(),
             "For Harbour Trust only"
         );
+    }
+
+    #[test]
+    fn findings_with_lines_preserves_source_line_after_multiline_redaction() {
+        let pem = concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nline-two\nline-three\n-----END ",
+            "PRIVATE KEY-----\n"
+        );
+        let text = format!("{pem}{}\nJane Roe\n", "x".repeat(BLOCK_BYTES));
+        let plain = findings(&text, &[]).unwrap();
+        let with_lines = findings_with_lines(&text, &[]).unwrap();
+        assert_eq!(plain, with_lines.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>());
+        let jane = with_lines
+            .iter()
+            .find(|(f, _)| f.kind == "name" && f.value == "Jane Roe")
+            .unwrap();
+        assert_eq!(jane.1, Some(6));
     }
 }
