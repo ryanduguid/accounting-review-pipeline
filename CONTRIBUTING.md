@@ -74,6 +74,11 @@ when a screened file is not UTF-8 text or holds a checksum-valid TFN, ABN, ACN o
 number. Use a value whose check digit fails, or list a documented test value for its file,
 with its reason, in `packages/evatt/tests/synthetic-identifiers.txt`.
 
+`tools/xtask/tests/golden_figures.rs` also runs on every pull request. It records the figures
+of each tracked CSV, JSON or text file under those fixture directories, a `tests/data`
+directory or `contracts` in `tools/xtask/tests/golden_figures.snap`. When a figure changes
+on purpose, replace only that file's line with the `record` line the failing test prints.
+
 ## Data handling
 
 Review components may not gain a network or Xero dependency or import the exporter or
