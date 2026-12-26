@@ -6,11 +6,18 @@ name: Publish to MCP Registry
 # runs only on manual dispatch in this repository and refuses any commit but the
 # head of main. An unprivileged preflight checks server.json's exact keys against
 # the component's VERSION, requires the immutable release of that version to
-# carry the MCP Bundle its SHA256SUMS lists and validates server.json with
-# mcp-publisher. The privileged job then publishes it through GitHub OIDC with
+# carry the MCP Bundle its SHA256SUMS lists, adds that bundle to the record as
+# its package and validates the record with mcp-publisher.
+#
+# The registry accepts a GitHub release asset only from a tag without '/', so
+# the bundle job copies the attested bundle, unchanged, to a second release tagged
+# monthly-close-control-plane-vX.Y.Z. The owner pushes that tag first, signed and
+# on the same commit as monthly-close-control-plane/vX.Y.Z; no job creates a tag.
+#
+# The publish job then sends the record through GitHub OIDC with
 # --skip-existing, so a repeat dispatch for a published version passes only if
 # the stored record is active and identical, and a last job reads the record back
-# from the registry's public API and fails unless it equals server.json.
+# from the registry's public API and fails unless it equals the one sent.
 
 on:
   workflow_dispatch:
@@ -23,6 +30,7 @@ permissions:
   contents: read
 
 env:
+  BUNDLE: monthly-close-control-plane.mcpb
   MCP_PUBLISHER_VERSION: "1.8.41"
   MCP_PUBLISHER_SHA256: "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821"
   SERVER_JSON: packages/monthly-close-control-plane/server.json
@@ -35,6 +43,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+      bundle-tag: ${{ steps.verify.outputs.bundle-tag }}
+      commit: ${{ steps.verify.outputs.commit }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
+      record: ${{ steps.verify.outputs.record }}
     steps:
       - name: Refuse any commit but the head of main
         run: |
@@ -51,20 +65,18 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify server.json against VERSION and the published release
+      - name: Verify server.json, the published release and the bundle tag
+        id: verify
         env:
           EXPECTED_SERVER_NAME: io.github.ryanduguid/monthly-close-control-plane
           EXPECTED_REPO_URL: https://github.com/ryanduguid/accounting-review-pipeline
-          BUNDLE: monthly-close-control-plane.mcpb
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="$(cat packages/monthly-close-control-plane/VERSION)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION is not MAJOR.MINOR.PATCH" >&2; exit 1; }
           # mcp-publisher sends only the fields it knows, so an unknown key would be dropped silently.
-          # No packages: the official registry accepts an MCP Bundle only from a GitHub release
-          # asset whose tag has no '/', and this component's tags (monthly-close-control-plane/vX.Y.Z)
-          # contain one, so publishing packages first needs a release tagged without '/'.
+          # The file lists no packages: the digest exists only after the release, so it is added below.
           jq -e --arg name "$EXPECTED_SERVER_NAME" --arg repo "$EXPECTED_REPO_URL" --arg version "$version" \
             '(keys == (["$schema", "name", "title", "description", "websiteUrl", "repository", "version"] | sort))
              and (.repository | type == "object" and keys == (["url", "source", "subfolder"] | sort))
@@ -82,6 +94,29 @@ jobs:
           grep -Fxq "${digest#sha256:}  $BUNDLE" "$RUNNER_TEMP/SHA256SUMS" \
             || { echo "SHA256SUMS of $tag does not list $BUNDLE at ${digest#sha256:}" >&2; exit 1; }
           echo "$tag is immutable and its SHA256SUMS lists $BUNDLE at ${digest#sha256:}"
+          # Prints the commit a signed annotated tag names.
+          tag_commit() {
+            local object
+            object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$1" --jq '.object | select(.type == "tag") | .sha')" || return 1
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq 'select(.verification.verified) | .object.sha'
+          }
+          bundle_tag="monthly-close-control-plane-v$version"
+          commit="$(tag_commit "$tag")" || { echo "::error::cannot read $tag"; exit 1; }
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$tag is not a signed annotated tag"; exit 1; }
+          bundle_commit="$(tag_commit "$bundle_tag")" || { echo "::error::push the signed tag $bundle_tag on $commit first"; exit 1; }
+          test "$bundle_commit" = "$commit" \
+            || { echo "::error::$bundle_tag must be a signed annotated tag on $commit, the commit of $tag"; exit 1; }
+          record="$(jq -c --arg sha256 "${digest#sha256:}" \
+            --arg url "$EXPECTED_REPO_URL/releases/download/$bundle_tag/$BUNDLE" \
+            '.packages = [{registryType: "mcpb", identifier: $url, fileSha256: $sha256, transport: {type: "stdio"}}]' "$SERVER_JSON")"
+          printf '%s\n' "$record" > "$SERVER_JSON"
+          {
+            echo "tag=$tag"
+            echo "bundle-tag=$bundle_tag"
+            echo "commit=$commit"
+            echo "sha256=${digest#sha256:}"
+            echo "record=$record"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install mcp-publisher
         run: |
@@ -99,9 +134,60 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/mcp-publisher" validate "$SERVER_JSON"
 
+  bundle:
+    name: release the attested bundle under the tag without a slash
+    needs: preflight
+    if: github.repository == 'ryanduguid/accounting-review-pipeline' && github.ref == 'refs/heads/main'
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: read # Verify the bundle's provenance.
+      contents: write # Create the bundle's release on the tag the owner pushed.
+    steps:
+      - name: Copy the bundle to its own release, once
+        env:
+          BUNDLE_TAG: ${{ needs.preflight.outputs.bundle-tag }}
+          COMMIT: ${{ needs.preflight.outputs.commit }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.preflight.outputs.sha256 }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          # This endpoint finds published releases only; `gh release view` also finds a draft
+          # that an interrupted run left behind.
+          read_release() {
+            gh api "repos/$GH_REPO/releases/tags/$BUNDLE_TAG" > release.json 2> release.err
+          }
+          if ! read_release; then
+            grep -Fq '(HTTP 404)' release.err \
+              || { cat release.err >&2; echo "::error::cannot tell whether $BUNDLE_TAG is released"; exit 1; }
+            gh release download "$TAG" --pattern "$BUNDLE"
+            printf '%s  %s\n' "$SHA256" "$BUNDLE" | sha256sum --check --strict
+            gh attestation verify "$BUNDLE" --repo "$GH_REPO" \
+              --source-ref "refs/tags/$TAG" --source-digest "$COMMIT" \
+              --signer-workflow ryanduguid/release-policy/.github/workflows/release-binary.yml
+            gh release create "$BUNDLE_TAG" "$BUNDLE" --verify-tag --latest=false \
+              --title "Monthly Close Controls MCP Bundle ${BUNDLE_TAG##*-}" \
+              --notes "The MCP Bundle from [$TAG]($GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG), unchanged, for the MCP Registry. Release notes, checksums and every other download are there. SHA-256: \`$SHA256\`."
+          fi
+          # GitHub can report immutability a moment after publication.
+          for attempt in 1 2 3 4 5; do
+            if read_release && jq -e --arg name "$BUNDLE" --arg digest "sha256:$SHA256" \
+              '.draft == false and .prerelease == false and .immutable == true
+               and ([.assets[] | [.name, .digest]] == [[$name, $digest]])' release.json > /dev/null; then
+              exit 0
+            fi
+            [ "$attempt" -eq 5 ] || sleep 5
+          done
+          cat release.err >&2
+          echo "::error::$BUNDLE_TAG is not an immutable release of exactly $BUNDLE at $SHA256"
+          exit 1
+
   publish:
     name: publish the verified server.json
-    needs: preflight
+    needs: [preflight, bundle]
     if: github.repository == 'ryanduguid/accounting-review-pipeline' && github.ref == 'refs/heads/main'
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -141,13 +227,16 @@ jobs:
           "$RUNNER_TEMP/mcp-publisher" login github-oidc
 
       - name: Publish server.json
+        env:
+          RECORD: ${{ needs.preflight.outputs.record }}
         run: |
           set -euo pipefail
+          printf '%s\n' "$RECORD" > "$SERVER_JSON"
           "$RUNNER_TEMP/mcp-publisher" publish --skip-existing "$SERVER_JSON"
 
   readback:
     name: verify the published MCP Registry entry
-    needs: publish
+    needs: [preflight, publish]
     if: github.repository == 'ryanduguid/accounting-review-pipeline' && github.ref == 'refs/heads/main'
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -160,9 +249,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify the published record equals server.json
+      - name: Verify the published record equals the one sent
+        env:
+          RECORD: ${{ needs.preflight.outputs.record }}
         run: |
           set -euo pipefail
+          printf '%s\n' "$RECORD" > "$SERVER_JSON"
           name="$(jq -r '.name | @uri' "$SERVER_JSON")"
           version="$(jq -r '.version | @uri' "$SERVER_JSON")"
           url="https://registry.modelcontextprotocol.io/v0.1/servers/$name/versions/$version"

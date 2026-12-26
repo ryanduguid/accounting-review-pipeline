@@ -61,7 +61,7 @@ record.
 
     ```bash
     git fetch origin main
-    git tag -a evatt/v1.0.0 -m "evatt/v1.0.0" origin/main
+    git tag -s evatt/v1.0.0 -m "evatt/v1.0.0" origin/main
     git push origin evatt/v1.0.0
     ```
 
