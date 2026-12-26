@@ -8,6 +8,9 @@
   transactions and bank summary give a `MISSING_EVIDENCE` finding. A trial balance in the
   `OpeningBalance` and `ClosingBalance` layout is refused, as one in the Xero export
   layout already was.
+- `bank-prep` gives `REVIEW`, without sign-off, when the opening statement and ledger
+  balances differ. Before, it gave `PASS` if everything else agreed, and only listed the
+  difference.
 - `health-check --audit-log` prints its report when it finds missing evidence, an account
   with no class or a posting outside the period. Before, it exited 1 with no report. A
   ledger task may name such a finding, which needs the `review-ready-gate` released with

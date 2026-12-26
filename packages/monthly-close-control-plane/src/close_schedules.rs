@@ -366,7 +366,8 @@ pub fn bank_prep(input: &BankPrepInput<'_>) -> Result<Json> {
     let (status, signoff_allowed) = if m.stmt_eq_var != 0 || m.led_eq_var != 0 || m.unexplained != 0
     {
         ("BLOCKED", false)
-    } else if !stmt_only.is_empty() {
+    } else if !stmt_only.is_empty() || m.opening_diff != 0 {
+        // The unexplained difference leaves out the opening one, so it is checked here.
         ("REVIEW", false)
     } else {
         ("PASS", true)
@@ -486,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn bank_prep_handles_opening_reconciling_diff() {
+    fn bank_prep_needs_review_when_opening_balances_differ() {
         let dir = TempDir::new();
         let (stmt, led) = (dir.join("stmt.csv"), dir.join("led.csv"));
         fs::write(
@@ -495,33 +496,36 @@ mod tests {
         )
         .unwrap();
         fs::write(&led, "Date,Reference,Amount\n2026-10-01,DEP1,500.00\n2026-10-02,,-100.00\n2026-10-03,CHQ9,-50.00\n").unwrap();
-        let pass = bank_prep(&BankPrepInput {
-            statement_path: &stmt,
-            ledger_path: &led,
-            opening_statement_cents: 102_000,
-            closing_statement_cents: 142_000,
-            opening_ledger_cents: 100_000,
-            closing_ledger_cents: 135_000,
-            hash_key: Some(b"test-hash-key-material-32-bytes!"),
-        })
-        .unwrap();
-        assert!(
-            pass.at("status").is_str("PASS") && pass.at("signoff_allowed").as_bool() == Some(true)
-        );
-        assert_eq!(
-            pass.at("opening_reconciling_difference_cents")
-                .as_plain_int(),
-            Some(&2000.into())
-        );
-        assert_eq!(
-            pass.at("unexplained_difference_cents").as_plain_int(),
-            Some(&0.into())
-        );
+        // The same lines each time, with an unpresented payment that may still pass.
+        for (opening, closing, difference, status) in [
+            (100_000, 140_000, 0, "PASS"),
+            (102_000, 142_000, 2_000, "REVIEW"),
+            (98_000, 138_000, -2_000, "REVIEW"),
+        ] {
+            let out = bank_prep(&BankPrepInput {
+                statement_path: &stmt,
+                ledger_path: &led,
+                opening_statement_cents: opening,
+                closing_statement_cents: closing,
+                opening_ledger_cents: 100_000,
+                closing_ledger_cents: 135_000,
+                hash_key: Some(b"test-hash-key-material-32-bytes!"),
+            })
+            .unwrap();
+            assert!(out.at("status").is_str(status), "{difference}: {out:?}");
+            assert_eq!(out.at("signoff_allowed").as_bool(), Some(status == "PASS"));
+            for (field, cents) in [
+                ("opening_reconciling_difference_cents", difference),
+                ("unexplained_difference_cents", 0),
+            ] {
+                assert_eq!(out.at(field).as_plain_int(), Some(&cents.into()));
+            }
+        }
         let blk = bank_prep(&BankPrepInput {
             statement_path: &stmt,
             ledger_path: &led,
-            opening_statement_cents: 100_000,
-            closing_statement_cents: 140_100,
+            opening_statement_cents: 102_000,
+            closing_statement_cents: 142_100,
             opening_ledger_cents: 100_000,
             closing_ledger_cents: 135_000,
             hash_key: None,
