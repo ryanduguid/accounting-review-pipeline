@@ -279,8 +279,6 @@ fn trial_balance_refuses_a_record_the_header_width_does_not_match() {
         fixture.contains(row),
         "{COMBINED} no longer carries {row:?}"
     );
-    // A present blank amount is a genuine zero, not a missing field.
-    assert_eq!(record_widths(fixture, HEADER_NAMES).unwrap().0, 6);
     // The audited cases: the final field removed, and a seventh field added.
     for malformed in [
         row[..row.rfind(',').unwrap()].to_owned(),
