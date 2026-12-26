@@ -145,10 +145,7 @@ fn audit_log_aliases_never_modify_the_ledger_or_publish_a_pack() {
             "{error}"
         );
         assert!(!rejected.exists(), "published a pack for {alias:?}");
-        assert_eq!(
-            fs::read(alias).expect("preserved input"),
-            original.as_bytes()
-        );
+        assert_eq!(fs::read_to_string(alias).expect("read ledger"), original);
     }
     let log = tmp.0.join("separate.jsonl");
     for output in ["first", "next"] {
